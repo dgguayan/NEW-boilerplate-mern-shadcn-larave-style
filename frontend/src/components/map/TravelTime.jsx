@@ -82,8 +82,9 @@ export function TravelTime() {
     }
   }
 
-  const saveBand = async (area) => {
+  const saveBand = async (area, index) => {
     const geometry = largestPolygon(area.geometry)
+    const parts = area.geometry.type === "MultiPolygon" ? area.geometry.coordinates.length : 1
     if (!geometry) return
     setSaving(true)
     try {
@@ -91,10 +92,10 @@ export function TravelTime() {
       await mapApi.createItem("drawings", {
         name: `${area.minutes} min ${modeLabel} from ${travel.origin.name}`.slice(0, 120),
         description: `Reachable in about ${area.minutes} minutes ${modeLabel}, at typical speeds without live traffic. ${travel.source}.`,
-        color: BAND_COLORS[Math.min(travel.areas.indexOf(area), 2)],
+        color: BAND_COLORS[Math.min(index, 2)],
         drawing: { shape: "polygon", geometry, fillOpacity: 0.2 },
       })
-      toast.success("Saved as a drawing (private)")
+      toast.success(parts > 1 ? `Saved as a drawing (private). Only its largest part was kept; ${parts - 1} smaller part${parts === 2 ? " was" : "s were"} left out.` : "Saved as a drawing (private)")
       loadItems("drawings")
     } catch (err) {
       toast.error(mapApi.errorMessage(err, "Couldn't save the area."))
@@ -210,11 +211,9 @@ export function TravelTime() {
                     <span className="mr-1.5 inline-block size-3 rounded-sm align-[-2px]" style={{ background: BAND_COLORS[Math.min(i, 2)] }} aria-hidden="true" />
                     {b.minutes} min
                   </td>
-                  <td className="py-1 tabular-nums" title={b.places.map((p) => p.name).join(", ")}>
-                    {i === 0 ? b.places.length : `+${b.places.length}`}
-                  </td>
+                  <td className="py-1 tabular-nums">{i === 0 ? b.places.length : `+${b.places.length}`}</td>
                   <td className="py-1 text-right">
-                    <Button variant="ghost" size="xs" onClick={() => saveBand(b)} disabled={saving} aria-label={`Save the ${b.minutes}-minute area as a drawing`}>
+                    <Button variant="ghost" size="xs" onClick={() => saveBand(b, i)} disabled={saving} aria-label={`Save the ${b.minutes}-minute area as a drawing`}>
                       <Save data-icon="inline-start" />
                       Save
                     </Button>
@@ -223,7 +222,22 @@ export function TravelTime() {
               ))}
             </tbody>
           </table>
-          <p className="text-[0.7rem] text-muted-foreground">Darker is nearer. {travel.source}.</p>
+          {bands.some((b) => b.places.length) && (
+            <details className="rounded-md border">
+              <summary className="cursor-pointer px-2 py-1.5 text-sm">Places by travel time</summary>
+              <ul className="space-y-1 border-t px-2 py-1.5 text-xs">
+                {bands.map((b) =>
+                  b.places.map((p) => (
+                    <li key={p.id} className="flex justify-between gap-2">
+                      <span className="truncate">{p.name}</span>
+                      <span className="shrink-0 text-muted-foreground">within {b.minutes} min</span>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </details>
+          )}
+          <p className="text-[0.7rem] text-muted-foreground">Darker is nearer; each edge is labeled with its minutes on the map. {travel.source}.</p>
         </div>
       )}
     </section>

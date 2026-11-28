@@ -13,7 +13,7 @@ import MapAlert from '../models/MapAlert.model.js';
 import MapItem from '../models/MapItem.model.js';
 import User from '../models/User.model.js';
 import Notification from '../models/Notification.model.js';
-import { notify } from './notification.service.js';
+import { notify, quietly } from './notification.service.js';
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const same = (a, b) => String(a) === String(b);
@@ -23,6 +23,7 @@ export const LAST_SEEN_MS = 2 * 60 * 1000; // older than this is shown as "last 
 export const MAX_ALERT_ACCURACY = 250; // metres: rougher fixes never trigger alerts
 const ALERT_COOLDOWN_MS = 5 * 60 * 1000; // the same alert, person and change notifies at most once in this time
 const MAX_ALERTS = 50;
+const MAX_SHARE_MS = 8 * 60 * 60 * 1000; // no share runs longer than 8 hours from now
 
 /* ── Geometry ─────────────────────────────────────────── */
 
@@ -108,10 +109,11 @@ export async function getLive({ user }) {
  * Starts (minutes given) or updates (minutes omitted) the person's share, then checks alerts.
  * Returns the share and whether it just started.
  */
-export async function share({ user, data }) {
+export async function share({ user, data }, retry = true) {
   const now = new Date();
   let doc = await MapPresence.findOne({ tenantId: user.tenantId, userId: user.userId });
   const running = isLive(doc, now.getTime());
+  if (!running && data.extend) throw httpError(409, 'Sharing has already stopped. Start it again to share.');
   if (!running && !data.minutes) throw httpError(422, 'Choose how long to share your location.');
   if (!running) {
     // A new share (or one that lapsed): start afresh, without a known "outside".
@@ -121,11 +123,25 @@ export async function share({ user, data }) {
   doc.point = { lng: data.lng, lat: data.lat };
   doc.accuracy = data.accuracy ?? null;
   doc.seenAt = now;
-  if (data.minutes) doc.expiresAt = new Date(now.getTime() + data.minutes * 60000);
-  await checkAlerts(user, doc);
-  await doc.save();
+  if (data.minutes) {
+    // Extending adds to the time left; starting counts from now.
+    const from = running && data.extend ? Math.max(doc.expiresAt.getTime(), now.getTime()) : now.getTime();
+    doc.expiresAt = new Date(Math.min(from + data.minutes * 60000, now.getTime() + MAX_SHARE_MS));
+  }
+  // An alert problem must never lose the position update.
+  await quietly('map_boundary', () => checkAlerts(user, doc));
+  try {
+    await doc.save();
+  } catch (err) {
+    // Two tabs starting at the same moment: the other one created it; update that one.
+    if (err?.code === 11000 && retry) return share({ user, data: { ...data, extend: false } }, false);
+    throw err;
+  }
   return { share: toShare({ ...doc.toObject(), userId: user.userId }, now.getTime()), started: !running };
 }
+
+/** Ends any share of this person (used on sign-out too). */
+export const stopSharingFor = (userId) => MapPresence.deleteMany({ userId });
 
 export async function stopSharing({ user }) {
   const res = await MapPresence.deleteOne({ tenantId: user.tenantId, userId: user.userId });
@@ -157,15 +173,16 @@ async function checkAlerts(user, presence) {
 
   const now = Date.now();
   // Changes already reported in the last few minutes (someone walking along the edge of an area).
+  // (By the owners' recent notifications, which the tenant + user + date index serves.)
   const recent = await Notification.find({
     tenantId: user.tenantId,
+    userId: { $in: [...new Set(alerts.map((a) => String(a.ownerId)))] },
     type: 'map_boundary',
     createdAt: { $gt: new Date(now - ALERT_COOLDOWN_MS) },
-    dedupeKey: { $regex: `^map:(${alerts.map((a) => String(a._id)).join('|')}):${user.userId}:` },
   })
     .select('dedupeKey')
     .lean();
-  const reported = new Set(recent.map((n) => n.dedupeKey.split(':').slice(1, 4).join(':')));
+  const reported = new Set(recent.filter((n) => n.dedupeKey?.startsWith('map:')).map((n) => n.dedupeKey.split(':').slice(1, 4).join(':')));
   const subject = await User.findById(user.userId).select('name').lean();
   const items = [];
   const fired = [];
@@ -183,7 +200,8 @@ async function checkAlerts(user, presence) {
       type: 'map_boundary',
       title: `${who} ${change === 'enter' ? 'entered' : 'left'} “${drawing.name}”`,
       body: `From ${self ? 'your' : 'their'} shared live location.`,
-      link: `/map?panel=live&at=${presence.point.lat.toFixed(5)},${presence.point.lng.toFixed(5)},16`,
+      // No coordinates: notifications are kept for weeks, a shared location only while it's shared.
+      link: '/map?panel=live',
       // Unique per change and time, so two requests at the same moment can't both send it.
       dedupeKey: `map:${alert._id}:${user.userId}:${change}:${Math.floor(now / 10000)}`,
     });

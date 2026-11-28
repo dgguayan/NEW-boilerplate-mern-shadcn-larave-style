@@ -248,6 +248,10 @@ test('live sharing: opt-in, timed, visible to the workspace only, and stoppable'
   assert.ok(minutesLeft > 14 && minutesLeft <= 15);
   assert.equal((await api('u1', 'PUT', '/live/share', { lng: -73.991, lat: 40.731, accuracy: 8 })).body.data.started, false);
   assert.equal((await api('u1', 'PUT', '/live/share', { lng: -73.99, lat: 40.73, minutes: 7 })).status, 422);
+  // Extending adds to the time left (15 + 60 min), never shortens it.
+  const extended = await api('u1', 'PUT', '/live/share', { lng: -73.991, lat: 40.731, accuracy: 8, minutes: 60, extend: true });
+  const left = (new Date(extended.body.data.share.expiresAt) - Date.now()) / 60000;
+  assert.ok(left > 74 && left <= 75, `left ${left}`);
 
   const seen = (await api('u2', 'GET', '/live')).body.data;
   assert.deepEqual(seen.people.map((p) => [p.name, p.lng, p.lat, p.accuracy, p.lastSeen]), [['u1', -73.991, 40.731, 8, false]]);
@@ -257,6 +261,9 @@ test('live sharing: opt-in, timed, visible to the workspace only, and stoppable'
   assert.equal((await api('outsider', 'GET', '/live')).body.data.people.length, 0);
 
   assert.equal((await api('u1', 'DELETE', '/live/share')).status, 200);
+  assert.equal((await api('u2', 'GET', '/live')).body.data.people.length, 0);
+  // An "extend" that arrives after Stop doesn't start a new share.
+  assert.equal((await api('u1', 'PUT', '/live/share', { lng: -73.99, lat: 40.73, minutes: 60, extend: true })).status, 409);
   assert.equal((await api('u2', 'GET', '/live')).body.data.people.length, 0);
 });
 
@@ -287,7 +294,7 @@ test('boundary alerts: fire on enter and leave for people who share, once per ch
   let sent = await alertsFor();
   assert.deepEqual(sent.map((n) => n.title), ['u1 entered “Midtown zone”', 'u1 left “Midtown zone”']);
   assert.equal(String(sent[0].userId), (await api('u2', 'GET', '/live')).body.data.members.find((m) => m.name === 'u2 (you)').id);
-  assert.match(sent[0].link, /^\/map\?panel=live&at=40\.75000,-73\.98000,16$/);
+  assert.equal(sent[0].link, '/map?panel=live'); // no coordinates kept in notifications
 
   // Back in within the same few minutes: the same change isn't sent twice.
   await api('u1', 'PUT', '/live/share', { lng: -73.98, lat: 40.75, accuracy: 15 });

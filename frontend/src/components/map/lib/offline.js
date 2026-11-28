@@ -177,26 +177,42 @@ export async function saveArea({ name, bounds }, { signal, onProgress } = {}) {
   const assets = await keepStyleAssets(signal)
   const cache = await caches.open(TILE_CACHE)
   const tiles = tilesFor(bounds)
+  const added = [] // tiles this download stored, removed again if it doesn't finish
   let done = 0
   let bytes = assets.bytes
   let failed = 0
+  let stop = null // the error that ends every worker (cancel, storage full)
   const queue = [...tiles]
   const worker = async () => {
-    while (queue.length) {
-      if (signal?.aborted) throw new DOMException("Cancelled", "AbortError")
-      const t = queue.shift()
+    while (queue.length && !stop) {
+      if (signal?.aborted) stop = new DOMException("Cancelled", "AbortError")
+      if (stop) break
+      const url = tileUrl(assets.template, queue.shift())
       try {
-        bytes += await keep(cache, tileUrl(assets.template, t), signal)
+        if (!(await cache.match(url))) {
+          const res = await fetch(url, { signal })
+          if (!res.ok) throw new Error(`${res.status}`)
+          bytes += Number(res.headers.get("Content-Length")) || 0
+          await cache.put(url, res)
+          added.push(url)
+        }
       } catch (err) {
-        if (signal?.aborted) throw err
-        failed++
+        if (signal?.aborted) stop = new DOMException("Cancelled", "AbortError")
+        else if (err?.name === "QuotaExceededError") stop = new Error("This browser is out of storage space for offline maps. Delete an offline area or free up space, then try again.")
+        else failed++
       }
       done++
       onProgress?.(done, tiles.length)
     }
   }
   await Promise.all(Array.from({ length: 6 }, worker))
-  if (failed > tiles.length / 10) throw new Error(`${failed} of ${tiles.length} map tiles couldn't be downloaded. Check your connection and try again.`)
+  if (!stop && failed > tiles.length / 10) stop = new Error(`${failed} of ${tiles.length} map tiles couldn't be downloaded. Check your connection and try again.`)
+  if (stop) {
+    // Don't leave tiles behind that no saved area accounts for.
+    const kept = new Set(existing.flatMap((a) => tilesFor(a.bounds, a.maxZoom).map((t) => tileUrl(a.template, t))))
+    await Promise.all(added.filter((u) => !kept.has(u)).map((u) => cache.delete(u))).catch(() => {})
+    throw stop
+  }
 
   const area = { id: `area-${Date.now()}`, name, bounds, maxZoom: TILE_MAX_ZOOM, tiles: tiles.length, failed, bytes, template: assets.template, savedAt: new Date().toISOString() }
   saveAreas([area, ...existing])

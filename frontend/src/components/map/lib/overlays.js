@@ -5,6 +5,9 @@ import { TERRAIN_ATTRIBUTION, TERRAIN_TILES } from "./elevation"
  * switches: they need a provider, key or data source this app doesn't have.
  */
 
+/** People sharing their live location: one hue, distinct from the category markers' role. */
+export const PEOPLE_COLOR = "#6a4ce2"
+
 export const DATA_LAYERS = [
   { id: "locations", label: "Workspace locations", group: "Your data", legend: "category", description: "Category markers; nearby markers group into numbered clusters.", defaultOn: true },
   { id: "heatmap", label: "Location density (heatmap)", group: "Your data", legend: "heat", description: "Where workspace locations concentrate. Derived from the locations, not from live activity." },

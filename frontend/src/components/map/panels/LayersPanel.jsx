@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { BASEMAPS } from "../lib/basemaps"
 import { CATEGORIES, categoryColor } from "../lib/categories"
-import { DATA_LAYERS, MAP_LAYERS, UNAVAILABLE_LAYERS } from "../lib/overlays"
+import { DATA_LAYERS, MAP_LAYERS, UNAVAILABLE_LAYERS, PEOPLE_COLOR } from "../lib/overlays"
 import { useMapWorkspace } from "../MapContext"
 import { Switch } from "../Switch"
 import { WeatherReadout } from "../Weather"
@@ -61,7 +61,7 @@ function Legend({ kind, dark }) {
   if (kind === "people")
     return (
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="flex size-4 items-center justify-center rounded-full bg-[#6a4ce2] text-[0.5rem] font-bold text-white" aria-hidden="true">
+        <span className="flex size-4 items-center justify-center rounded-full text-[0.5rem] font-bold text-white" style={{ background: PEOPLE_COLOR }} aria-hidden="true">
           AB
         </span>
         Initials on a purple dot, name below. Only people who chose to share appear.

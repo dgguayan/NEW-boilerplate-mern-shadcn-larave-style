@@ -66,10 +66,20 @@ export function PrintSheet() {
     document.head.appendChild(style)
     const end = () => setPrinting(null)
     window.addEventListener("afterprint", end)
-    const timer = setTimeout(() => window.print(), 300)
+    // Browsers that never send "afterprint": close on the next click or key press after the dialog.
+    const nudge = () => setTimeout(() => {
+      window.addEventListener("pointerdown", end, { once: true })
+      window.addEventListener("keydown", end, { once: true })
+    }, 500)
+    const timer = setTimeout(() => {
+      window.print()
+      nudge()
+    }, 300)
     return () => {
       clearTimeout(timer)
       window.removeEventListener("afterprint", end)
+      window.removeEventListener("pointerdown", end)
+      window.removeEventListener("keydown", end)
       document.body.classList.remove("map-printing")
       style.remove()
     }
@@ -85,8 +95,9 @@ export function PrintSheet() {
   const barPct = (barM / mapWidthM) * 100
 
   const [w, s, e, n] = snapshot.bounds
-  const inView = opts.places ? filtered.filter((l) => l.lng >= w && l.lng <= e && l.lat >= s && l.lat <= n).slice(0, 60) : []
-  const categories = [...new Set(inView.map((l) => l.category))]
+  const visible = filtered.filter((l) => l.lng >= w && l.lng <= e && l.lat >= s && l.lat <= n)
+  const inView = opts.places ? visible.slice(0, 60) : []
+  const categories = [...new Set(visible.map((l) => l.category))]
   const route = opts.route && directions.result?.routes[directions.active]
   const steps = route ? route.legs.flatMap((l) => l.steps).slice(0, 80) : []
 

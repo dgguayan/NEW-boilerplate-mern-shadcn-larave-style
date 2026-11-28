@@ -11,7 +11,7 @@ import { MapContext, loadPrefs, savePrefs } from "@/components/map/MapContext"
 import { basemapById } from "@/components/map/lib/basemaps"
 import { categoryOf, markerImageId } from "@/components/map/lib/categories"
 import { EMPTY, installLayers, prepareMarkerImages, setBoundaries, setBuildings3d, setData, setTerrain3d, setVisible, syncOverlays } from "@/components/map/lib/engine"
-import { boundsOf, circleGeometry, distanceBetween, placesInside, positionsOf } from "@/components/map/lib/geo"
+import { boundsOf, circleGeometry, distanceBetween, formatDistance, placesInside, positionsOf } from "@/components/map/lib/geo"
 import { DATA_LAYERS, MAP_LAYERS } from "@/components/map/lib/overlays"
 import { readMapUrl, writeMapUrl } from "@/components/map/lib/url-state"
 import { installOfflineProtocol, loadAreas, transformRequest, useOnline } from "@/components/map/lib/offline"
@@ -495,6 +495,8 @@ export default function MapPage() {
     }
   }, [])
 
+  const unitsRef = useRef(units)
+  unitsRef.current = units
   const liveSharingRef = useRef(liveSharing)
   liveSharingRef.current = liveSharing
   const handleClickRef = useRef(() => {})
@@ -506,7 +508,7 @@ export default function MapPage() {
     const person = at("people-dot")[0]
     if (person) {
       const p = liveSharingRef.current.live?.people.find((x) => x.userId === person.properties.id)
-      if (p) return select({ type: "result", id: `person-${p.userId}`, lng: p.lng, lat: p.lat, name: p.name, address: `Sharing their live location · ±${Math.round(p.accuracy || 0)} m`, person: p })
+      if (p) return select({ type: "result", id: `person-${p.userId}`, lng: p.lng, lat: p.lat, name: p.name, address: `Sharing their live location · ±${formatDistance(p.accuracy || 0, unitsRef.current)}`, person: p })
     }
     const cluster = at("clusters")[0]
     if (cluster) {

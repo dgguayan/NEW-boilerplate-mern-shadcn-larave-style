@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { MapPin, Star } from "lucide-react"
 import { CATEGORIES, categoryColor, markerImageId } from "./categories"
 import { FONT, FONT_BOLD } from "./basemaps"
-import { MAP_LAYERS } from "./overlays"
+import { MAP_LAYERS, PEOPLE_COLOR } from "./overlays"
 
 /*
  * The map's own sources and layers, installed on top of whichever base map is showing.
@@ -114,7 +114,15 @@ export function installLayers(map, { dark }) {
   add({ id: "areas-label", type: "symbol", source: "areas", minzoom: 11, layout: { "text-field": ["get", "label"], "text-font": FONT_BOLD, "text-size": 11, "symbol-placement": "point", "text-max-width": 12 }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.5 } })
   // Travel-time areas: one sequential hue, nearer = darker; drawn largest first so bands nest.
   add({ id: "travel-fill", type: "fill", source: "travel", paint: { "fill-color": ["match", ["get", "band"], 0, "#1b64be", 1, "#338ced", "#84b9f3"], "fill-opacity": 0.3 } })
-  add({ id: "travel-line", type: "line", source: "travel", paint: { "line-color": ["match", ["get", "band"], 0, "#0e3d7e", 1, "#1b64be", "#338ced"], "line-width": 1.5 } })
+  add({ id: "travel-line", type: "line", source: "travel", paint: { "line-color": ["match", ["get", "band"], 0, "#0e3d7e", 1, "#1b64be", "#1b64be"], "line-width": 2 } })
+  // Minutes along each edge, so the bands don't rely on shade alone.
+  add({
+    id: "travel-label",
+    type: "symbol",
+    source: "travel",
+    layout: { "symbol-placement": "line", "symbol-spacing": 260, "text-field": ["concat", ["to-string", ["get", "minutes"]], " min"], "text-font": FONT_BOLD, "text-size": 11 },
+    paint: { "text-color": dark ? "#cce3fd" : "#0e3d7e", "text-halo-color": halo, "text-halo-width": 1.5 },
+  })
   add({ id: "analysis-fill", type: "fill", source: "analysis", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#ec4647", "fill-opacity": 0.25 } })
   add({ id: "analysis-line", type: "line", source: "analysis", paint: { "line-color": "#ec4647", "line-width": 2, "line-dasharray": [3, 2] } })
   add({ id: "sketch-fill", type: "fill", source: "sketch", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#257de0", "fill-opacity": 0.15 } })
@@ -170,13 +178,13 @@ export function installLayers(map, { dark }) {
   })
   add({ id: "me-accuracy", type: "fill", source: "me", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#257de0", "fill-opacity": 0.12 } })
   // People sharing their live location: a ring for accuracy, a dot with initials, the name below.
-  add({ id: "people-accuracy", type: "fill", source: "people", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#6a4ce2", "fill-opacity": 0.1 } })
+  add({ id: "people-accuracy", type: "fill", source: "people", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": PEOPLE_COLOR, "fill-opacity": 0.1 } })
   add({
     id: "people-dot",
     type: "circle",
     source: "people",
     filter: ["==", ["geometry-type"], "Point"],
-    paint: { "circle-radius": 11, "circle-color": "#6a4ce2", "circle-opacity": ["case", ["boolean", ["get", "lastSeen"], false], 0.45, 1], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.5 },
+    paint: { "circle-radius": 11, "circle-color": PEOPLE_COLOR, "circle-opacity": ["case", ["boolean", ["get", "lastSeen"], false], 0.45, 1], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.5 },
   })
   add({
     id: "people-label",

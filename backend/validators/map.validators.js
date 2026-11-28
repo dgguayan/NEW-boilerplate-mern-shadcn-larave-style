@@ -108,6 +108,7 @@ export const shareSchema = Joi.object({
   lat: lat.required(),
   accuracy: Joi.number().min(0).max(100000).allow(null),
   minutes: Joi.number().valid(...SHARE_MINUTES), // only when starting or extending a share
+  extend: Joi.boolean(), // add `minutes` to a running share; refused when it has stopped
 });
 export const alertCreateSchema = Joi.object({
   drawingId: objectId.required(),

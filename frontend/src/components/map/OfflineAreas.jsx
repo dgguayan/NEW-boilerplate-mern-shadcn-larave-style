@@ -59,9 +59,13 @@ export function OfflineAreas() {
 
   const remove = async (area) => {
     if (!(await confirm({ title: `Delete “${area.name}”?`, description: "Its map tiles are removed from this browser, except those another saved area still uses." }))) return
-    await deleteArea(area.id)
+    try {
+      await deleteArea(area.id)
+      toast.success("Offline area deleted")
+    } catch {
+      toast.error("The area was removed from the list, but some of its map tiles couldn't be cleared.")
+    }
     setOfflineAreas((list) => list.filter((a) => a.id !== area.id))
-    toast.success("Offline area deleted")
   }
 
   return (
@@ -113,6 +117,7 @@ export function OfflineAreas() {
         )}
       </form>
 
+      {offlineAreas.length === 0 && <p className="text-sm text-muted-foreground">No offline areas yet.</p>}
       {offlineAreas.length > 0 && (
         <ul className="divide-y rounded-lg border" aria-label="Saved offline areas">
           {offlineAreas.map((a) => (

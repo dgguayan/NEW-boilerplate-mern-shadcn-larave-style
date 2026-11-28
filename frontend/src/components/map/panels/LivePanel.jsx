@@ -10,6 +10,7 @@ import { distanceBetween, formatDistance } from "../lib/geo"
 import { useMapWorkspace } from "../MapContext"
 import { useConfirm } from "../ConfirmDialog"
 import { Switch } from "../Switch"
+import { PEOPLE_COLOR } from "../lib/overlays"
 
 const DURATIONS = [
   { minutes: 15, label: "15 minutes" },
@@ -52,7 +53,7 @@ export function LivePanel() {
           <>
             <p className="text-sm text-muted-foreground">
               Everyone in this workspace sees where you are on this map until the time runs out or you stop. It runs only while this page is open: leaving the
-              Map page or closing the tab stops it.
+              Map page or signing out stops it, and after closing the tab you disappear for others within {live?.staleAfterMinutes ?? 10} minutes at most.
             </p>
             <div className="flex items-end gap-2">
               <div className="min-w-0 flex-1">
@@ -89,8 +90,16 @@ export function LivePanel() {
               <Button size="sm" variant="destructive" onClick={stop}>
                 Stop sharing
               </Button>
-              <Button size="sm" variant="outline" onClick={() => extend(60).then(() => toast.success("Sharing for another hour")).catch(() => {})}>
-                1 more hour from now
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  extend(60)
+                    .then((share) => toast.success(`Sharing until ${DateTime.fromISO(share.expiresAt).toFormat("t")}`))
+                    .catch(() => {})
+                }
+              >
+                Add 1 hour
               </Button>
             </div>
             {live.watchingMe.length > 0 && (
@@ -128,7 +137,7 @@ export function LivePanel() {
                     select({ type: "result", id: `person-${p.userId}`, lng: p.lng, lat: p.lat, name: p.name, address: `Sharing their live location · ±${formatDistance(p.accuracy || 0, units)}`, person: p })
                   }}
                 >
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#6a4ce2] text-[0.65rem] font-bold text-white" aria-hidden="true" style={{ opacity: p.lastSeen ? 0.5 : 1 }}>
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full text-[0.65rem] font-bold text-white" aria-hidden="true" style={{ background: PEOPLE_COLOR, opacity: p.lastSeen ? 0.5 : 1 }}>
                     {(p.name || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}
                   </span>
                   <span className="min-w-0 flex-1">
@@ -248,6 +257,7 @@ function Alerts({ live, drawings, confirm, refresh, setPanel }) {
         </form>
       )}
 
+      {areas.length > 0 && live && alerts.length === 0 && <p className="text-sm text-muted-foreground">No alerts yet.</p>}
       {alerts.length > 0 && (
         <ul className="divide-y rounded-lg border" aria-label="Your alerts">
           {alerts.map((a) => (

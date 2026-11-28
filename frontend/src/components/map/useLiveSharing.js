@@ -34,6 +34,7 @@ export function useLiveSharing({ onPosition, enabled = true }) {
   const watchRef = useRef(null)
   const sentRef = useRef(null) // { at, lng, lat }
   const sharingRef = useRef(false)
+  const mountedRef = useRef(true) // the Map page is still open
   const onPositionRef = useRef(onPosition)
   onPositionRef.current = onPosition
 
@@ -56,12 +57,12 @@ export function useLiveSharing({ onPosition, enabled = true }) {
   }, [])
 
   const send = useCallback(
-    async (pos, minutes) => {
+    async (pos, minutes, { extend = false } = {}) => {
       const fix = { lng: pos.coords.longitude, lat: pos.coords.latitude, accuracy: Math.round(pos.coords.accuracy) }
       sentRef.current = { at: Date.now(), lng: fix.lng, lat: fix.lat }
-      const res = await mapApi.shareLocation({ ...fix, ...(minutes && { minutes }) })
-      // An update that lands after "Stop" must not bring the share back on screen.
-      if (!minutes && !sharingRef.current) return res.data.data.share
+      const res = await mapApi.shareLocation({ ...fix, ...(minutes && { minutes }), ...(extend && { extend: true }) })
+      // An update or extension that lands after "Stop" must not bring the share back on screen.
+      if ((!minutes || extend) && !sharingRef.current) return res.data.data.share
       setLastSent({ at: new Date(), accuracy: fix.accuracy })
       setLive((l) => (l ? { ...l, me: res.data.data.share } : l))
       return res.data.data.share
@@ -112,6 +113,11 @@ export function useLiveSharing({ onPosition, enabled = true }) {
             try {
               onPositionRef.current?.(pos)
               const share = await send(pos, minutes)
+              if (!mountedRef.current) {
+                // The person left the Map page while sharing was starting: end it.
+                mapApi.stopSharing().catch(() => {})
+                return resolve(null)
+              }
               startWatching()
               await refresh()
               resolve(share)
@@ -139,7 +145,7 @@ export function useLiveSharing({ onPosition, enabled = true }) {
     (minutes) =>
       new Promise((resolve, reject) =>
         navigator.geolocation.getCurrentPosition(
-          (pos) => send(pos, minutes).then(resolve, (err) => (toast.error(mapApi.errorMessage(err, "Couldn't extend sharing.")), reject(err))),
+          (pos) => send(pos, minutes, { extend: true }).then(resolve, (err) => (toast.error(mapApi.errorMessage(err, "Couldn't extend sharing.")), reject(err))),
           (err) => (toast.error("Your location couldn't be found."), reject(err)),
           GEO_OPTIONS
         )
@@ -194,9 +200,11 @@ export function useLiveSharing({ onPosition, enabled = true }) {
 
   // Leaving the Map page or closing the tab stops sharing.
   useEffect(() => {
+    mountedRef.current = true
     const onHide = () => sharingRef.current && stopOnUnload()
     window.addEventListener("pagehide", onHide)
     return () => {
+      mountedRef.current = false
       window.removeEventListener("pagehide", onHide)
       if (sharingRef.current) {
         stopWatching()

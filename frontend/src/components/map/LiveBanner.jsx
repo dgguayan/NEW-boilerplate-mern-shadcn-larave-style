@@ -15,16 +15,16 @@ export function LiveBanner() {
   return (
     <div className="pointer-events-none absolute top-3 left-1/2 z-[3] flex w-max max-w-[calc(100%-7rem)] -translate-x-1/2 flex-col items-center gap-1.5">
       {mine && (
-        <p className="pointer-events-auto flex items-center gap-2 rounded-full border border-emerald-600/30 bg-background py-1 pr-1 pl-3 text-xs font-medium shadow-md" role="status">
+        <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-emerald-600/30 bg-background py-1 pr-1 pl-3 text-xs font-medium shadow-md">
           <span className="size-2 animate-pulse rounded-full bg-emerald-500 motion-reduce:animate-none" aria-hidden="true" />
-          Sharing your location until {DateTime.fromISO(mine.expiresAt).toFormat("t")}
+          <span role="status">Sharing your location until {DateTime.fromISO(mine.expiresAt).toFormat("t")}</span>
           <Button size="xs" variant="ghost" className="h-6 rounded-full" onClick={() => { setPanel("live"); setSidebarOpen(true) }}>
             Manage
           </Button>
           <Button size="xs" variant="destructive" className="h-6 rounded-full" onClick={liveSharing.stop}>
             Stop
           </Button>
-        </p>
+        </div>
       )}
       {!online && (
         <p className="pointer-events-auto flex items-center gap-2 rounded-full border bg-background px-3 py-1 text-xs shadow-md" role="status">

@@ -141,7 +141,7 @@
 /* Map page: print the map and the selected place only. */
 @media print {
   body:has(.map-page) [data-slot="sidebar"],
-  body:has(.map-page) header,
+  body:has(.map-page) header:not(.mps-head),
   .map-page nav,
   .map-page aside,
   .map-page [role="group"],
