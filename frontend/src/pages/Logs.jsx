@@ -1,19 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { DateTime } from "luxon"
-import {
-  CalendarDays,
-  CircleCheck,
-  CircleX,
-  Download,
-  FolderKanban,
-  KeyRound,
-  LoaderCircle,
-  RefreshCw,
-  ScrollText,
-  SearchX,
-  ShieldCheck,
-  Users,
-} from "lucide-react"
+import { CalendarDays, CircleCheck, CircleX, Download, FolderKanban, KeyRound, LoaderCircle, RefreshCw, ScrollText, SearchX, ShieldCheck, Users, Map as MapIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import * as adminApi from "@/api/admin.api"
@@ -32,6 +19,7 @@ export const CATEGORIES = {
   user: { label: "Users", icon: Users },
   project: { label: "Projects", icon: FolderKanban },
   calendar: { label: "Calendar", icon: CalendarDays },
+  map: { label: "Map", icon: MapIcon },
   admin: { label: "Administration", icon: ShieldCheck },
 }
 

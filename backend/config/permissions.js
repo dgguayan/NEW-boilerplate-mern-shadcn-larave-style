@@ -61,6 +61,14 @@ export const PERMISSIONS = [
     ],
   },
   {
+    module: 'Map',
+    actions: [
+      { key: 'map.view', label: 'View the map, search places and plan routes', access: all },
+      { key: 'map.save', label: 'Save places, routes and drawings', access: all, note: 'Private to each person unless they share it with the workspace (others can view and copy, not edit).' },
+      { key: 'map.locations', label: 'Add, import and edit workspace locations', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'none' } },
+    ],
+  },
+  {
     module: 'Documents',
     actions: [{ key: 'documents.view', label: 'Preview and download documents', access: all }],
   },
