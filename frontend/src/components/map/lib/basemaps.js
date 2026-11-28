@@ -27,7 +27,7 @@ export const BASEMAPS = [
   { id: "streets", label: "Streets", vector: true, style: "https://tiles.openfreemap.org/styles/liberty", theme: "light", note: "OpenFreeMap · OpenStreetMap data" },
   { id: "light", label: "Light", vector: true, style: "https://tiles.openfreemap.org/styles/positron", theme: "light", note: "Quiet background for your data" },
   { id: "dark", label: "Dark", vector: true, style: "https://tiles.openfreemap.org/styles/dark", theme: "dark", note: "For dark mode and night use" },
-  { id: "bright", label: "Bright", vector: true, style: "https://tiles.openfreemap.org/styles/bright", theme: "light", note: "Colourful, detailed labels" },
+  { id: "bright", label: "Bright", vector: true, style: "https://tiles.openfreemap.org/styles/bright", theme: "light", note: "Colorful, detailed labels" },
   {
     id: "terrain",
     label: "Terrain",

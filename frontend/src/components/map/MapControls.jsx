@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { BASEMAPS, basemapById } from "./lib/basemaps"
+import { formatDistance } from "./lib/geo"
 import { useMapWorkspace } from "./MapContext"
 
 const HOME = { lng: -73.98, lat: 40.735, zoom: 11 }
@@ -37,7 +38,7 @@ const Group = ({ children, label }) => (
 /** Zoom, compass, location, 3D/globe, fit, reset, fullscreen and the base-map picker. */
 export function MapControls() {
   const ws = useMapWorkspace()
-  const { map, center, basemap, setBasemap, globe, setGlobe, filtered, results, pins, fitTo, locate, me, setMe, viewMoved, appliedBounds, searchThisArea, setAppliedBounds } = ws
+  const { map, units, center, basemap, setBasemap, globe, setGlobe, filtered, results, pins, fitTo, locate, me, setMe, viewMoved, appliedBounds, searchThisArea, setAppliedBounds } = ws
   const [fullscreen, setFullscreen] = useState(false)
   const [following, setFollowing] = useState(false)
   const watchRef = useRef(null)
@@ -160,25 +161,25 @@ export function MapControls() {
           <ControlButton label="Show my location" onClick={() => locate().catch(() => {})}>
             <LocateFixed className={cn("size-4", me && "text-primary")} />
           </ControlButton>
-          <ControlButton label={following ? "Stop following my location" : "Follow my location (live)"} pressed={following} onClick={() => setFollowing((f) => !f)}>
+          <ControlButton label="Follow my location (live)" pressed={following} onClick={() => setFollowing((f) => !f)}>
             <Radio className="size-4" />
           </ControlButton>
-          <ControlButton label={pitched ? "Flat view" : "Tilt for 3D"} pressed={pitched} onClick={() => map?.easeTo({ pitch: pitched ? 0 : 60, duration: 600 })}>
+          <ControlButton label="Tilt for 3D" pressed={pitched} onClick={() => map?.easeTo({ pitch: pitched ? 0 : 60, duration: 600 })}>
             <Box className="size-4" />
           </ControlButton>
-          <ControlButton label={globe ? "Flat map" : "Globe view"} pressed={globe} onClick={() => setGlobe((g) => !g)}>
+          <ControlButton label="Globe view" pressed={globe} onClick={() => setGlobe((g) => !g)}>
             <Globe className="size-4" />
           </ControlButton>
         </Group>
 
         <Group label="Frame">
-          <ControlButton label="Fit to results" onClick={fitResults}>
+          <ControlButton label="Show all results" onClick={fitResults}>
             <Scan className="size-4" />
           </ControlButton>
           <ControlButton label="Reset view to New York" onClick={() => map?.easeTo({ center: [HOME.lng, HOME.lat], zoom: HOME.zoom, bearing: 0, pitch: 0, duration: 800 })}>
             <Home className="size-4" />
           </ControlButton>
-          <ControlButton label={fullscreen ? "Exit fullscreen" : "Fullscreen"} pressed={fullscreen} onClick={toggleFullscreen}>
+          <ControlButton label="Fullscreen" pressed={fullscreen} onClick={toggleFullscreen}>
             {fullscreen ? <Shrink className="size-4" /> : <Expand className="size-4" />}
           </ControlButton>
         </Group>
@@ -187,7 +188,7 @@ export function MapControls() {
       {me?.live && (
         <p className="absolute top-3 left-3 z-[2] flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1 text-xs font-medium shadow-md" role="status">
           <span className="size-2 animate-pulse rounded-full bg-emerald-500 motion-reduce:animate-none" aria-hidden="true" />
-          Live: following your device · ±{Math.round(me.accuracy)} m
+          Live: following your device · ±{formatDistance(me.accuracy, units)}
         </p>
       )}
     </>

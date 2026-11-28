@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Circle, Copy, Eye, EyeOff, Globe2, LoaderCircle, Lock, MapPin, Pencil, Pentagon, RectangleHorizontal, Ruler, Scan, Spline, SquareDashed, Target, Trash2, Undo2, X } from "lucide-react"
+import { Circle, Copy, Crosshair, Eye, EyeOff, Globe2, LoaderCircle, Lock, MapPin, Pencil, Pentagon, RectangleHorizontal, Ruler, Scan, Spline, SquareDashed, Target, Trash2, Undo2, X } from "lucide-react"
 import { toast } from "sonner"
 
 import * as mapApi from "@/api/map.api"
@@ -10,6 +10,7 @@ import { EMPTY } from "../lib/engine"
 import { circleGeometry, closeRing, distanceBetween, formatArea, formatDistance, measureGeometry, overlap, pathLength, placesInside, placesWithin, rectangleGeometry, ringArea } from "../lib/geo"
 import { useMapWorkspace } from "../MapContext"
 import { useConfirm } from "../ConfirmDialog"
+import { ColorPicker, DEFAULT_COLOR } from "../ColorPicker"
 
 const DRAW_TOOLS = [
   { id: "point", label: "Point", icon: MapPin },
@@ -23,7 +24,6 @@ const MEASURE_TOOLS = [
   { id: "measure-area", label: "Area", icon: SquareDashed },
   { id: "radius", label: "Radius search", icon: Target },
 ]
-const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 
 const pt = (lng, lat) => ({ type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] }, properties: {} })
 const fc = (features) => ({ type: "FeatureCollection", features })
@@ -74,12 +74,12 @@ const summary = (item, units) => {
 /** Draw shapes, measure, and ask geographic questions of them. */
 export function DrawPanel() {
   const ws = useMapWorkspace()
-  const { map, setTool, setSketch, setAnalysis, units, setUnits, drawings, loadItems, locations, fitGeometry, hiddenDrawings, setHiddenDrawings, select, pendingTool, setPendingTool, setFilters, setOrigin, setPanel } = ws
+  const { map, tool, setTool, setSketch, setAnalysis, units, setUnits, drawings, loadItems, locations, fitGeometry, hiddenDrawings, setHiddenDrawings, select, pendingTool, setPendingTool, setFilters, setOrigin, setPanel } = ws
   const [kind, setKind] = useState(null)
   const [vertices, setVertices] = useState([])
   const [hover, setHover] = useState(null)
   const [done, setDone] = useState(null) // finished shape awaiting save: { shape, geometry, radius?, center?, measureOnly }
-  const [form, setForm] = useState({ name: "", color: COLORS[0], fillOpacity: 0.2 })
+  const [form, setForm] = useState({ name: "", color: DEFAULT_COLOR, fillOpacity: 0.2 })
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState(null) // { item, geometry }
   const [overlapPick, setOverlapPick] = useState(null) // { a: item, b?: item, result }
@@ -141,7 +141,7 @@ export function DrawPanel() {
   useEffect(() => {
     if (!kind) return
     const onKey = (e) => {
-      if (e.target.closest?.("input, textarea, select")) return
+      if (e.target.closest?.("input, textarea, select, button, a, [role=radio]")) return
       if (e.key === "Escape") cancel()
       else if (e.key === "Enter") complete()
       else if (e.key === "Backspace") setVertices((v) => v.slice(0, -1))
@@ -241,8 +241,10 @@ export function DrawPanel() {
       await fn()
       if (ok) toast.success(ok)
       loadItems("drawings")
+      return true
     } catch (err) {
       toast.error(mapApi.errorMessage(err, "That didn't work."))
+      return false
     }
   }
 
@@ -294,15 +296,27 @@ export function DrawPanel() {
       </section>
 
       {kind && (
-        <div role="status" className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
-          <p>
+        <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
+          <p role="status">
             {kind === "point" && "Click the map to place the point."}
             {["line", "polygon", "measure-distance", "measure-area"].includes(kind) && "Click to add corners. Double-click or press Enter to finish; Backspace removes the last corner."}
             {kind === "rectangle" && "Click one corner, then the opposite corner."}
-            {(kind === "circle" || kind === "radius") && "Click the centre, then click again to set the radius."}
+            {(kind === "circle" || kind === "radius") && "Click the center, then click again to set the radius."}
           </p>
           {live && <p className="font-medium tabular-nums">{live}</p>}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              title="Pan the map with the arrow keys, then add a point where the crosshair is"
+              onClick={() => {
+                const c = map?.getCenter()
+                if (c) tool?.onClick?.({ lngLat: c })
+              }}
+            >
+              <Crosshair data-icon="inline-start" />
+              Add at map center
+            </Button>
             {["line", "polygon", "measure-distance", "measure-area"].includes(kind) && (
               <Button size="sm" onClick={() => complete()} disabled={vertices.length < 2}>
                 Finish
@@ -398,14 +412,14 @@ export function DrawPanel() {
       )}
 
       {editing && (
-        <div role="status" className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
-          <p>Drag the corners of “{editing.item.name}” on the map.</p>
+        <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
+          <p role="status">Drag the corners of “{editing.item.name}” on the map.</p>
           <p className="font-medium tabular-nums">{summary({ drawing: { ...editing.item.drawing, geometry: editing.geometry } }, units)}</p>
           <div className="flex gap-2">
             <Button
               size="sm"
               onClick={() =>
-                act(() => mapApi.updateItem("drawings", editing.item.id, { drawing: { ...editing.item.drawing, geometry: editing.geometry } }), "Shape saved").then(() => setEditing(null))
+                act(() => mapApi.updateItem("drawings", editing.item.id, { drawing: { ...editing.item.drawing, geometry: editing.geometry } }), "Shape saved").then((ok) => ok && setEditing(null))
               }
             >
               Save shape
@@ -478,8 +492,8 @@ export function DrawPanel() {
                 </div>
                 <div className="flex flex-wrap gap-0.5">
                   <IconAction label={hidden ? "Show" : "Hide"} icon={hidden ? EyeOff : Eye} onClick={() => toggleHidden(item)} />
-                  <IconAction label="Zoom to" icon={Scan} onClick={() => fitGeometry(item.drawing.geometry)} />
-                  <IconAction label="Duplicate" icon={Copy} onClick={() => act(() => mapApi.copyItem("drawings", item.id), "Copy saved")} />
+                  <IconAction label="Show on map" icon={Scan} onClick={() => fitGeometry(item.drawing.geometry)} />
+                  <IconAction label="Save a copy" icon={Copy} onClick={() => act(() => mapApi.copyItem("drawings", item.id), "Copied to your drawings (private)")} />
                   {item.drawing.geometry.type === "Polygon" && <IconAction label="Overlap with…" icon={SquareDashed} onClick={() => setOverlapPick({ a: item })} />}
                   {item.isMine && (
                     <>
@@ -539,25 +553,6 @@ function IconAction({ label, icon: Icon, onClick, danger }) {
     <Button variant="ghost" size="icon-sm" aria-label={label} title={label} onClick={onClick} className={danger ? "text-destructive" : undefined}>
       <Icon />
     </Button>
-  )
-}
-
-function ColorPicker({ value, onChange }) {
-  return (
-    <div role="radiogroup" aria-label="Colour" className="flex gap-1.5">
-      {COLORS.map((c, i) => (
-        <button
-          key={c}
-          type="button"
-          role="radio"
-          aria-checked={value === c}
-          aria-label={`Colour ${i + 1}`}
-          onClick={() => onChange(c)}
-          className={cn("size-6 rounded-full border-2 border-background outline-none ring-offset-1 focus-visible:ring-2 focus-visible:ring-ring", value === c && "ring-2 ring-foreground")}
-          style={{ background: c }}
-        />
-      ))}
-    </div>
   )
 }
 

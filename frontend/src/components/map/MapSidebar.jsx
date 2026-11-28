@@ -43,6 +43,7 @@ export function MapSidebar() {
               type="button"
               aria-pressed={current}
               title={p.label}
+              aria-label={p.label}
               onClick={() => {
                 if (current) setSidebarOpen(false)
                 else {

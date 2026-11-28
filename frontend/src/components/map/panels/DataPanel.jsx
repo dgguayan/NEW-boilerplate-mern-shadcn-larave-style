@@ -106,19 +106,20 @@ export function DataPanel() {
   const saveImage = () => {
     const map = mapRef.current
     if (!map) return
-    try {
-      map.once("render", () => {
+    // The canvas is only readable straight after a render, so the work happens in that callback.
+    map.once("render", () => {
+      try {
         const url = map.getCanvas().toDataURL("image/png")
         const link = document.createElement("a")
         link.href = url
         link.download = `map-${center.lat.toFixed(3)}_${center.lng.toFixed(3)}.png`
         link.click()
         toast.success("Map image saved. Keep the attribution shown in the corner when you share it.")
-      })
-      map.triggerRepaint()
-    } catch {
-      toast.error("The map image couldn't be saved (a map layer doesn't allow it).")
-    }
+      } catch {
+        toast.error("The map image couldn't be saved (a map layer doesn't allow it).")
+      }
+    })
+    map.triggerRepaint()
   }
 
   return (
@@ -128,12 +129,22 @@ export function DataPanel() {
           Import
         </h3>
         <p className="text-xs text-muted-foreground">{Object.values(IMPORT_FORMATS).join(" · ")}. Up to 1,000 items and 5 MB.</p>
-        <input ref={fileRef} type="file" accept=".csv,.geojson,.json,.kml,.gpx" className="sr-only" id="map-import-file" onChange={(e) => readFile(e.target.files?.[0])} />
-        <Button variant="outline" size="sm" asChild>
-          <label htmlFor="map-import-file" className="cursor-pointer">
-            <FileUp data-icon="inline-start" />
-            Choose a file
-          </label>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".csv,.geojson,.json,.kml,.gpx"
+          className="sr-only"
+          id="map-import-file"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            readFile(e.target.files?.[0])
+            e.target.value = "" // choosing the same file again still reads it
+          }}
+        />
+        <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+          <FileUp data-icon="inline-start" />
+          Choose a file
         </Button>
         {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 

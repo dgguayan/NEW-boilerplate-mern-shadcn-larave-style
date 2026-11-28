@@ -9,7 +9,7 @@ export const DATA_LAYERS = [
   { id: "locations", label: "Workspace locations", group: "Your data", legend: "category", description: "Category markers; nearby markers group into numbered clusters.", defaultOn: true },
   { id: "heatmap", label: "Location density (heatmap)", group: "Your data", legend: "heat", description: "Where workspace locations concentrate. Derived from the locations, not from live activity." },
   { id: "areas", label: "Drawn areas", group: "Your data", legend: "areas", description: "Your drawings and those shared with the workspace.", defaultOn: true },
-  { id: "coverage", label: "Locations per area (colour-coded)", group: "Your data", legend: "coverage", description: "Shades each drawn area by how many workspace locations fall inside it." },
+  { id: "coverage", label: "Locations per area (color-coded)", group: "Your data", legend: "coverage", description: "Shades each drawn area by how many workspace locations fall inside it." },
   { id: "saved", label: "Saved places", group: "Your data", legend: "saved", description: "Places in your collections.", defaultOn: true },
   { id: "routes", label: "Saved routes (straight-line preview)", group: "Your data", legend: "routes", description: "Each saved route's stops joined in order. Open a route for its road path." },
 ]

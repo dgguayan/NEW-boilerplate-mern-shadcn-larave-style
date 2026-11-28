@@ -198,7 +198,13 @@ test('geo: search, reverse, route and weather go through the server with a gener
   assert.deepEqual(route.body.data.routes[0].legs[0].steps.map((s) => s.text), ['Head north on 5th Avenue', 'Turn left onto W 59th St', 'Arrive at your destination']);
   assert.match(upstream.calls.at(-1).url, /routed-foot\/route\/v1\/.*alternatives=3/);
 
-  const trip = await api('u1', 'POST', '/geo/route', { mode: 'bike', roundTrip: true, points: [{ lng: -74, lat: 40.7 }, { lng: -73.99, lat: 40.71 }, { lng: -73.98, lat: 40.72 }] });
+  const three = [{ lng: -74, lat: 40.7 }, { lng: -73.99, lat: 40.71 }, { lng: -73.98, lat: 40.72 }];
+  // A round trip keeps the stops in order and comes back to the first.
+  const loop = await api('u1', 'POST', '/geo/route', { mode: 'bike', roundTrip: true, points: three });
+  assert.equal(loop.body.data.order, null);
+  assert.match(upstream.calls.at(-1).url, /routed-bike\/route\/v1\/driving\/-74\.000000,40\.700000;.*;-74\.000000,40\.700000\?/);
+  // Only "best order" reorders.
+  const trip = await api('u1', 'POST', '/geo/route', { mode: 'bike', roundTrip: true, optimize: true, points: three });
   assert.deepEqual(trip.body.data.order, [0, 2, 1]);
   assert.match(upstream.calls.at(-1).url, /routed-bike\/trip\/v1\/.*roundtrip=true/);
 

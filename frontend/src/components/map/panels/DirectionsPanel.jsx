@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { DateTime } from "luxon"
 import { ArrowDown, ArrowUp, ArrowUpDown, Bike, Car, Crosshair, Download, ExternalLink, Footprints, Link2, LoaderCircle, LocateFixed, Mountain, Plus, Save, TrainFront, X } from "lucide-react"
 import { toast } from "sonner"
@@ -36,6 +36,8 @@ export function DirectionsPanel() {
   // Calculate whenever the stops or options change.
   useEffect(() => {
     if (!ready) return
+    // Re-opening the panel with a route already worked out for these stops: keep it.
+    if (d.result && d.resultKey === key) return
     const controller = new AbortController()
     setDirections((x) => ({ ...x, loading: true, error: null }))
     setProfile(null)
@@ -52,7 +54,7 @@ export function DirectionsPanel() {
           controller.signal
         )
         .then((res) => {
-          setDirections((x) => ({ ...x, result: res.data.data, active: 0, loading: false }))
+          setDirections((x) => ({ ...x, result: res.data.data, resultKey: key, active: 0, loading: false }))
           fitGeometry(res.data.data.routes[0].geometry)
         })
         .catch((err) => !controller.signal.aborted && setDirections((x) => ({ ...x, result: null, loading: false, error: mapApi.errorMessage(err, "The route couldn't be calculated.") })))
@@ -60,10 +62,16 @@ export function DirectionsPanel() {
     return () => {
       clearTimeout(timer)
       controller.abort()
+      setDirections((x) => (x.loading ? { ...x, loading: false } : x))
     }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const update = (patch) => setDirections((x) => ({ ...x, ...patch, result: null, savedId: null }))
+  // Leaving the panel ends "pick on the map".
+  const toolRef = useRef(tool)
+  toolRef.current = tool
+  useEffect(() => () => toolRef.current?.id?.startsWith("pick-") && setTool(null), []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const update = (patch) => setDirections((x) => ({ ...x, ...patch, result: null }))
   const move = (i, by) => {
     const next = [...stops]
     ;[next[i], next[i + by]] = [next[i + by], next[i]]
@@ -199,9 +207,10 @@ export function DirectionsPanel() {
             {m.label}
           </button>
         ))}
-        <button type="button" disabled title="Transit directions need a transit routing provider" className="flex flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-xs text-muted-foreground opacity-60">
+        <button type="button" aria-disabled="true" aria-describedby="transit-why" title="Transit directions need a transit routing provider" onClick={() => toast.info("Transit directions need a transit routing provider, which isn't set up.")} className="flex cursor-not-allowed flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-xs text-muted-foreground opacity-60">
           <TrainFront className="size-4" aria-hidden="true" />
           Transit
+          <span id="transit-why" className="sr-only">Not available: needs a transit routing provider.</span>
         </button>
       </div>
 

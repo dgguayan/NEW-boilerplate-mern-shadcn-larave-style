@@ -3,9 +3,14 @@ import { DateTime } from "luxon"
 import { CloudSun, LoaderCircle } from "lucide-react"
 
 import * as mapApi from "@/api/map.api"
+import { useMapWorkspace } from "./MapContext"
+
+const toF = (c) => Math.round((c * 9) / 5 + 32)
 
 /** Current conditions at a point, with when they were measured and where they come from. */
 export function WeatherReadout({ lng, lat, label }) {
+  const { units } = useMapWorkspace()
+  const imperial = units === "imperial"
   const [state, setState] = useState({ loading: true })
 
   useEffect(() => {
@@ -33,12 +38,14 @@ export function WeatherReadout({ lng, lat, label }) {
     <div className="text-sm">
       <p className="flex items-center gap-2">
         <CloudSun className="size-4 text-muted-foreground" aria-hidden="true" />
-        <span className="font-medium">{Math.round(w.temperatureC)}°C</span>
-        <span className="text-muted-foreground">({Math.round((w.temperatureC * 9) / 5 + 32)}°F)</span>
+        <span className="font-medium">{imperial ? `${toF(w.temperatureC)}°F` : `${Math.round(w.temperatureC)}°C`}</span>
+        <span className="text-muted-foreground">({imperial ? `${Math.round(w.temperatureC)}°C` : `${toF(w.temperatureC)}°F`})</span>
         <span>· {w.conditions}</span>
       </p>
       <p className="text-xs text-muted-foreground">
-        Feels like {Math.round(w.feelsLikeC)}°C · wind {Math.round(w.windKmh)} km/h · {w.precipitationMm} mm rain
+        {imperial
+          ? `Feels like ${toF(w.feelsLikeC)}°F · wind ${Math.round(w.windKmh / 1.609)} mph · ${(w.precipitationMm / 25.4).toFixed(2)} in rain`
+          : `Feels like ${Math.round(w.feelsLikeC)}°C · wind ${Math.round(w.windKmh)} km/h · ${w.precipitationMm} mm rain`}
       </p>
       <p className="text-[0.7rem] text-muted-foreground">
         {label ? `${label} · ` : ""}Measured {DateTime.fromISO(w.observedAt).toRelative()} · {w.source}

@@ -5,13 +5,13 @@ import { toast } from "sonner"
 import * as mapApi from "@/api/map.api"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { categoryColor, categoryOf } from "./lib/categories"
 import { formatArea, formatCoords, formatDistance, distanceBetween, measureGeometry, placesInside } from "./lib/geo"
 import { writeMapUrl } from "./lib/url-state"
 import { useMapWorkspace } from "./MapContext"
 import { SaveMenu } from "./SaveMenu"
 import { WeatherReadout } from "./Weather"
+import { useConfirm } from "./ConfirmDialog"
 
 async function copy(text, what) {
   try {
@@ -24,11 +24,17 @@ async function copy(text, what) {
 
 /** The selected place, search result, dropped pin or drawn area, with what can be done with it. */
 export function DetailsCard() {
+  const { selected } = useMapWorkspace()
+  // A fresh card per selection, so expanded sections and weather don't carry over.
+  return selected ? <DetailsCardBody key={`${selected.type}:${selected.id}`} /> : null
+}
+
+function DetailsCardBody() {
   const ws = useMapWorkspace()
   const { selected, setSelected, units, reference, dark, directionsTo, addToRoute, locations, loadLocations, setPins, setPanel, setSidebarOpen, center, canManage } = ws
   const [expanded, setExpanded] = useState(false)
   const [weather, setWeather] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirm, confirmDialog] = useConfirm()
   const setEditing = ws.setEditLocation
 
   if (!selected) return null
@@ -79,7 +85,8 @@ export function DetailsCard() {
   const external = `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}#map=17/${p.lat}/${p.lng}`
 
   const remove = async () => {
-    setConfirmDelete(false)
+    const ok = await confirm({ title: `Delete “${p.name}”?`, description: "It leaves the workspace map for everyone. Places people saved to their collections keep their own pin." })
+    if (!ok) return
     try {
       await mapApi.deleteLocation(p.id)
       toast.success("Location deleted")
@@ -177,7 +184,7 @@ export function DetailsCard() {
         <div className="flex flex-wrap gap-1">
           <Button size="sm" variant="ghost" onClick={shareLink}>
             <Link2 data-icon="inline-start" />
-            Share
+            Copy link
           </Button>
           <Button size="sm" variant="ghost" onClick={() => copy(formatCoords(p.lng, p.lat, 6), "Coordinates")}>
             <Copy data-icon="inline-start" />
@@ -199,7 +206,7 @@ export function DetailsCard() {
                 <Pencil data-icon="inline-start" />
                 Edit
               </Button>
-              <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfirmDelete(true)}>
+              <Button size="sm" variant="ghost" className="text-destructive" onClick={remove}>
                 <Trash2 data-icon="inline-start" />
                 Delete
               </Button>
@@ -219,22 +226,7 @@ export function DetailsCard() {
           )}
         </div>
       </Card>
-      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Delete “{p.name}”?</DialogTitle>
-            <DialogDescription>It leaves the workspace map for everyone. Places people saved to their collections keep their own pin.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmDelete(false)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" autoFocus onClick={remove}>
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {confirmDialog}
     </>
   )
 }
@@ -250,7 +242,7 @@ function Card({ title, kicker, image, color, onClose, children }) {
       {color && !image && <div className="h-1.5 w-full shrink-0" style={{ background: color }} aria-hidden="true" />}
       <div className="flex items-start gap-2 p-3 pb-2">
         <div className="min-w-0 flex-1">
-          <p className="text-xs text-muted-foreground capitalize">{kicker}</p>
+          <p className="text-xs text-muted-foreground first-letter:uppercase">{kicker}</p>
           <h3 className="text-base leading-snug font-semibold break-words">{title}</h3>
         </div>
         <Button variant="ghost" size="icon-sm" aria-label={collapsed ? "Expand details" : "Collapse details"} onClick={() => setCollapsed((v) => !v)}>

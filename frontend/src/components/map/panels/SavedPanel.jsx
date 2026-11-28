@@ -3,7 +3,6 @@ import { Bike, Car, ChevronDown, ChevronRight, Copy, Download, Eye, EyeOff, Foot
 import { toast } from "sonner"
 
 import * as mapApi from "@/api/map.api"
-import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -12,9 +11,9 @@ import { EXPORTERS, downloadText } from "../lib/formats"
 import { formatDistance, formatDuration } from "../lib/geo"
 import { useMapWorkspace } from "../MapContext"
 import { useConfirm } from "../ConfirmDialog"
+import { ColorPicker } from "../ColorPicker"
 
 const MODE_ICON = { car: Car, bike: Bike, foot: Footprints }
-const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 const fileName = (name, ext) => `${name.replace(/[^\w.-]+/g, "-").slice(0, 60) || "export"}.${ext}`
 
 function ExportMenu({ name, items, formats = ["geojson", "csv", "kml", "gpx"] }) {
@@ -58,7 +57,7 @@ function Visibility({ item }) {
 /** Collections of saved places, and saved routes — yours, and those shared with the workspace. */
 export function SavedPanel() {
   const ws = useMapWorkspace()
-  const { collections, routes, loadItems, flyTo, fitTo, select, locations, directionsTo, setDirections, setPanel, visibleCollections, setVisibleCollections, units } = ws
+  const { collections, routes, loadItems, flyTo, fitTo, select, locations, directionsTo, setDirections, setPanel, hiddenCollections, setHiddenCollections, units } = ws
   const [open, setOpen] = useState(() => new Set())
   const [newName, setNewName] = useState("")
   const [editing, setEditing] = useState(null) // collection id being renamed
@@ -69,24 +68,26 @@ export function SavedPanel() {
       await fn()
       if (ok) toast.success(ok)
       await loadItems(kind)
+      return true
     } catch (err) {
       toast.error(mapApi.errorMessage(err, "That didn't work."))
+      return false
     }
   }
   const toggleOpen = (id) => setOpen((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])))
-  const shown = (id) => !visibleCollections || visibleCollections.has(id)
+  const shown = (id) => !hiddenCollections.has(id)
   const toggleShown = (id) =>
-    setVisibleCollections((v) => {
-      const all = new Set(v || collections.map((c) => c.id))
-      if (all.has(id)) all.delete(id)
-      else all.add(id)
-      return all
+    setHiddenCollections((v) => {
+      const next = new Set(v)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
     })
 
   const create = (e) => {
     e.preventDefault()
     if (!newName.trim()) return
-    act(() => mapApi.createItem("collections", { name: newName.trim() }), "Collection created (private)").then(() => setNewName(""))
+    act(() => mapApi.createItem("collections", { name: newName.trim() }), "Collection created (private)").then((ok) => ok && setNewName(""))
   }
 
   const openRoute = (r) => {
@@ -152,7 +153,7 @@ export function SavedPanel() {
                 <ExportMenu name={c.name} items={placeItems(c)} />
                 {c.isMine ? (
                   <>
-                    <Button variant="ghost" size="icon-sm" aria-label="Rename and colour" title="Rename and colour" onClick={() => setEditing(editing === c.id ? null : c.id)}>
+                    <Button variant="ghost" size="icon-sm" aria-label="Rename and change color" title="Rename and change color" onClick={() => setEditing(editing === c.id ? null : c.id)}>
                       <Pencil />
                     </Button>
                     <Button
@@ -335,7 +336,7 @@ function CollectionEditor({ collection, onDone, act }) {
       className="space-y-2 border-t p-2"
       onSubmit={(e) => {
         e.preventDefault()
-        act(() => mapApi.updateItem("collections", collection.id, { name: name.trim() || collection.name, description: description.trim(), color }), "Collection updated").then(onDone)
+        act(() => mapApi.updateItem("collections", collection.id, { name: name.trim() || collection.name, description: description.trim(), color }), "Collection updated").then((ok) => ok && onDone())
       }}
     >
       <label htmlFor={`c-name-${collection.id}`} className="block text-xs text-muted-foreground">
@@ -346,20 +347,7 @@ function CollectionEditor({ collection, onDone, act }) {
         Description
       </label>
       <input id={`c-desc-${collection.id}`} className={fieldClass} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} />
-      <div role="radiogroup" aria-label="Colour" className="flex gap-1.5">
-        {COLORS.map((c, i) => (
-          <button
-            key={c}
-            type="button"
-            role="radio"
-            aria-checked={color === c}
-            aria-label={`Colour ${i + 1}`}
-            onClick={() => setColor(c)}
-            className={cn("size-6 rounded-full border-2 border-background", color === c && "ring-2 ring-foreground")}
-            style={{ background: c }}
-          />
-        ))}
-      </div>
+      <ColorPicker value={color} onChange={setColor} />
       <div className="flex gap-2">
         <Button type="submit" size="sm">
           Save

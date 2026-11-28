@@ -140,8 +140,16 @@ export function installLayers(map, { dark }) {
     id: "loc-selected",
     type: "circle",
     source: "locations",
-    filter: ["all", ["!", ["has", "point_count"]], ["boolean", ["get", "selected"], false]],
-    paint: { "circle-radius": 22, "circle-color": "#257de0", "circle-opacity": 0.2, "circle-stroke-color": "#257de0", "circle-stroke-width": 2 },
+    filter: ["!", ["has", "point_count"]],
+    // Selected (in the data) or hovered (feature state, so hovering doesn't rebuild the data).
+    paint: {
+      "circle-radius": 22,
+      "circle-color": "#257de0",
+      "circle-opacity": ["case", ["any", ["boolean", ["get", "selected"], false], ["boolean", ["feature-state", "hover"], false]], 0.2, 0],
+      "circle-stroke-color": "#257de0",
+      "circle-stroke-width": 2,
+      "circle-stroke-opacity": ["case", ["any", ["boolean", ["get", "selected"], false], ["boolean", ["feature-state", "hover"], false]], 1, 0],
+    },
   })
   add({
     id: "loc-points",
@@ -177,7 +185,9 @@ export function setBuildings3d(map, on, dark) {
     map.setLayoutProperty(layer.id, "visibility", "none")
   }
   if (!map.getSource("openmaptiles")) return false
-  if (!map.getLayer("app-buildings-3d")) {
+  const color = dark ? "#3a3f47" : "#d8d4cc"
+  if (map.getLayer("app-buildings-3d")) map.setPaintProperty("app-buildings-3d", "fill-extrusion-color", color)
+  else {
     const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol" && !l.id.startsWith("loc") && !l.id.startsWith("cluster"))?.id
     map.addLayer(
       {
@@ -187,7 +197,7 @@ export function setBuildings3d(map, on, dark) {
         "source-layer": "building",
         minzoom: 14,
         paint: {
-          "fill-extrusion-color": dark ? "#3a3f47" : "#d8d4cc",
+          "fill-extrusion-color": color,
           "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6],
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
           "fill-extrusion-opacity": 0.85,

@@ -95,8 +95,8 @@ const toItem = (doc, user) => ({
   color: doc.color,
   visibility: doc.visibility,
   demo: Boolean(doc.demo),
-  owner: doc.ownerId?.name ? { id: String(doc.ownerId._id), name: doc.ownerId.name } : { id: String(doc.ownerId) },
-  isMine: String(doc.ownerId?._id ?? doc.ownerId) === String(user.userId),
+  owner: doc.ownerId?.name ? { id: String(doc.ownerId._id), name: doc.ownerId.name } : { id: doc.ownerId ? String(doc.ownerId._id ?? doc.ownerId) : null, name: doc.ownerId ? undefined : 'A former member' },
+  isMine: Boolean(doc.ownerId) && String(doc.ownerId._id ?? doc.ownerId) === String(user.userId),
   places: doc.places?.map((p) => ({ id: String(p._id), locationId: p.locationId ? String(p.locationId) : null, name: p.name, lng: p.point.lng, lat: p.point.lat, note: p.note || '', addedAt: p.addedAt })),
   route: doc.route,
   drawing: doc.drawing,
@@ -128,7 +128,7 @@ async function findOwnItem(user, kind, id) {
 export async function getItem({ user, kind, id }) {
   if (!mongoose.isValidObjectId(id)) throw httpError(404, 'Not found');
   const doc = await MapItem.findOne({ _id: id, tenantId: user.tenantId, kind }).populate('ownerId', 'name').lean();
-  if (!doc || (String(doc.ownerId._id) !== String(user.userId) && doc.visibility !== 'workspace')) throw httpError(404, 'Not found');
+  if (!doc || (String(doc.ownerId?._id) !== String(user.userId) && doc.visibility !== 'workspace')) throw httpError(404, 'Not found');
   return toItem(doc, user);
 }
 

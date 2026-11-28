@@ -39,7 +39,7 @@ function Legend({ kind, dark }) {
           </li>
         ))}
         <li className="col-span-2 flex items-center gap-1.5 text-muted-foreground">
-          <span className="flex size-4 items-center justify-center rounded-full bg-[#257de0] text-[0.55rem] font-bold text-white" aria-hidden="true">
+          <span className="flex size-4 items-center justify-center rounded-full bg-[#257de0] text-[0.55rem] dark:bg-[#338ced] font-bold text-white" aria-hidden="true">
             5
           </span>
           Numbered circle: a group of nearby places (click to zoom in)
@@ -74,8 +74,8 @@ function Legend({ kind, dark }) {
         Star beside a place: it's in one of your collections
       </p>
     )
-  if (kind === "routes") return <p className="text-xs text-muted-foreground">Dashed line in the route's colour, joining its stops in order.</p>
-  if (kind === "areas") return <p className="text-xs text-muted-foreground">Each drawing in its own colour; your private and shared ones.</p>
+  if (kind === "routes") return <p className="text-xs text-muted-foreground">Dashed line in the route's color, joining its stops in order.</p>
+  if (kind === "areas") return <p className="text-xs text-muted-foreground">Each drawing in its own color; your private and shared ones.</p>
   return null
 }
 
@@ -215,7 +215,7 @@ export function LayersPanel() {
         </h3>
         {weatherAt ? (
           <div className="space-y-2 rounded-lg border p-2">
-            <WeatherReadout lng={weatherAt.lng} lat={weatherAt.lat} label="Map centre" />
+            <WeatherReadout lng={weatherAt.lng} lat={weatherAt.lat} label="Map center" />
             <Button variant="ghost" size="sm" onClick={() => setWeatherAt({ lng: center.lng, lat: center.lat })}>
               Check again here
             </Button>
@@ -223,7 +223,7 @@ export function LayersPanel() {
         ) : (
           <Button variant="outline" size="sm" onClick={() => setWeatherAt({ lng: center.lng, lat: center.lat })}>
             <CloudSun data-icon="inline-start" />
-            Current weather at the map centre
+            Current weather at the map center
           </Button>
         )}
       </section>

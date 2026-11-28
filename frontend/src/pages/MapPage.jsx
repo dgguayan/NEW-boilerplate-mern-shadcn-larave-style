@@ -28,6 +28,14 @@ const defaultLayers = () =>
     ...MAP_LAYERS.map((l) => [l.id, { on: l.id === "boundaries", opacity: l.defaultOpacity ?? 1 }]),
   ])
 
+const safeDecode = (text) => {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
 /** A shared route link: ?trip=mode|roundTrip|lng,lat,name;lng,lat,name… */
 function readTrip(value) {
   if (!value) return {}
@@ -35,7 +43,7 @@ function readTrip(value) {
   const stops = (list || "")
     .split(";")
     .map((s) => s.split(","))
-    .map(([lng, lat, ...name]) => ({ lng: Number(lng), lat: Number(lat), name: decodeURIComponent(name.join(",")) || "Stop" }))
+    .map(([lng, lat, ...name]) => ({ lng: Number(lng), lat: Number(lat), name: safeDecode(name.join(",")) || "Stop" }))
     .filter((s) => Number.isFinite(s.lng) && Number.isFinite(s.lat) && Math.abs(s.lat) <= 90 && Math.abs(s.lng) <= 180)
     .slice(0, 25)
   if (stops.length < 2 || !["car", "bike", "foot"].includes(mode)) return {}
@@ -43,6 +51,28 @@ function readTrip(value) {
 }
 
 const toPoint = (lng, lat, props) => ({ type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] }, properties: props })
+
+/** Coordinates under the pointer; keeps its own state so moving the mouse doesn't re-render the page. */
+function CursorReadout({ map }) {
+  const [cursor, setCursor] = useState(null)
+  useEffect(() => {
+    if (!map) return
+    const move = (e) => setCursor({ lng: e.lngLat.lng, lat: e.lngLat.lat })
+    const out = () => setCursor(null)
+    map.on("mousemove", move)
+    map.on("mouseout", out)
+    return () => {
+      map.off("mousemove", move)
+      map.off("mouseout", out)
+    }
+  }, [map])
+  if (!cursor) return null
+  return (
+    <p className="pointer-events-none absolute bottom-1 left-28 z-[1] hidden rounded bg-background/80 px-1.5 py-0.5 text-[0.7rem] tabular-nums text-muted-foreground sm:block" aria-hidden="true">
+      {cursor.lat.toFixed(5)}, {cursor.lng.toFixed(5)}
+    </p>
+  )
+}
 
 /** /map — a workspace for exploring, searching, routing, drawing, measuring and saving places. */
 export default function MapPage() {
@@ -125,6 +155,8 @@ export default function MapPage() {
     savedId: null,
     ...readTrip(searchParams.get("trip")),
   }))
+  const directionsRef = useRef(directions)
+  directionsRef.current = directions
   const [tool, setTool] = useState(null) // { id, onClick, onMove?, cursor }
   const [sketch, setSketch] = useState(EMPTY)
   const [analysis, setAnalysis] = useState(EMPTY)
@@ -133,14 +165,14 @@ export default function MapPage() {
   const [editLocation, setEditLocation] = useState(null) // { location } to edit, { prefill } to add
   const [pendingTool, setPendingTool] = useState(null) // a tool to start when its panel opens
   const [contextMenu, setContextMenu] = useState(null) // { x, y, lng, lat }
-  const [cursor, setCursor] = useState(null)
-  const [visibleCollections, setVisibleCollections] = useState(null) // null = all
+  const [hiddenCollections, setHiddenCollections] = useState(() => new Set())
   const [hiddenDrawings, setHiddenDrawings] = useState(() => new Set())
 
   /* ── The map ─────────────────────────────────────────── */
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const [styleVersion, setStyleVersion] = useState(0)
+  const [styleBusy, setStyleBusy] = useState(false) // a base-map switch is loading
   const [mapError, setMapError] = useState(null)
   const scaleRef = useRef(null)
   const toolRef = useRef(tool)
@@ -177,6 +209,7 @@ export default function MapPage() {
         scaleRef.current = new maplibregl.ScaleControl({ unit: units })
         map.addControl(scaleRef.current, "bottom-left")
         map.on("style.load", () => {
+          setStyleBusy(false)
           installLayers(map, { dark: darkRef.current })
           setStyleVersion((v) => v + 1)
         })
@@ -185,10 +218,7 @@ export default function MapPage() {
           if (e?.sourceId || e?.tile) return
           if (String(e?.error?.message || "").includes("style")) setMapError("The base map couldn't load. Check your connection, or pick another base map.")
         })
-        map.on("mousemove", (e) => {
-          setCursor({ lng: e.lngLat.lng, lat: e.lngLat.lat })
-          toolRef.current?.onMove?.(e)
-        })
+        map.on("mousemove", (e) => toolRef.current?.onMove?.(e))
         map.on("moveend", () => {
           const c = map.getCenter()
           setCenter({ lng: c.lng, lat: c.lat, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() })
@@ -205,7 +235,7 @@ export default function MapPage() {
             toolRef.current.onDoubleClick(e)
           }
         })
-        for (const layer of ["loc-points", "clusters", "results", "areas-fill", "areas-line", "saved", "route-alt"]) {
+        for (const layer of ["loc-points", "clusters", "results", "areas-fill", "areas-line", "areas-point"]) {
           map.on("mouseenter", layer, () => !toolRef.current && (map.getCanvas().style.cursor = "pointer"))
           map.on("mouseleave", layer, () => !toolRef.current && (map.getCanvas().style.cursor = ""))
         }
@@ -231,11 +261,13 @@ export default function MapPage() {
     const map = mapRef.current
     if (!map || appliedStyle.current === basemap) return
     appliedStyle.current = basemap
+    setStyleBusy(true)
     map.setStyle(basemapById(basemap).style, { diff: false })
   }, [basemap, styleVersion])
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !styleVersion) return
+    // Mid-switch the new style installs with the current theme itself (style.load reads darkRef).
+    if (!map || !styleVersion || !map.isStyleLoaded()) return
     // Re-install with the new halos and marker set when the app's theme flips.
     for (const id of map.getStyle().layers.map((l) => l.id).filter((id) => /^(areas|coverage|heatmap|saved|route|analysis|sketch|results|clusters|cluster|loc|me)/.test(id))) map.removeLayer(id)
     installLayers(map, { dark })
@@ -244,7 +276,7 @@ export default function MapPage() {
   }, [dark])
 
   const map = mapRef.current
-  const ready = Boolean(map && styleVersion)
+  const ready = Boolean(map && styleVersion && !styleBusy)
   const vector = basemapById(basemap).vector
 
   // Projection and 3D terrain.
@@ -278,7 +310,7 @@ export default function MapPage() {
     ? { lng: origin.lng, lat: origin.lat, label: "the chosen point" }
     : me
       ? { lng: me.lng, lat: me.lat, label: "you" }
-      : { lng: center.lng, lat: center.lat, label: "the map centre" }
+      : { lng: center.lng, lat: center.lat, label: "the map center" }
   const drawingsById = useMemo(() => new Map(drawings.map((d) => [d.id, d])), [drawings])
 
   const filtered = useMemo(() => {
@@ -319,11 +351,17 @@ export default function MapPage() {
   useEffect(() => {
     if (!ready) return
     const features = filtered.map((l) =>
-      toPoint(l.lng, l.lat, { id: l.id, name: l.name, category: l.category, icon: markerImageId(l.category, dark), selected: l.id === selectedLocationId || l.id === hoverId })
+      toPoint(l.lng, l.lat, { id: l.id, name: l.name, category: l.category, icon: markerImageId(l.category, dark), selected: l.id === selectedLocationId })
     )
     setData(map, "locations", { type: "FeatureCollection", features })
     setData(map, "heat", { type: "FeatureCollection", features })
-  }, [ready, map, filtered, selectedLocationId, hoverId, dark, styleVersion])
+  }, [ready, map, filtered, selectedLocationId, dark, styleVersion])
+  useEffect(() => {
+    if (!ready || hoverId == null) return
+    const target = { source: "locations", id: hoverId }
+    map.setFeatureState(target, { hover: true })
+    return () => map.getSource("locations") && map.setFeatureState(target, { hover: false })
+  }, [ready, map, hoverId, styleVersion])
 
   useEffect(() => {
     if (!ready) return
@@ -347,7 +385,7 @@ export default function MapPage() {
 
   useEffect(() => {
     if (!ready) return
-    const shown = collections.filter((c) => !visibleCollections || visibleCollections.has(c.id))
+    const shown = collections.filter((c) => !hiddenCollections.has(c.id))
     setData(map, "saved", {
       type: "FeatureCollection",
       features: shown.flatMap((c) => (c.places || []).map((p) => toPoint(p.lng, p.lat, { id: `${c.id}:${p.id}`, name: p.name, color: c.color }))),
@@ -360,7 +398,7 @@ export default function MapPage() {
         properties: { id: r.id, color: r.color },
       })),
     })
-  }, [ready, map, collections, visibleCollections, routes, styleVersion])
+  }, [ready, map, collections, hiddenCollections, routes, styleVersion])
 
   useEffect(() => {
     if (!ready) return
@@ -384,7 +422,7 @@ export default function MapPage() {
     setData(map, "route", { type: "FeatureCollection", features: routesFc })
     setData(map, "route-stops", {
       type: "FeatureCollection",
-      features: stops.filter(Boolean).map((s, i) => toPoint(s.lng, s.lat, { id: `stop${i}`, label: String.fromCharCode(65 + i) })),
+      features: stops.flatMap((s, i) => (s ? [toPoint(s.lng, s.lat, { id: `stop${i}`, label: String.fromCharCode(65 + i) })] : [])),
     })
   }, [ready, map, directions, styleVersion])
 
@@ -468,7 +506,7 @@ export default function MapPage() {
   const setStop = useCallback((index, stop) => setDirections((d) => {
     const stops = [...d.stops]
     stops[index] = stop
-    return { ...d, stops, result: null, savedId: null }
+    return { ...d, stops, result: null }
   }), [])
   const directionsTo = useCallback((place) => {
     setDirections((d) => ({ ...d, stops: [me ? { lng: me.lng, lat: me.lat, name: "My location" } : d.stops[0], { lng: place.lng, lat: place.lat, name: place.name, locationId: place.type === "location" ? place.id : null }], result: null, savedId: null }))
@@ -481,15 +519,15 @@ export default function MapPage() {
     setSidebarOpen(true)
   }, [])
   const addToRoute = useCallback((place) => {
+    if (directionsRef.current.stops.every(Boolean) && directionsRef.current.stops.length >= 25) {
+      toast.error("A route can have at most 25 stops.")
+      return
+    }
+    const stop = { lng: place.lng, lat: place.lat, name: place.name, locationId: place.type === "location" ? place.id : null }
     setDirections((d) => {
-      const stop = { lng: place.lng, lat: place.lat, name: place.name, locationId: place.type === "location" ? place.id : null }
-      const stops = d.stops.filter(Boolean)
-      if (stops.length >= 25) {
-        toast.error("A route can have at most 25 stops.")
-        return d
-      }
+      if (d.stops.every(Boolean) && d.stops.length >= 25) return d
       const next = d.stops.every(Boolean) ? [...d.stops, stop] : d.stops.map((s, i) => (!s && i === d.stops.findIndex((x) => !x) ? stop : s))
-      return { ...d, stops: next, result: null, savedId: null }
+      return { ...d, stops: next, result: null }
     })
     toast.success(`Added “${place.name}” to the route`)
   }, [])
@@ -640,11 +678,10 @@ export default function MapPage() {
     flyTo,
     fitTo,
     fitGeometry,
-    cursor,
     contextMenu,
     setContextMenu,
-    visibleCollections,
-    setVisibleCollections,
+    hiddenCollections,
+    setHiddenCollections,
     hiddenDrawings,
     setHiddenDrawings,
     drawingsById,
@@ -665,16 +702,16 @@ export default function MapPage() {
               </div>
             </div>
           )}
-          {!ready && !mapError && <div className="absolute inset-0 animate-pulse bg-muted" aria-busy="true" aria-label="Loading the map" />}
+          {!ready && !mapError && (
+            <div role="status" className="absolute inset-0 animate-pulse bg-muted motion-reduce:animate-none">
+              <span className="sr-only">Loading the map…</span>
+            </div>
+          )}
           <MapControls />
           <DetailsCard />
           <ContextMenu />
           <LocationForm open={Boolean(editLocation)} onOpenChange={() => setEditLocation(null)} location={editLocation?.location} prefill={editLocation?.prefill} />
-          {cursor && (
-            <p className={cn("pointer-events-none absolute bottom-1 left-28 z-[1] hidden rounded bg-background/80 px-1.5 py-0.5 text-[0.7rem] tabular-nums text-muted-foreground sm:block")} aria-hidden="true">
-              {cursor.lat.toFixed(5)}, {cursor.lng.toFixed(5)}
-            </p>
-          )}
+          <CursorReadout map={ready ? map : null} />
         </main>
       </div>
     </MapContext.Provider>

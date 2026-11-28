@@ -25,7 +25,18 @@ export function ContextMenu() {
     map.on("touchend", cancel)
     map.on("touchmove", cancel)
     map.on("movestart", cancel)
+    // Keyboard: the menu key or Shift+F10 on the focused map opens it at the map center.
+    const canvas = map.getCanvas()
+    const onKey = (e) => {
+      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return
+      e.preventDefault()
+      const c = map.getCenter()
+      const p = map.project(c)
+      setContextMenu({ x: p.x, y: p.y, lng: c.lng, lat: c.lat })
+    }
+    canvas.addEventListener("keydown", onKey)
     return () => {
+      canvas.removeEventListener("keydown", onKey)
       map.off("touchstart", start)
       map.off("touchend", cancel)
       map.off("touchmove", cancel)
@@ -35,10 +46,23 @@ export function ContextMenu() {
 
   useEffect(() => {
     if (!menu) return
+    const returnTo = document.activeElement
     ref.current?.querySelector("button")?.focus()
-    const onKey = (e) => e.key === "Escape" && setContextMenu(null)
+    const onKey = (e) => {
+      if (e.key === "Escape") return setContextMenu(null)
+      const buttons = [...(ref.current?.querySelectorAll("button") || [])]
+      const at = buttons.indexOf(document.activeElement)
+      const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: buttons.length - 1 }[e.key]
+      if (next === undefined || !buttons.length) return
+      e.preventDefault()
+      buttons[(next + buttons.length) % buttons.length].focus()
+    }
     window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      // Back to where the person was (the map, usually), unless focus already moved on.
+      if (returnTo?.isConnected && (!document.activeElement || document.activeElement === document.body || ref.current?.contains(document.activeElement))) returnTo.focus?.()
+    }
   }, [menu, setContextMenu])
 
   if (!menu) return null
@@ -108,13 +132,14 @@ export function ContextMenu() {
       role="menu"
       aria-label={`Actions for ${here.name}`}
       className="absolute z-[4] w-56 rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
-      style={{ left: Math.min(menu.x, (map?.getContainer().clientWidth || 400) - 232), top: Math.min(menu.y, (map?.getContainer().clientHeight || 400) - 330) }}
+      style={{ left: Math.max(4, Math.min(menu.x, (map?.getContainer().clientWidth || 400) - 232)), top: Math.max(4, Math.min(menu.y, (map?.getContainer().clientHeight || 400) - 330)) }}
     >
       {items.map((item) => (
         <button
           key={item.label}
           type="button"
           role="menuitem"
+          tabIndex={-1}
           onClick={run(item.action)}
           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:bg-accent"
         >

@@ -122,14 +122,16 @@ function describeStep(step) {
 }
 
 /**
- * A route through the stops, in order, or as the shortest round trip (stops may be reordered,
- * the first stays first). Returns up to three alternatives when asked (plain A→B only).
+ * A route through the stops in order (back to the first for a round trip), or in the best order
+ * when asked (the first stop stays first). Returns up to three alternatives when asked (plain A→B only).
  */
 export async function route({ mode, points, alternatives = false, roundTrip = false, optimize = false }) {
   const profile = PROFILES[mode];
   if (!profile) throw httpError(422, 'Choose driving, cycling or walking.');
-  const coords = points.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
-  const service = roundTrip || optimize ? 'trip' : 'route';
+  // Only "best order" may reorder stops; a plain round trip keeps them in order and returns to the first.
+  const service = optimize ? 'trip' : 'route';
+  const visit = service === 'route' && roundTrip ? [...points, points[0]] : points;
+  const coords = visit.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
   const params = new URLSearchParams({ overview: 'full', geometries: 'geojson', steps: 'true' });
   if (service === 'trip') {
     params.set('roundtrip', String(roundTrip));
@@ -158,7 +160,7 @@ export async function route({ mode, points, alternatives = false, roundTrip = fa
       })),
     })),
     // For a trip: the order the stops are visited in (index into the given points).
-    order: body.waypoints ? body.waypoints.map((w, i) => ({ input: i, position: w.waypoint_index ?? i })).sort((a, b) => a.position - b.position).map((w) => w.input) : null,
+    order: service === 'trip' && body.waypoints ? body.waypoints.map((w, i) => ({ input: i, position: w.waypoint_index ?? i })).sort((a, b) => a.position - b.position).map((w) => w.input) : null,
     source: 'OSRM · routing.openstreetmap.de (FOSSGIS)',
   };
 }
