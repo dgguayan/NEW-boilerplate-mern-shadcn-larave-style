@@ -39,6 +39,8 @@ function embedTheme() {
 // The calendar (and FullCalendar) load only when the page is visited.
 const CalendarPage = lazy(() => import("./pages/Calendar.jsx"))
 const CalendarInsightsPage = lazy(() => import("./pages/CalendarInsights.jsx"))
+// The map (MapLibre) loads only when the page is visited.
+const MapPage = lazy(() => import("./pages/MapPage.jsx"))
 // Administration pages (administrators only)
 const UserManagementPage = lazy(() => import("./pages/UserManagement.jsx"))
 const RolesPermissionsPage = lazy(() => import("./pages/RolesPermissions.jsx"))
@@ -94,6 +96,7 @@ export default function App() {
                 <Route path="/projects" element={<Projects />} />
                 <Route path="/documents" element={<Documents />} />
                 <Route path="/calendar" element={<Suspense fallback={null}><CalendarPage /></Suspense>} />
+                <Route path="/map" element={<Suspense fallback={null}><MapPage /></Suspense>} />
                 <Route path="/calendar/insights" element={<ProtectedRoute requiredRole="manager"><Suspense fallback={null}><CalendarInsightsPage /></Suspense></ProtectedRoute>} />
                 {adminPages.map(([path, Page]) => (
                   <Route

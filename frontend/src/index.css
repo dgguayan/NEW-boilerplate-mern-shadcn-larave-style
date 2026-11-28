@@ -137,3 +137,18 @@
     );
   }
 }
+
+/* Map page: print the map and the selected place only. */
+@media print {
+  body:has(.map-page) [data-slot="sidebar"],
+  body:has(.map-page) header,
+  .map-page nav,
+  .map-page aside,
+  .map-page [role="group"],
+  .map-page .maplibregl-ctrl-top-right {
+    display: none !important;
+  }
+  .map-page {
+    height: 100vh !important;
+  }
+}

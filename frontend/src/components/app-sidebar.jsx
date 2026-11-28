@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "react-router-dom"
 import {
-  Activity, BarChart3, BookOpen, BriefcaseBusiness, CalendarDays,
+  Activity, BarChart3, BookOpen, BriefcaseBusiness, CalendarDays, Map as MapIcon,
   ChevronsUpDown, FileText, FolderGit2, FolderKanban, Landmark,
   LayoutDashboard, LogOut, Settings, ShieldCheck, Users,
 } from "lucide-react"
@@ -25,6 +25,7 @@ const mainGroups = [
       { title: "Projects", url: "/projects", icon: FolderKanban },
       { title: "Documents", url: "/documents", icon: FileText },
       { title: "Calendar", url: "/calendar", icon: CalendarDays },
+      { title: "Map", url: "/map", icon: MapIcon },
       { title: "Reports", url: "/reports", icon: BarChart3 },
     ],
   },
