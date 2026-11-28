@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { AlertTriangle, Download, FileUp, ImageDown, LoaderCircle, Plus, Printer } from "lucide-react"
+import { AlertTriangle, Download, FileUp, ImageDown, LoaderCircle, Plus } from "lucide-react"
 import { toast } from "sonner"
 
 import * as mapApi from "@/api/map.api"
@@ -8,10 +8,12 @@ import { fieldClass } from "@/components/admin/shared"
 import { CATEGORY_KEYS } from "../lib/categories"
 import { EXPORTERS, IMPORT_FORMATS, detectFormat, downloadText, parseImport } from "../lib/formats"
 import { useMapWorkspace } from "../MapContext"
+import { PrintOptions } from "../PrintOptions"
+import { OfflineAreas } from "../OfflineAreas"
 
 const MAX_BYTES = 5 * 1024 * 1024
 
-/** Import files with a preview, export what's on the map, save an image, print, add places. */
+/** Import files with a preview, export what's on the map, print, save an image, keep areas offline, add places. */
 export function DataPanel() {
   const ws = useMapWorkspace()
   const { canManage, locations, filtered, drawings, loadLocations, loadItems, fitTo, mapRef, openAddLocation, center } = ws
@@ -232,19 +234,21 @@ export function DataPanel() {
 
       <section aria-labelledby="data-image" className="space-y-2">
         <h3 id="data-image" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Image and print
+          Print and image
         </h3>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={saveImage}>
-            <ImageDown data-icon="inline-start" />
-            Save map image (PNG)
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => window.print()}>
-            <Printer data-icon="inline-start" />
-            Print or save as PDF
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">Printing shows the map and the selected place only. Keep the map's attribution when you share images.</p>
+        <PrintOptions />
+        <Button variant="outline" size="sm" onClick={saveImage}>
+          <ImageDown data-icon="inline-start" />
+          Save map image (PNG)
+        </Button>
+        <p className="text-xs text-muted-foreground">Keep the map's attribution when you share images.</p>
+      </section>
+
+      <section aria-labelledby="data-offline" className="space-y-2">
+        <h3 id="data-offline" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+          Offline areas
+        </h3>
+        <OfflineAreas />
       </section>
 
       {canManage && (

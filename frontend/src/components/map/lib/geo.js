@@ -125,9 +125,9 @@ export function measureGeometry(geometry) {
   return {}
 }
 
-/** Places (with lng/lat) that fall inside a polygon geometry. */
+/** Places (with lng/lat) that fall inside a polygon (or multi-part polygon) geometry. */
 export function placesInside(places, polygon) {
-  if (polygon?.type !== "Polygon") return []
+  if (polygon?.type !== "Polygon" && polygon?.type !== "MultiPolygon") return []
   return places.filter((p) => booleanPointInPolygon(turfPoint([p.lng, p.lat]), polygon))
 }
 
@@ -167,5 +167,14 @@ export function positionsOf(geometry) {
   if (geometry.type === "Point") return [geometry.coordinates]
   if (geometry.type === "LineString") return geometry.coordinates
   if (geometry.type === "Polygon") return geometry.coordinates.flat()
+  if (geometry.type === "MultiPolygon") return geometry.coordinates.flat(2)
   return []
+}
+
+/** The largest part of a MultiPolygon as a Polygon (a Polygon is returned as it is). */
+export function largestPolygon(geometry) {
+  if (geometry?.type === "Polygon") return geometry
+  if (geometry?.type !== "MultiPolygon" || !geometry.coordinates.length) return null
+  const parts = geometry.coordinates.map((coordinates) => ({ type: "Polygon", coordinates }))
+  return parts.reduce((best, p) => (turfArea(p) > turfArea(best) ? p : best))
 }

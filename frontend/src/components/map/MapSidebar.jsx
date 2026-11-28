@@ -1,4 +1,4 @@
-import { Bookmark, ChevronsLeft, ChevronsRight, Compass, Database, Layers, PencilRuler, Route } from "lucide-react"
+import { Bookmark, ChevronsLeft, ChevronsRight, Compass, Database, Layers, PencilRuler, Radio, Route } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -10,6 +10,7 @@ import { DrawPanel } from "./panels/DrawPanel"
 import { LayersPanel } from "./panels/LayersPanel"
 import { SavedPanel } from "./panels/SavedPanel"
 import { DataPanel } from "./panels/DataPanel"
+import { LivePanel } from "./panels/LivePanel"
 
 export const PANELS = [
   { id: "explore", label: "Explore", icon: Compass, Component: ExplorePanel },
@@ -17,7 +18,8 @@ export const PANELS = [
   { id: "draw", label: "Draw & measure", icon: PencilRuler, Component: DrawPanel },
   { id: "layers", label: "Layers", icon: Layers, Component: LayersPanel },
   { id: "saved", label: "Saved", icon: Bookmark, Component: SavedPanel },
-  { id: "data", label: "Import & export", icon: Database, Component: DataPanel },
+  { id: "live", label: "Live & alerts", icon: Radio, Component: LivePanel },
+  { id: "data", label: "Import, export & offline", icon: Database, Component: DataPanel },
 ]
 
 /**

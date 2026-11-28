@@ -24,5 +24,14 @@ export const search = (params, signal) => api.get(`${base}/geo/search`, { params
 export const reverse = (lat, lng) => api.get(`${base}/geo/reverse`, { params: { lat, lng } });
 export const route = (body, signal) => api.post(`${base}/geo/route`, body, { signal, timeout: 20000 });
 export const weather = (lat, lng) => api.get(`${base}/geo/weather`, { params: { lat, lng } });
+export const isochrone = (body, signal) => api.post(`${base}/geo/isochrone`, body, { signal, timeout: 25000 });
+
+// Live location sharing and boundary alerts
+export const getLive = () => api.get(`${base}/live`);
+export const shareLocation = (data) => api.put(`${base}/live/share`, data, { timeout: 20000 });
+export const stopSharing = () => api.delete(`${base}/live/share`);
+export const createAlert = (data) => api.post(`${base}/alerts`, data);
+export const updateAlert = (id, data) => api.put(`${base}/alerts/${id}`, data);
+export const deleteAlert = (id) => api.delete(`${base}/alerts/${id}`);
 
 export { errorMessage } from './calendar.api.js';

@@ -14,6 +14,10 @@ import { EMPTY, installLayers, prepareMarkerImages, setBoundaries, setBuildings3
 import { boundsOf, circleGeometry, distanceBetween, placesInside, positionsOf } from "@/components/map/lib/geo"
 import { DATA_LAYERS, MAP_LAYERS } from "@/components/map/lib/overlays"
 import { readMapUrl, writeMapUrl } from "@/components/map/lib/url-state"
+import { installOfflineProtocol, loadAreas, transformRequest, useOnline } from "@/components/map/lib/offline"
+import { useLiveSharing } from "@/components/map/useLiveSharing"
+import { LiveBanner } from "@/components/map/LiveBanner"
+import { PrintSheet } from "@/components/map/PrintSheet"
 import { MapSidebar } from "@/components/map/MapSidebar"
 import { MapControls } from "@/components/map/MapControls"
 import { DetailsCard } from "@/components/map/DetailsCard"
@@ -161,12 +165,19 @@ export default function MapPage() {
   const [sketch, setSketch] = useState(EMPTY)
   const [analysis, setAnalysis] = useState(EMPTY)
   const [me, setMe] = useState(null) // { lng, lat, accuracy, at, live }
+  const liveSharing = useLiveSharing({
+    onPosition: (pos) => setMe({ lng: pos.coords.longitude, lat: pos.coords.latitude, accuracy: pos.coords.accuracy, at: new Date(pos.timestamp), live: true }),
+  })
   const [origin, setOrigin] = useState(null) // a point chosen for "near here", instead of you or the map centre
   const [editLocation, setEditLocation] = useState(null) // { location } to edit, { prefill } to add
   const [pendingTool, setPendingTool] = useState(null) // a tool to start when its panel opens
   const [contextMenu, setContextMenu] = useState(null) // { x, y, lng, lat }
   const [hiddenCollections, setHiddenCollections] = useState(() => new Set())
   const [hiddenDrawings, setHiddenDrawings] = useState(() => new Set())
+  const [travel, setTravel] = useState(null) // travel-time areas: { mode, center, areas: [{ minutes, geometry }] }
+  const [offlineAreas, setOfflineAreas] = useState(loadAreas)
+  const [printing, setPrinting] = useState(null) // print options while the print sheet is up
+  const online = useOnline()
 
   /* ── The map ─────────────────────────────────────────── */
   const containerRef = useRef(null)
@@ -189,8 +200,10 @@ export default function MapPage() {
       .then(() => {
         if (disposed) return
         try {
+          installOfflineProtocol()
           map = new maplibregl.Map({
             container: containerRef.current,
+            transformRequest, // street-style base maps can draw saved offline areas
             style: basemapById(basemap).style,
             center: [start.lng, start.lat],
             zoom: start.zoom,
@@ -235,7 +248,7 @@ export default function MapPage() {
             toolRef.current.onDoubleClick(e)
           }
         })
-        for (const layer of ["loc-points", "clusters", "results", "areas-fill", "areas-line", "areas-point"]) {
+        for (const layer of ["loc-points", "clusters", "results", "areas-fill", "areas-line", "areas-point", "people-dot"]) {
           map.on("mouseenter", layer, () => !toolRef.current && (map.getCanvas().style.cursor = "pointer"))
           map.on("mouseleave", layer, () => !toolRef.current && (map.getCanvas().style.cursor = ""))
         }
@@ -269,7 +282,7 @@ export default function MapPage() {
     // Mid-switch the new style installs with the current theme itself (style.load reads darkRef).
     if (!map || !styleVersion || !map.isStyleLoaded()) return
     // Re-install with the new halos and marker set when the app's theme flips.
-    for (const id of map.getStyle().layers.map((l) => l.id).filter((id) => /^(areas|coverage|heatmap|saved|route|analysis|sketch|results|clusters|cluster|loc|me)/.test(id))) map.removeLayer(id)
+    for (const id of map.getStyle().layers.map((l) => l.id).filter((id) => /^(areas|travel|coverage|heatmap|saved|route|analysis|sketch|results|clusters|cluster|loc|me|people)/.test(id))) map.removeLayer(id)
     installLayers(map, { dark })
     setStyleVersion((v) => v + 1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -303,6 +316,7 @@ export default function MapPage() {
     if (map.getLayer("areas-fill")) map.setPaintProperty("areas-fill", "fill-opacity", ["*", ["get", "fillOpacity"], layers.areas.opacity])
     setVisible(map, "saved", layers.saved.on)
     setVisible(map, "saved-routes", layers.routes.on)
+    setVisible(map, ["people-accuracy", "people-dot", "people-label", "people-name"], layers.people.on)
   }, [ready, map, layers, layerOrder, dark, styleVersion])
 
   /* ── Explore: filter and sort workspace locations ───── */
@@ -442,6 +456,32 @@ export default function MapPage() {
     })
   }, [ready, map, me, styleVersion])
 
+  useEffect(() => {
+    if (!ready) return
+    const people = liveSharing.live?.people || []
+    setData(map, "people", {
+      type: "FeatureCollection",
+      features: people.flatMap((p) => {
+        const initials = (p.name || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()
+        const label = p.lastSeen ? `${p.name} · last seen` : p.name
+        return [
+          ...(p.accuracy && p.accuracy < 2000 ? [{ type: "Feature", geometry: circleGeometry(p, p.accuracy), properties: { id: `acc-${p.userId}` } }] : []),
+          toPoint(p.lng, p.lat, { id: p.userId, initials, label, lastSeen: p.lastSeen }),
+        ]
+      }),
+    })
+  }, [ready, map, liveSharing.live, styleVersion])
+
+  useEffect(() => {
+    if (!ready) return
+    const areas = travel?.areas || []
+    // Largest first, so the nearer (darker) bands sit on top.
+    setData(map, "travel", {
+      type: "FeatureCollection",
+      features: areas.map((a, band) => ({ type: "Feature", geometry: a.geometry, properties: { band, minutes: a.minutes } })).reverse(),
+    })
+  }, [ready, map, travel, styleVersion])
+
   // Tool cursor.
   useEffect(() => {
     if (map) map.getCanvas().style.cursor = tool ? tool.cursor || "crosshair" : ""
@@ -455,12 +495,19 @@ export default function MapPage() {
     }
   }, [])
 
+  const liveSharingRef = useRef(liveSharing)
+  liveSharingRef.current = liveSharing
   const handleClickRef = useRef(() => {})
   handleClickRef.current = (e) => {
     setContextMenu(null)
     if (toolRef.current) return toolRef.current.onClick?.(e)
     const m = mapRef.current
     const at = (layer) => (m.getLayer(layer) ? m.queryRenderedFeatures(e.point, { layers: [layer] }) : [])
+    const person = at("people-dot")[0]
+    if (person) {
+      const p = liveSharingRef.current.live?.people.find((x) => x.userId === person.properties.id)
+      if (p) return select({ type: "result", id: `person-${p.userId}`, lng: p.lng, lat: p.lat, name: p.name, address: `Sharing their live location · ±${Math.round(p.accuracy || 0)} m`, person: p })
+    }
     const cluster = at("clusters")[0]
     if (cluster) {
       m.getSource("locations")
@@ -684,6 +731,14 @@ export default function MapPage() {
     setHiddenCollections,
     hiddenDrawings,
     setHiddenDrawings,
+    liveSharing,
+    travel,
+    setTravel,
+    online,
+    offlineAreas,
+    setOfflineAreas,
+    printing,
+    setPrinting,
     drawingsById,
   }
 
@@ -712,8 +767,10 @@ export default function MapPage() {
           <ContextMenu />
           <LocationForm open={Boolean(editLocation)} onOpenChange={() => setEditLocation(null)} location={editLocation?.location} prefill={editLocation?.prefill} />
           <CursorReadout map={ready ? map : null} />
+          <LiveBanner />
         </main>
       </div>
+      {printing && <PrintSheet />}
     </MapContext.Provider>
   )
 }

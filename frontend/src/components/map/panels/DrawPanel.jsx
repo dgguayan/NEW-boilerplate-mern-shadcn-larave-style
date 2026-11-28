@@ -11,6 +11,7 @@ import { circleGeometry, closeRing, distanceBetween, formatArea, formatDistance,
 import { useMapWorkspace } from "../MapContext"
 import { useConfirm } from "../ConfirmDialog"
 import { ColorPicker, DEFAULT_COLOR } from "../ColorPicker"
+import { TravelTime } from "../TravelTime"
 
 const DRAW_TOOLS = [
   { id: "point", label: "Point", icon: MapPin },
@@ -294,6 +295,8 @@ export function DrawPanel() {
           ))}
         </div>
       </section>
+
+      <TravelTime />
 
       {kind && (
         <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">

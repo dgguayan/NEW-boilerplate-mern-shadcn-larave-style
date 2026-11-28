@@ -162,3 +162,34 @@ describe("elevation", () => {
     expect(stats).toEqual({ min: 10, max: 30, gain: 25, loss: 10 })
   })
 })
+
+describe("offline tiles", () => {
+  it("finds the standard tile for a point and counts every zoom level", async () => {
+    const { tilesFor, countTiles, tileUrl } = await import("./tiles.js")
+    const esb = [-73.9857, 40.7484, -73.9857, 40.7484]
+    const tiles = tilesFor(esb)
+    expect(tiles).toHaveLength(15) // one tile per zoom, 0–14
+    expect(tiles.at(-1)).toEqual([14, 4824, 6157])
+    expect(countTiles(esb)).toBe(15)
+    const midtown = [-74.0, 40.74, -73.97, 40.76]
+    expect(countTiles(midtown)).toBe(tilesFor(midtown).length)
+    expect(tileUrl("https://t/{z}/{x}/{y}.pbf", [14, 4824, 6157])).toBe("https://t/14/4824/6157.pbf")
+  })
+  it("clamps to the world at the poles and the antimeridian", async () => {
+    const { tilesFor } = await import("./tiles.js")
+    const world = tilesFor([-180, -90, 180, 90], 2)
+    expect(world).toHaveLength(1 + 4 + 16)
+  })
+})
+
+describe("multi-part polygons", () => {
+  it("counts places inside any part and picks the largest part", async () => {
+    const { largestPolygon } = await import("./geo.js")
+    const small = [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]
+    const big = [[[10, 10], [14, 10], [14, 14], [10, 14], [10, 10]]]
+    const multi = { type: "MultiPolygon", coordinates: [small, big] }
+    expect(placesInside([{ lng: 0.5, lat: 0.5 }, { lng: 12, lat: 12 }, { lng: 5, lat: 5 }], multi)).toHaveLength(2)
+    expect(largestPolygon(multi)).toEqual({ type: "Polygon", coordinates: big })
+    expect(largestPolygon({ type: "Polygon", coordinates: small })).toEqual({ type: "Polygon", coordinates: small })
+  })
+})

@@ -7,24 +7,8 @@ import { BASEMAPS } from "../lib/basemaps"
 import { CATEGORIES, categoryColor } from "../lib/categories"
 import { DATA_LAYERS, MAP_LAYERS, UNAVAILABLE_LAYERS } from "../lib/overlays"
 import { useMapWorkspace } from "../MapContext"
+import { Switch } from "../Switch"
 import { WeatherReadout } from "../Weather"
-
-function Switch({ id, checked, onChange, disabled, label }) {
-  return (
-    <button
-      id={id}
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cn("relative h-5 w-9 shrink-0 rounded-full border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-40", checked ? "border-primary bg-primary" : "bg-muted")}
-    >
-      <span className={cn("absolute top-0.5 size-3.5 rounded-full bg-background shadow transition-[left]", checked ? "left-[1.15rem]" : "left-0.5")} />
-    </button>
-  )
-}
 
 function Legend({ kind, dark }) {
   if (kind === "category")
@@ -72,6 +56,15 @@ function Legend({ kind, dark }) {
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <Star className="size-3.5 fill-amber-500 text-amber-500" aria-hidden="true" />
         Star beside a place: it's in one of your collections
+      </p>
+    )
+  if (kind === "people")
+    return (
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="flex size-4 items-center justify-center rounded-full bg-[#6a4ce2] text-[0.5rem] font-bold text-white" aria-hidden="true">
+          AB
+        </span>
+        Initials on a purple dot, name below. Only people who chose to share appear.
       </p>
     )
   if (kind === "routes") return <p className="text-xs text-muted-foreground">Dashed line in the route's color, joining its stops in order.</p>

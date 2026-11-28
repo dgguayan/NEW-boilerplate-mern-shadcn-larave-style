@@ -11,6 +11,7 @@ export const DATA_LAYERS = [
   { id: "areas", label: "Drawn areas", group: "Your data", legend: "areas", description: "Your drawings and those shared with the workspace.", defaultOn: true },
   { id: "coverage", label: "Locations per area (color-coded)", group: "Your data", legend: "coverage", description: "Shades each drawn area by how many workspace locations fall inside it." },
   { id: "saved", label: "Saved places", group: "Your data", legend: "saved", description: "Places in your collections.", defaultOn: true },
+  { id: "people", label: "People sharing their location", group: "Your data", legend: "people", description: "Workspace members who chose to share their live location. Faded: no update in the last 2 minutes.", defaultOn: true },
   { id: "routes", label: "Saved routes (straight-line preview)", group: "Your data", legend: "routes", description: "Each saved route's stops joined in order. Open a route for its road path." },
 ]
 
@@ -53,6 +54,5 @@ export const UNAVAILABLE_LAYERS = [
   { id: "traffic", label: "Live traffic", reason: "Needs a traffic provider (for example Mapbox or Google) and an API key." },
   { id: "transit", label: "Public transit lines and directions", reason: "Needs a transit routing provider; the free router covers driving, cycling and walking only." },
   { id: "streetview", label: "Street-level imagery", reason: "Needs a Mapillary access token or Google Street View (API key with billing)." },
-  { id: "isochrones", label: "Travel-time areas", reason: "Needs an isochrone service (for example openrouteservice with an API key). Planned for phase 2." },
   { id: "weather-radar", label: "Weather radar tiles", reason: "Needs a weather tile provider. Current conditions for any point are available in Layers." },
 ]

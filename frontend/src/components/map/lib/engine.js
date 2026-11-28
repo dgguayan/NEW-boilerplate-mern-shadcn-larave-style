@@ -12,7 +12,7 @@ import { MAP_LAYERS } from "./overlays"
  */
 
 export const EMPTY = { type: "FeatureCollection", features: [] }
-const SOURCES = ["areas", "heat", "saved-routes", "route", "analysis", "sketch", "saved", "results", "route-stops", "locations", "me"]
+const SOURCES = ["areas", "travel", "heat", "saved-routes", "route", "analysis", "sketch", "saved", "results", "route-stops", "locations", "me", "people"]
 
 /* ── Marker images ────────────────────────────────────── */
 
@@ -112,6 +112,9 @@ export function installLayers(map, { dark }) {
   add({ id: "areas-line", type: "line", source: "areas", filter: ["!=", ["geometry-type"], "Point"], paint: { "line-color": ["get", "color"], "line-width": ["case", ["boolean", ["get", "selected"], false], 4, 2] } })
   add({ id: "areas-point", type: "circle", source: "areas", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-color": ["get", "color"], "circle-radius": 6, "circle-stroke-width": 2, "circle-stroke-color": halo } })
   add({ id: "areas-label", type: "symbol", source: "areas", minzoom: 11, layout: { "text-field": ["get", "label"], "text-font": FONT_BOLD, "text-size": 11, "symbol-placement": "point", "text-max-width": 12 }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.5 } })
+  // Travel-time areas: one sequential hue, nearer = darker; drawn largest first so bands nest.
+  add({ id: "travel-fill", type: "fill", source: "travel", paint: { "fill-color": ["match", ["get", "band"], 0, "#1b64be", 1, "#338ced", "#84b9f3"], "fill-opacity": 0.3 } })
+  add({ id: "travel-line", type: "line", source: "travel", paint: { "line-color": ["match", ["get", "band"], 0, "#0e3d7e", 1, "#1b64be", "#338ced"], "line-width": 1.5 } })
   add({ id: "analysis-fill", type: "fill", source: "analysis", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#ec4647", "fill-opacity": 0.25 } })
   add({ id: "analysis-line", type: "line", source: "analysis", paint: { "line-color": "#ec4647", "line-width": 2, "line-dasharray": [3, 2] } })
   add({ id: "sketch-fill", type: "fill", source: "sketch", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#257de0", "fill-opacity": 0.15 } })
@@ -166,6 +169,31 @@ export function installLayers(map, { dark }) {
     paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.5, "text-opacity": ["step", ["zoom"], 0, 13.5, 1] },
   })
   add({ id: "me-accuracy", type: "fill", source: "me", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#257de0", "fill-opacity": 0.12 } })
+  // People sharing their live location: a ring for accuracy, a dot with initials, the name below.
+  add({ id: "people-accuracy", type: "fill", source: "people", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#6a4ce2", "fill-opacity": 0.1 } })
+  add({
+    id: "people-dot",
+    type: "circle",
+    source: "people",
+    filter: ["==", ["geometry-type"], "Point"],
+    paint: { "circle-radius": 11, "circle-color": "#6a4ce2", "circle-opacity": ["case", ["boolean", ["get", "lastSeen"], false], 0.45, 1], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2.5 },
+  })
+  add({
+    id: "people-label",
+    type: "symbol",
+    source: "people",
+    filter: ["==", ["geometry-type"], "Point"],
+    layout: { "text-field": ["get", "initials"], "text-font": FONT_BOLD, "text-size": 10, "text-allow-overlap": true },
+    paint: { "text-color": "#ffffff" },
+  })
+  add({
+    id: "people-name",
+    type: "symbol",
+    source: "people",
+    filter: ["==", ["geometry-type"], "Point"],
+    layout: { ...text("label", 11, { "text-offset": [0, 1.3] }), "text-optional": false },
+    paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.5 },
+  })
   add({ id: "me-dot", type: "circle", source: "me", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 7, "circle-color": "#257de0", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } })
 }
 
