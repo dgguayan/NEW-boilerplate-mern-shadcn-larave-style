@@ -7,11 +7,15 @@ import tenantMiddleware from '../middlewares/tenant.middleware.js';
 import validate from '../middlewares/validate.middleware.js';
 import {
   createLocationSchema,
+  alertCreateSchema,
+  alertUpdateSchema,
   importLocationsSchema,
+  isochroneSchema,
   itemSchemas,
   placeNoteSchema,
   placeSchema,
   routeSchema,
+  shareSchema,
   updateLocationSchema,
 } from '../validators/map.validators.js';
 
@@ -39,6 +43,23 @@ router.get('/geo/search', geoLimiter, controller.search);
 router.get('/geo/reverse', geoLimiter, controller.reverse);
 router.post('/geo/route', geoLimiter, validate(routeSchema), controller.route);
 router.get('/geo/weather', geoLimiter, controller.weather);
+router.post('/geo/isochrone', geoLimiter, validate(isochroneSchema), controller.isochrone);
+
+// Live sharing: a phone sends a position every 15 s or so; this leaves room without allowing floods.
+const shareLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => String(req.user?.userId || req.ip),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Location updates are arriving too fast. Sharing continues with the next one.' },
+});
+router.get('/live', controller.getLive);
+router.put('/live/share', shareLimiter, validate(shareSchema), controller.share);
+router.delete('/live/share', controller.stopSharing);
+router.post('/alerts', validate(alertCreateSchema), controller.createAlert);
+router.put('/alerts/:id', validate(alertUpdateSchema), controller.updateAlert);
+router.delete('/alerts/:id', controller.deleteAlert);
 
 router.get('/locations', controller.listLocations);
 router.post('/locations', validate(createLocationSchema), controller.createLocation);

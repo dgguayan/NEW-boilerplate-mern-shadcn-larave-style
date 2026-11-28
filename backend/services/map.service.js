@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import MapLocation from '../models/MapLocation.model.js';
 import MapItem from '../models/MapItem.model.js';
+import { removeAlertsFor } from './map-live.service.js';
 
 const RANK = { user: 1, manager: 2, admin: 3, superadmin: 4 };
 const rank = (role) => RANK[role] || 0;
@@ -155,6 +156,7 @@ export async function updateItem({ user, kind, id, data }) {
 export async function deleteItem({ user, kind, id }) {
   const doc = await findOwnItem(user, kind, id);
   await doc.deleteOne();
+  if (kind === 'drawing') await removeAlertsFor(doc._id);
 }
 
 /** Copies an item shared with the workspace (or one's own) into the viewer's private items. */

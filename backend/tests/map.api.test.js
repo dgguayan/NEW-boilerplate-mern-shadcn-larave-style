@@ -39,6 +39,11 @@ const stub = http.createServer((req, res) => {
     const r = { distance: 1000, duration: 600, geometry: { type: 'LineString', coordinates: [[-73.98, 40.75], [-73.96, 40.77]] }, legs: [leg] };
     return req.url.includes('/trip/') ? send(200, { code: 'Ok', trips: [r], waypoints: [{ waypoint_index: 0 }, { waypoint_index: 2 }, { waypoint_index: 1 }] }) : send(200, { code: 'Ok', routes: [r, r] });
   }
+  if (req.url.startsWith('/isochrone')) {
+    const q = JSON.parse(new URL(req.url, 'http://x').searchParams.get('json'));
+    const square = (d) => [[[-73.98 - d, 40.75 - d], [-73.98 + d, 40.75 - d], [-73.98 + d, 40.75 + d], [-73.98 - d, 40.75 + d], [-73.98 - d, 40.75 - d]]];
+    return send(200, { type: 'FeatureCollection', features: q.contours.map((c) => ({ properties: { contour: c.time }, geometry: { type: 'Polygon', coordinates: square(c.time / 1000) } })).reverse() });
+  }
   if (req.url.startsWith('/v1/forecast')) {
     return send(200, { current: { time: '2026-11-29T15:00', temperature_2m: 7.5, apparent_temperature: 5, wind_speed_10m: 12, precipitation: 0, weather_code: 3 } });
   }
@@ -64,6 +69,7 @@ before(async () => {
   process.env.GEO_SEARCH_URL = stubUrl;
   process.env.GEO_ROUTER_URL = stubUrl;
   process.env.WEATHER_URL = stubUrl;
+  process.env.GEO_ISOCHRONE_URL = stubUrl;
 
   const { default: app } = await import('../app.js');
   const { default: Tenant } = await import('../models/Tenant.model.js');
@@ -219,4 +225,86 @@ test('geo: search, reverse, route and weather go through the server with a gener
 
   assert.equal((await api('u1', 'GET', '/geo/search?q=')).status, 422);
   assert.equal((await api('u1', 'GET', '/geo/reverse?lat=91&lng=0')).status, 422);
+});
+
+test('travel-time areas: smallest first, validated, through the server', async () => {
+  const res = await api('u1', 'POST', '/geo/isochrone', { mode: 'foot', lng: -73.98, lat: 40.75, minutes: [15, 5, 10] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data.areas.map((a) => a.minutes), [5, 10, 15]);
+  const call = upstream.calls.at(-1);
+  assert.match(call.url, /^\/isochrone\?json=/);
+  assert.equal(JSON.parse(new URL(call.url, 'http://x').searchParams.get('json')).costing, 'pedestrian');
+  assert.equal(call.agent, 'MERN-Multitenant-Map/1.0');
+  assert.equal((await api('u1', 'POST', '/geo/isochrone', { mode: 'foot', lng: -73.98, lat: 40.75, minutes: [5, 10, 15, 20] })).status, 422);
+  assert.equal((await api('u1', 'POST', '/geo/isochrone', { mode: 'foot', lng: -73.98, lat: 40.75, minutes: [90] })).status, 422);
+});
+
+test('live sharing: opt-in, timed, visible to the workspace only, and stoppable', async () => {
+  assert.equal((await api('u1', 'PUT', '/live/share', { lng: -73.99, lat: 40.73 })).status, 422); // no duration yet
+  const started = await api('u1', 'PUT', '/live/share', { lng: -73.99, lat: 40.73, accuracy: 12, minutes: 15 });
+  assert.equal(started.status, 200);
+  assert.equal(started.body.data.started, true);
+  const minutesLeft = (new Date(started.body.data.share.expiresAt) - Date.now()) / 60000;
+  assert.ok(minutesLeft > 14 && minutesLeft <= 15);
+  assert.equal((await api('u1', 'PUT', '/live/share', { lng: -73.991, lat: 40.731, accuracy: 8 })).body.data.started, false);
+  assert.equal((await api('u1', 'PUT', '/live/share', { lng: -73.99, lat: 40.73, minutes: 7 })).status, 422);
+
+  const seen = (await api('u2', 'GET', '/live')).body.data;
+  assert.deepEqual(seen.people.map((p) => [p.name, p.lng, p.lat, p.accuracy, p.lastSeen]), [['u1', -73.991, 40.731, 8, false]]);
+  assert.equal(seen.me, null);
+  assert.ok(seen.members.some((m) => m.name === 'u2 (you)'));
+  assert.equal((await api('u1', 'GET', '/live')).body.data.me.lng, -73.991);
+  assert.equal((await api('outsider', 'GET', '/live')).body.data.people.length, 0);
+
+  assert.equal((await api('u1', 'DELETE', '/live/share')).status, 200);
+  assert.equal((await api('u2', 'GET', '/live')).body.data.people.length, 0);
+});
+
+test('boundary alerts: fire on enter and leave for people who share, once per change', async () => {
+  const { default: Notification } = await import('../models/Notification.model.js');
+  const square = [[[-73.99, 40.74], [-73.97, 40.74], [-73.97, 40.76], [-73.99, 40.76], [-73.99, 40.74]]];
+  const zone = (await api('u2', 'POST', '/drawings', { name: 'Midtown zone', drawing: { shape: 'polygon', geometry: { type: 'Polygon', coordinates: square } } })).body.data.item;
+  const line = (await api('u2', 'POST', '/drawings', { name: 'A line', drawing: { shape: 'line', geometry: { type: 'LineString', coordinates: [[-73.99, 40.74], [-73.97, 40.76]] } } })).body.data.item;
+
+  assert.equal((await api('u2', 'POST', '/alerts', { drawingId: line.id })).status, 422);
+  assert.equal((await api('u1', 'POST', '/alerts', { drawingId: zone.id })).status, 404); // someone else's private area
+  const created = await api('u2', 'POST', '/alerts', { drawingId: zone.id, trigger: 'both' });
+  assert.equal(created.status, 201);
+  assert.equal((await api('u2', 'POST', '/alerts', { drawingId: zone.id })).status, 409);
+
+  const alertsFor = () => Notification.find({ type: 'map_boundary' }).sort({ createdAt: 1 }).lean();
+  // Starting outside only sets the baseline; starting inside wouldn't report "entered" either.
+  await api('u1', 'PUT', '/live/share', { lng: -74.01, lat: 40.7, accuracy: 10, minutes: 60 });
+  assert.equal((await alertsFor()).length, 0);
+  assert.deepEqual((await api('u1', 'GET', '/live')).body.data.watchingMe, [{ owner: 'u2', area: 'Midtown zone', trigger: 'both', anyone: true }]);
+
+  // A rough fix inside the area is ignored.
+  await api('u1', 'PUT', '/live/share', { lng: -73.98, lat: 40.75, accuracy: 900 });
+  assert.equal((await alertsFor()).length, 0);
+  await api('u1', 'PUT', '/live/share', { lng: -73.98, lat: 40.75, accuracy: 15 });
+  await api('u1', 'PUT', '/live/share', { lng: -73.981, lat: 40.751, accuracy: 15 }); // still inside: nothing new
+  await api('u1', 'PUT', '/live/share', { lng: -74.01, lat: 40.7, accuracy: 15 });
+  let sent = await alertsFor();
+  assert.deepEqual(sent.map((n) => n.title), ['u1 entered “Midtown zone”', 'u1 left “Midtown zone”']);
+  assert.equal(String(sent[0].userId), (await api('u2', 'GET', '/live')).body.data.members.find((m) => m.name === 'u2 (you)').id);
+  assert.match(sent[0].link, /^\/map\?panel=live&at=40\.75000,-73\.98000,16$/);
+
+  // Back in within the same few minutes: the same change isn't sent twice.
+  await api('u1', 'PUT', '/live/share', { lng: -73.98, lat: 40.75, accuracy: 15 });
+  assert.equal((await alertsFor()).length, 2);
+
+  // The owner's own movements don't trigger an "anyone" alert.
+  await api('u2', 'PUT', '/live/share', { lng: -74.01, lat: 40.7, minutes: 15 });
+  await api('u2', 'PUT', '/live/share', { lng: -73.98, lat: 40.75 });
+  assert.equal((await alertsFor()).length, 2);
+
+  // Paused alerts stay quiet; deleting the area removes its alerts.
+  assert.equal((await api('u2', 'PUT', `/alerts/${created.body.data.alert.id}`, { active: false })).status, 200);
+  await api('u1', 'PUT', '/live/share', { lng: -74.01, lat: 40.7, accuracy: 15 });
+  assert.equal((await alertsFor()).length, 2);
+  assert.equal((await api('u1', 'PUT', `/alerts/${created.body.data.alert.id}`, { active: true })).status, 404);
+  await api('u2', 'DELETE', `/drawings/${zone.id}`);
+  assert.deepEqual((await api('u2', 'GET', '/live')).body.data.alerts, []);
+  await api('u1', 'DELETE', '/live/share');
+  await api('u2', 'DELETE', '/live/share');
 });

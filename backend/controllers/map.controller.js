@@ -1,5 +1,6 @@
 import * as map from '../services/map.service.js';
 import * as geo from '../services/geo.service.js';
+import * as live from '../services/map-live.service.js';
 import * as apiResponse from '../utils/apiResponse.js';
 import { audit } from '../utils/audit.js';
 import { pointQuery, searchQuery } from '../validators/map.validators.js';
@@ -98,4 +99,36 @@ export const route = handle(async (req, res) => apiResponse.success(res, await g
 export const weather = handle(async (req, res) => {
   const { lat, lng } = validQuery(pointQuery, req.query);
   return apiResponse.success(res, await geo.weather({ lat, lng }));
+});
+
+export const isochrone = handle(async (req, res) => apiResponse.success(res, await geo.isochrone(req.body)));
+
+/* Live sharing and boundary alerts */
+
+export const getLive = handle(async (req, res) => apiResponse.success(res, await live.getLive({ user: req.user })));
+
+export const share = handle(async (req, res) => {
+  const result = await live.share({ user: req.user, data: req.body });
+  if (result.started) logMap(req, 'live_share_started', `Started sharing live location (${req.body.minutes} min)`);
+  else if (req.body.minutes) logMap(req, 'live_share_extended', `Extended live location sharing (${req.body.minutes} min from now)`);
+  return apiResponse.success(res, result);
+});
+
+export const stopSharing = handle(async (req, res) => {
+  if (await live.stopSharing({ user: req.user })) logMap(req, 'live_share_stopped', 'Stopped sharing live location');
+  return apiResponse.success(res, null, 'Stopped sharing');
+});
+
+export const createAlert = handle(async (req, res) => {
+  const alert = await live.createAlert({ user: req.user, data: req.body });
+  logMap(req, 'alert_created', `Added a boundary alert for “${alert.areaName}”`, { type: 'map_alert', id: alert.id, label: alert.areaName });
+  return apiResponse.created(res, { alert }, 'Alert added');
+});
+
+export const updateAlert = handle(async (req, res) => apiResponse.success(res, { alert: await live.updateAlert({ user: req.user, id: req.params.id, data: req.body }) }, 'Alert updated'));
+
+export const deleteAlert = handle(async (req, res) => {
+  await live.deleteAlert({ user: req.user, id: req.params.id });
+  logMap(req, 'alert_deleted', 'Deleted a boundary alert', { type: 'map_alert', id: req.params.id });
+  return apiResponse.success(res, null, 'Alert deleted');
 });

@@ -5,8 +5,9 @@
  *   search / reverse   Photon (komoot)                 GEO_SEARCH_URL   default https://photon.komoot.io
  *   routing            OSRM servers of FOSSGIS e.V.    GEO_ROUTER_URL   default https://routing.openstreetmap.de
  *   weather            Open-Meteo                      WEATHER_URL      default https://api.open-meteo.com
+ *   travel-time areas  Valhalla servers of FOSSGIS e.V. GEO_ISOCHRONE_URL default https://valhalla1.openstreetmap.de
  *
- * All three are free public services with fair-use policies, meant for light use. Point the
+ * All are free public services with fair-use policies, meant for light use. Point the
  * variables at your own instances (or a paid provider with the same API) for production load.
  */
 
@@ -163,6 +164,33 @@ export async function route({ mode, points, alternatives = false, roundTrip = fa
     order: service === 'trip' && body.waypoints ? body.waypoints.map((w, i) => ({ input: i, position: w.waypoint_index ?? i })).sort((a, b) => a.position - b.position).map((w) => w.input) : null,
     source: 'OSRM · routing.openstreetmap.de (FOSSGIS)',
   };
+}
+
+/* ── Travel-time areas (isochrones) ────────────────────── */
+
+const COSTING = { car: 'auto', bike: 'bicycle', foot: 'pedestrian' };
+const round6 = (n) => Math.round(n * 1e6) / 1e6;
+const roundCoords = (c) => (typeof c[0] === 'number' ? [round6(c[0]), round6(c[1])] : c.map(roundCoords));
+
+/**
+ * Areas reachable from a point within each number of minutes (up to three, at most 60),
+ * at typical speeds with no live traffic. Smallest first.
+ */
+export async function isochrone({ mode, lng, lat, minutes }) {
+  const costing = COSTING[mode];
+  if (!costing) throw httpError(422, 'Choose driving, cycling or walking.');
+  const contours = [...new Set(minutes)].sort((a, b) => a - b).map((time) => ({ time }));
+  const query = { locations: [{ lat: round6(lat), lon: round6(lng) }], costing, contours, polygons: true, denoise: 0.5, generalize: 25 };
+  const url = `${base('GEO_ISOCHRONE_URL', 'https://valhalla1.openstreetmap.de')}/isochrone?json=${encodeURIComponent(JSON.stringify(query))}`;
+  const { status, body } = await getJson(url, 'travel-time');
+  if (status !== 200 || !Array.isArray(body?.features)) {
+    throw httpError(422, body?.error_code === 171 || /no suitable edges/i.test(body?.error || '') ? 'No roads or paths were found near that point. Pick a point on a street.' : body?.error || 'The travel-time area could not be calculated.');
+  }
+  const areas = body.features
+    .filter((f) => ['Polygon', 'MultiPolygon'].includes(f.geometry?.type))
+    .map((f) => ({ minutes: f.properties?.contour, geometry: { type: f.geometry.type, coordinates: roundCoords(f.geometry.coordinates) } }))
+    .sort((a, b) => a.minutes - b.minutes);
+  return { mode, center: { lng, lat }, areas, source: 'Valhalla · valhalla1.openstreetmap.de (FOSSGIS)' };
 }
 
 /* ── Weather ──────────────────────────────────────────── */

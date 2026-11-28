@@ -1,6 +1,8 @@
 import Joi from 'joi';
 import { MAP_CATEGORIES } from '../models/MapLocation.model.js';
 import { DRAWING_SHAPES, ROUTE_MODES } from '../models/MapItem.model.js';
+import { SHARE_MINUTES } from '../models/MapPresence.model.js';
+import { ALERT_TRIGGERS } from '../models/MapAlert.model.js';
 
 const objectId = Joi.string().hex().length(24);
 const lng = Joi.number().min(-180).max(180);
@@ -98,4 +100,24 @@ export const routeSchema = Joi.object({
   alternatives: Joi.boolean().default(false),
   roundTrip: Joi.boolean().default(false),
   optimize: Joi.boolean().default(false),
+});
+
+/* Live sharing, boundary alerts and travel-time areas */
+export const shareSchema = Joi.object({
+  lng: lng.required(),
+  lat: lat.required(),
+  accuracy: Joi.number().min(0).max(100000).allow(null),
+  minutes: Joi.number().valid(...SHARE_MINUTES), // only when starting or extending a share
+});
+export const alertCreateSchema = Joi.object({
+  drawingId: objectId.required(),
+  subjectId: objectId.allow(null),
+  trigger: Joi.string().valid(...ALERT_TRIGGERS),
+});
+export const alertUpdateSchema = Joi.object({ trigger: Joi.string().valid(...ALERT_TRIGGERS), active: Joi.boolean() }).min(1);
+export const isochroneSchema = Joi.object({
+  mode: Joi.string().valid(...ROUTE_MODES).required(),
+  lng: lng.required(),
+  lat: lat.required(),
+  minutes: Joi.array().items(Joi.number().integer().min(1).max(60)).min(1).max(3).unique().required(),
 });
