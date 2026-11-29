@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Skeleton } from '@/components/ui/skeleton';
 import { ProjectsDataTable } from '@/components/projects/projects-data-table.jsx';
 import { projectAccess } from '@/components/projects/access.js';
+import { ProjectDocumentsSheet } from '@/components/projects/ProjectDocumentsSheet.jsx';
 import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { cn } from '@/lib/utils';
 
@@ -200,6 +201,7 @@ export default function Projects() {
   const [dialog, setDialog] = useState(null); // { project? } — null closed, {} create
   const [confirmDelete, setConfirmDelete] = useState(null); // { projects, clear? }
   const [busy, setBusy] = useState(false);
+  const [documentsFor, setDocumentsFor] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -221,6 +223,7 @@ export default function Projects() {
   const canDelete = useCallback((project) => projectAccess(project, user, can).canDelete, [can, user]);
   const openEdit = useCallback((project) => setDialog({ project }), []);
   const openDelete = useCallback((project) => setConfirmDelete({ projects: [project] }), []);
+  const openDocuments = useCallback((project) => setDocumentsFor(project), []);
 
   /** One request per project; toasts a summary, then reloads. */
   const runBulk = async (targets, request, verb, clear) => {
@@ -308,12 +311,15 @@ export default function Projects() {
             data={projects}
             onEdit={openEdit}
             onDelete={openDelete}
+            onDocuments={openDocuments}
             canEdit={canEdit}
             canDelete={canDelete}
             bulkActions={bulkActions}
           />
         )
       )}
+
+      <ProjectDocumentsSheet project={documentsFor} onClose={() => setDocumentsFor(null)} />
 
       <ProjectDialog open={Boolean(dialog)} project={dialog?.project} onClose={() => setDialog(null)} onSaved={reload} />
 

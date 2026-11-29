@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { DateTime } from "luxon"
-import { LoaderCircle, Plus, TriangleAlert, X } from "lucide-react"
+import { FileText, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
 
 import * as calendarApi from "@/api/calendar.api"
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useCalendar } from "./CalendarContext"
 import { RecurrenceEditor, fieldClass } from "./RecurrenceEditor"
+import { DocumentPicker } from "@/components/documents/DocumentPicker"
 import { CATEGORY_COLORS } from "./ui"
 import { allDayDate, fromInputs, fromJS, timeZones, toDateInput, toTimeInput, zoneLabel } from "./lib/dates"
 import { STATUSES } from "./lib/filters"
@@ -186,6 +187,7 @@ export function EventFormSheet() {
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState(null)
   const [conflicts, setConflicts] = useState([])
+  const [pickingDocs, setPickingDocs] = useState(false)
   const titleRef = useRef(null)
 
   useEffect(() => {
@@ -617,7 +619,14 @@ export function EventFormSheet() {
                 <div key={i} className="flex items-start gap-2">
                   <div className="grid flex-1 gap-2 sm:grid-cols-2">
                     <input aria-label={`Document ${i + 1} name`} placeholder="Name" className={fieldClass} value={a.name} onChange={(e) => set({ attachments: values.attachments.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
-                    <input aria-label={`Document ${i + 1} link`} placeholder="https:// or /docs/…" className={fieldClass} value={a.url} onChange={(e) => set({ attachments: values.attachments.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} {...(errors[`attachment${i}`] ? { "aria-invalid": true } : {})} />
+                    {a.documentId ? (
+                      <p className="flex h-8 items-center gap-1.5 text-xs text-muted-foreground">
+                        <FileText className="size-3.5" aria-hidden="true" />
+                        From the document library
+                      </p>
+                    ) : (
+                      <input aria-label={`Document ${i + 1} link`} placeholder="https:// or /docs/…" className={fieldClass} value={a.url} onChange={(e) => set({ attachments: values.attachments.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} {...(errors[`attachment${i}`] ? { "aria-invalid": true } : {})} />
+                    )}
                     {errors[`attachment${i}`] && <p className="text-xs text-destructive sm:col-span-2">{errors[`attachment${i}`]}</p>}
                   </div>
                   <Button type="button" variant="ghost" size="icon" aria-label={`Remove document ${i + 1}`} onClick={() => set({ attachments: values.attachments.filter((_, j) => j !== i) })}>
@@ -626,11 +635,31 @@ export function EventFormSheet() {
                 </div>
               ))}
               {values.attachments.length < 20 && (
-                <Button type="button" variant="outline" size="sm" onClick={() => set({ attachments: [...values.attachments, { name: "", url: "" }] })}>
-                  <Plus data-icon="inline-start" />
-                  Add document link
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setPickingDocs(true)}>
+                    <FileText data-icon="inline-start" />
+                    Choose from Documents
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => set({ attachments: [...values.attachments, { name: "", url: "" }] })}>
+                    <Plus data-icon="inline-start" />
+                    Add document link
+                  </Button>
+                </div>
               )}
+              {values.attachments.some((a) => a.documentId) && (
+                <p className="text-xs text-muted-foreground">Documents from the library open for signed-in members who can see them in the library. Public event pages leave them out.</p>
+              )}
+              <DocumentPicker
+                open={pickingDocs}
+                onClose={() => setPickingDocs(false)}
+                title="Attach documents to this event"
+                exclude={values.attachments.filter((a) => a.documentId).map((a) => a.documentId)}
+                onPick={(items) =>
+                  set({
+                    attachments: [...values.attachments, ...items.map((d) => ({ name: d.name, url: `/documents?doc=${d._id}`, documentId: d._id }))].slice(0, 20),
+                  })
+                }
+              />
             </Section>
 
             <Section title="Custom fields">

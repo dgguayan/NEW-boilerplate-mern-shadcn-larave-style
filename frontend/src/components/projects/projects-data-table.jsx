@@ -21,10 +21,10 @@ const INITIAL_STATE = {
   sorting: [{ id: 'createdAt', desc: true }],
 };
 
-export function ProjectsDataTable({ data, onEdit, onDelete, canEdit, canDelete, bulkActions }) {
+export function ProjectsDataTable({ data, onEdit, onDelete, onDocuments, canEdit, canDelete, bulkActions }) {
   const columns = useMemo(
-    () => createColumns({ onEdit, onDelete, canEdit, canDelete }),
-    [onEdit, onDelete, canEdit, canDelete],
+    () => createColumns({ onEdit, onDelete, onDocuments, canEdit, canDelete }),
+    [onEdit, onDelete, onDocuments, canEdit, canDelete],
   );
 
   return (

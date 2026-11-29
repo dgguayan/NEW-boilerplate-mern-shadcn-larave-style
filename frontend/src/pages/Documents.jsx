@@ -16,6 +16,7 @@ import {
   Tag,
   Trash2,
   Upload,
+  Users,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -39,6 +40,7 @@ import { UploadPanel, useUploads } from "@/components/documents/uploads"
 
 const VIEWS = [
   { key: "all", label: "All documents", icon: FolderOpen },
+  { key: "shared", label: "Shared with me", icon: Users },
   { key: "starred", label: "Starred", icon: Star },
   { key: "recent", label: "Recent", icon: Clock },
   { key: "trash", label: "Trash", icon: Trash2 },
@@ -155,6 +157,8 @@ export default function Documents() {
   const rows = useMemo(() => {
     if (view === "trash") return trash?.items || []
     if (view === "starred") return items.filter((i) => i.starred)
+    // Shared by name, top-most only: a shared folder stands for what is inside it.
+    if (view === "shared") return items.filter((i) => i.sharedWithMe && !i.path.some((p) => byId.get(p.id)?.sharedWithMe))
     if (view === "recent") return (recent || []).map((r) => byId.get(r.id) && { ...byId.get(r.id), recentAt: r.at }).filter(Boolean)
     if (view === "search") {
       const words = find.toLowerCase().split(/\s+/).filter(Boolean)
@@ -475,6 +479,7 @@ export default function Documents() {
   const emptyMessage = {
     all: canAddHere ? "Nothing here yet. Drop files on this page, or use Upload." : "This folder is empty.",
     starred: "Nothing starred yet. Star documents you use often to find them here.",
+    shared: "Nothing has been shared with you by name yet. Documents everyone can see are under All documents.",
     recent: "Documents you open or change show up here.",
     trash: "The trash is empty.",
     search: hits === null ? "Searching…" : `Nothing matches “${find}”.`,

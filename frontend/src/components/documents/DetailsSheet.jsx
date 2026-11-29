@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { Link } from "react-router-dom"
 import {
   ArchiveRestore,
   Copy,
@@ -16,6 +17,11 @@ import {
   Tag,
   Trash2,
   Upload,
+  CalendarDays,
+  FolderKanban,
+  Link2,
+  Users,
+  X,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -31,6 +37,7 @@ import { AccessLabel, formatDate, locationOf } from "./columns"
 import { VisibilitySelect } from "./dialogs"
 import { ACCEPT, downloadItem, formatFileSize, plural, readError, typeMeta } from "./lib"
 import { ItemPreview } from "./Thumb"
+import { SharingPanel } from "./SharingPanel"
 
 const ACTIVITY_ICONS = {
   created: FilePlus2,
@@ -41,6 +48,11 @@ const ACTIVITY_ICONS = {
   moved: FolderInput,
   edited: Tag,
   visibility_changed: Eye,
+  shared: Users,
+  link_created: Link2,
+  link_revoked: Link2,
+  linked: FolderKanban,
+  unlinked: FolderKanban,
   copied: Copy,
   trashed: Trash2,
   restored: ArchiveRestore,
@@ -56,6 +68,11 @@ const ACTIVITY_LABEL = {
   moved: "Moved",
   edited: "Edited",
   visibility_changed: "Changed who can see it",
+  shared: "Sharing",
+  link_created: "Made a link for anyone",
+  link_revoked: "Turned off a link",
+  linked: "Attached",
+  unlinked: "Detached",
   copied: "Made as a copy",
   trashed: "Moved to the trash",
   restored: "Restored",
@@ -146,10 +163,15 @@ export function DetailsSheet({ item, open, onOpenChange, actions, onChanged }) {
           <TabsList className="mx-4 mt-3">
             <TabsTrigger value="details">Details</TabsTrigger>
             {current.kind === "file" && <TabsTrigger value="versions">Versions ({current.versionCount})</TabsTrigger>}
+            <TabsTrigger value="sharing">Sharing{current.sharedWith?.length ? ` (${current.sharedWith.length})` : ""}</TabsTrigger>
             <TabsTrigger value="activity">Activity</TabsTrigger>
           </TabsList>
           <TabsContent value="details" className="p-4">
             <DetailsForm item={current} onSaved={changed} />
+            {current.kind === "file" && <UsedIn item={current} onChanged={changed} />}
+          </TabsContent>
+          <TabsContent value="sharing" className="p-4">
+            <SharingPanel item={current} onChanged={() => changed(null)} />
           </TabsContent>
           {current.kind === "file" && (
             <TabsContent value="versions" className="p-4">
@@ -483,5 +505,72 @@ function Activity({ id, reload }) {
       <p className="mt-4 text-xs text-muted-foreground">Views and downloads are counted once an hour per person. Activity is kept for a year.</p>
       {rows.length >= 200 && <p className="mt-1 text-xs text-muted-foreground">{plural(200, "entry", "entries")} shown, newest first.</p>}
     </>
+  )
+}
+
+/** Projects and calendar events this document is attached to (those this person can see). */
+function UsedIn({ item, onChanged }) {
+  const [data, setData] = useState(null)
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    let live = true
+    docsApi
+      .usedIn(item._id)
+      .then((res) => live && setData(res.data.data))
+      .catch(() => live && setData({ projects: [], events: [], hidden: 0 }))
+    return () => {
+      live = false
+    }
+  }, [item._id, reload])
+
+  const detach = async (project) => {
+    try {
+      await docsApi.unlinkProject(item._id, project.id)
+      toast.success(`Removed from ${project.title}`)
+      setReload((n) => n + 1)
+      onChanged(null)
+    } catch (err) {
+      toast.error(docsApi.errorMessage(err, "Couldn’t remove it."))
+    }
+  }
+
+  return (
+    <section aria-labelledby="used-in-heading" className="mt-5 grid gap-2 border-t pt-4 text-sm">
+      <h3 id="used-in-heading" className="font-medium">
+        Used in
+      </h3>
+      {!data ? (
+        <Skeleton className="h-10 w-full" />
+      ) : !data.projects.length && !data.events.length && !data.hidden ? (
+        <p className="text-muted-foreground">Not attached to any project or event. Attach it from a project’s Documents, or from an event’s Documents section.</p>
+      ) : (
+        <ul className="grid gap-1.5">
+          {data.projects.map((p) => (
+            <li key={p.id} className="flex items-center gap-2">
+              <FolderKanban className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <Link to={`/projects?q=${encodeURIComponent(p.code || p.title)}`} className="min-w-0 flex-1 truncate underline-offset-4 hover:underline">
+                {p.title}
+                <span className="sr-only"> (project)</span>
+              </Link>
+              {p.canEdit && (
+                <Button size="icon-sm" variant="ghost" aria-label={`Remove from ${p.title}`} onClick={() => detach(p)}>
+                  <X />
+                </Button>
+              )}
+            </li>
+          ))}
+          {data.events.map((e) => (
+            <li key={e.id} className="flex items-center gap-2">
+              <CalendarDays className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <Link to={`/calendar?event=${e.id}`} className="min-w-0 flex-1 truncate underline-offset-4 hover:underline">
+                {e.title}
+              </Link>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatDate(e.start)}</span>
+            </li>
+          ))}
+          {data.hidden > 0 && <li className="text-xs text-muted-foreground">Also attached to {plural(data.hidden, "project")} you can’t see.</li>}
+        </ul>
+      )}
+    </section>
   )
 }

@@ -41,7 +41,7 @@ export function typeGroup(type) {
 }
 
 export const ACCESS_META = {
-  private: { label: "Only me", long: "Only the owner", icon: Lock, description: "Only the owner (and people it’s shared with) can see it." },
+  private: { label: "Private", long: "Private", icon: Lock, description: "Only the owner, and people it’s shared with by name, can see it." },
   view: { label: "Everyone can view", long: "Everyone can view", icon: Globe, description: "Everyone in the workspace can view and download it." },
   edit: { label: "Everyone can edit", long: "Everyone can edit", icon: Users, description: "Everyone in the workspace can view it, rename it, upload new versions and add files." },
 }

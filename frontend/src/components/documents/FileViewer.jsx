@@ -160,7 +160,7 @@ function Notice({ icon: Icon, title, tone, children }) {
   )
 }
 
-function TextPreview({ text }) {
+export function TextPreview({ text }) {
   const shown = text.length > MAX_TEXT_SHOWN ? text.slice(0, MAX_TEXT_SHOWN) : text
   return (
     <>
@@ -170,7 +170,7 @@ function TextPreview({ text }) {
   )
 }
 
-function CsvPreview({ text }) {
+export function CsvPreview({ text }) {
   const rows = useMemo(() => parseCsv(text, MAX_ROWS_SHOWN + 1), [text])
   if (!rows.length) return <Notice icon={FileQuestion} title="This file is empty" />
   const [head, ...body] = rows

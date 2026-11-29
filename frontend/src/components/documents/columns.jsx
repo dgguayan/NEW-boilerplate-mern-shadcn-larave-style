@@ -15,6 +15,7 @@ import {
   Star,
   StarOff,
   Trash2,
+  Users,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -56,12 +57,20 @@ export const columnLabels = {
   purgeAt: "Deleted for good",
 }
 
+/** "Private", "Everyone can view"… plus how many people it is shared with by name. */
+export const accessText = (item) => {
+  const base = item.access === "private" && item.isMine && !item.sharedWith?.length ? "Only me" : (ACCESS_META[item.access] || ACCESS_META.private).label
+  const people = item.sharedWith?.length || 0
+  return people ? `${base} · ${people} ${people === 1 ? "person" : "people"}` : base
+}
+
 export function AccessLabel({ item, short = false }) {
   const meta = ACCESS_META[item.access] || ACCESS_META.private
+  const Icon = item.sharedWith?.length || item.sharedWithMe ? Users : meta.icon
   const label = (
-    <span className="inline-flex items-center gap-1.5">
-      <meta.icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      {meta.label}
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="truncate">{item.sharedWithMe && item.access === "private" ? "Shared with you" : accessText(item)}</span>
     </span>
   )
   if (short || !item.accessFrom) return label

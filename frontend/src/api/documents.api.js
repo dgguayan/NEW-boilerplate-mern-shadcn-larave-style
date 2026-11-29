@@ -1,3 +1,4 @@
+import axios from 'axios';
 import api from './axios.js';
 
 const base = '/documents';
@@ -40,5 +41,22 @@ export const uploadVersion = (id, file, params, opts) => sendFile(`${base}/${id}
 export const fetchContent = (id, { version, download, signal } = {}) =>
   api.get(`${base}/${id}/content`, { params: { version, download: download ? 1 : undefined }, responseType: 'blob', timeout: 120000, signal });
 export const fetchThumbnail = (id, signal) => api.get(`${base}/${id}/thumbnail`, { responseType: 'blob', signal });
+
+// Sharing with people, links for anyone, projects and events
+export const listMembers = () => api.get(`${base}/members`);
+export const setAccess = (id, entries) => api.put(`${base}/${id}/access`, { entries });
+export const listLinks = (id) => api.get(`${base}/${id}/links`);
+export const createLink = (id, data) => api.post(`${base}/${id}/links`, data);
+export const revokeLink = (id, linkId) => api.delete(`${base}/${id}/links/${linkId}`);
+export const usedIn = (id) => api.get(`${base}/${id}/used-in`);
+export const linkProject = (id, projectId) => api.put(`${base}/${id}/projects/${projectId}`);
+export const unlinkProject = (id, projectId) => api.delete(`${base}/${id}/projects/${projectId}`);
+export const forProject = (projectId) => api.get(`${base}/for-project/${projectId}`);
+
+// A link for anyone: no sign-in, so not through the app's client (which sends a 401 to the login page).
+const open = axios.create({ baseURL: import.meta.env.VITE_API_URL || '/api', timeout: 120000 });
+export const getSharedFile = (token) => open.get(`/share/${token}`);
+export const fetchSharedContent = (token, password, download) =>
+  open.post(`/share/${token}/content`, { password: password || undefined }, { params: { download: download ? 1 : undefined }, responseType: 'blob' });
 
 export { errorMessage } from './calendar.api.js';

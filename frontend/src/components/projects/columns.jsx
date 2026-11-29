@@ -1,6 +1,7 @@
 import { createColumnHelper } from '@tanstack/react-table';
 import {
   Copy,
+  FileText,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -86,7 +87,7 @@ function MoneyCell({ value, negativeTone = false }) {
 }
 
 /**
- * @param {{ onEdit: Function, onDelete: Function, canEdit: Function, canDelete: Function }} actions
+ * @param {{ onEdit: Function, onDelete: Function, canEdit: Function, canDelete: Function, onDocuments?: Function }} actions
  */
 export function createColumns(actions) {
   const money = (key, label, extra = {}) => ({
@@ -235,6 +236,12 @@ export function createColumns(actions) {
                 <DropdownMenuItem onClick={() => navigator.clipboard.writeText(project.code)}>
                   <Copy className="size-4" />
                   Copy code
+                </DropdownMenuItem>
+              )}
+              {actions.onDocuments && (
+                <DropdownMenuItem onClick={() => actions.onDocuments(project)}>
+                  <FileText />
+                  Documents
                 </DropdownMenuItem>
               )}
               {(canEdit || canDelete) && <DropdownMenuSeparator />}

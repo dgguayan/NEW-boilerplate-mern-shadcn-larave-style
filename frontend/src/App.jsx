@@ -24,6 +24,7 @@ import SecurityGate from "./components/SecurityGate.jsx"
 const PublicCalendarPage = lazy(() => import("./pages/public/PublicCalendar.jsx"))
 const PublicEventPage = lazy(() => import("./pages/public/PublicEvent.jsx"))
 const EmbedWidgetPage = lazy(() => import("./pages/public/EmbedWidget.jsx"))
+const SharedFilePage = lazy(() => import("./pages/public/SharedFile.jsx"))
 
 /**
  * The embed widget sits on other websites, so its colours come from its own ?theme= (auto follows
@@ -90,6 +91,7 @@ export default function App() {
               <Route path="/p/:tenant" element={<Suspense fallback={null}><PublicCalendarPage /></Suspense>} />
               <Route path="/p/:tenant/events/:slug" element={<Suspense fallback={null}><PublicEventPage /></Suspense>} />
               <Route path="/embed/:tenant" element={<Suspense fallback={null}><EmbedWidgetPage /></Suspense>} />
+              <Route path="/s/:token" element={<Suspense fallback={null}><SharedFilePage /></Suspense>} />
               <Route path="/confirm-password" element={<ProtectedRoute><ConfirmPassword /></ProtectedRoute>} />
               <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
                 <Route path="/dashboard" element={<Dashboard />} />
