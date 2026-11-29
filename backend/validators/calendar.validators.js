@@ -66,7 +66,7 @@ const eventFields = {
   }).allow(null),
   externalUrl: httpUrl.allow(''),
   attachments: Joi.array()
-    .items(Joi.object({ name: Joi.string().trim().min(1).max(200).required(), url: linkUrl.required() }))
+    .items(Joi.object({ name: Joi.string().trim().min(1).max(200).required(), url: linkUrl.required(), documentId: Joi.string().hex().length(24) }))
     .max(20),
   customFields: Joi.array()
     .items(Joi.object({ label: Joi.string().trim().min(1).max(60).required(), value: Joi.string().trim().max(500).allow('') }))

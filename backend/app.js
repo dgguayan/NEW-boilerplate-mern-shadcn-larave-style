@@ -13,6 +13,8 @@ import adminRoutes from './routes/admin.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import publicRoutes from './routes/public.routes.js';
 import mapRoutes from './routes/map.routes.js';
+import documentRoutes from './routes/documents.routes.js';
+import sharedFileRoutes from './routes/shared-files.routes.js';
 import errorMiddleware from './middlewares/error.middleware.js';
 
 const app = express();
@@ -37,6 +39,8 @@ app.use(rateLimit({
 app.use('/api/calendar', express.json({ limit: '200kb' }));
 // Map imports and drawings carry many coordinates.
 app.use('/api/map', express.json({ limit: '2mb' }));
+// Document search text and preview images (uploads themselves are streamed, never parsed).
+app.use('/api/documents', express.json({ limit: '600kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
@@ -57,6 +61,8 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/public', publicRoutes);
 app.use('/api/map', mapRoutes);
+app.use('/api/documents', documentRoutes);
+app.use('/api/share', sharedFileRoutes);
 
 // ── 404 ───────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ success: false, message: 'Route not found' }));

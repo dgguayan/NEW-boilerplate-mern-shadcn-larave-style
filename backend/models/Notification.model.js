@@ -8,6 +8,7 @@ export const NOTIFICATION_TYPES = [
   'event_deleted',
   'waitlist_promoted', // you got a place
   'map_boundary', // someone sharing their location entered or left an area you watch
+  'document_shared', // someone shared a document or folder with you
 ];
 
 const { ObjectId } = mongoose.Schema.Types;

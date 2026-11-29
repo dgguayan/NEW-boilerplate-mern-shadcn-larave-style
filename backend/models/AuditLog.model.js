@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-export const LOG_CATEGORIES = ['auth', 'user', 'project', 'calendar', 'map', 'admin'];
+export const LOG_CATEGORIES = ['auth', 'user', 'project', 'calendar', 'map', 'document', 'admin'];
 
 // Entries expire automatically after AUDIT_LOG_RETENTION_DAYS (default one year).
 export const RETENTION_DAYS =Math.max(1, parseInt(process.env.AUDIT_LOG_RETENTION_DAYS, 10) || 365);

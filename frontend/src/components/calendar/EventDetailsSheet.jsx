@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { Link } from "react-router-dom"
 import { DateTime } from "luxon"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 import {
@@ -8,6 +9,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileText,
   Eye,
   Globe,
   Link2,
@@ -343,10 +345,18 @@ export function EventDetailsSheet() {
                     <ul className="space-y-1">
                       {event.attachments.map((a) => (
                         <li key={a.url}>
-                          <a href={a.url} {...ext} className="inline-flex items-center gap-2 text-sm underline-offset-4 hover:underline">
-                            <Paperclip className="size-4 text-muted-foreground" aria-hidden="true" />
-                            {a.name}
-                          </a>
+                          {a.documentId ? (
+                            // From the document library: opens in the app, for people who can see it there.
+                            <Link to={`/documents?doc=${a.documentId}`} className="inline-flex items-center gap-2 text-sm underline-offset-4 hover:underline">
+                              <FileText className="size-4 text-muted-foreground" aria-hidden="true" />
+                              {a.name}
+                            </Link>
+                          ) : (
+                            <a href={a.url} {...ext} className="inline-flex items-center gap-2 text-sm underline-offset-4 hover:underline">
+                              <Paperclip className="size-4 text-muted-foreground" aria-hidden="true" />
+                              {a.name}
+                            </a>
+                          )}
                         </li>
                       ))}
                     </ul>

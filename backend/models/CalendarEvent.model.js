@@ -77,6 +77,7 @@ const eventSchema = new mongoose.Schema(
         _id: false,
         name: { type: String, trim: true, maxlength: 200 },
         url: { type: String, trim: true, maxlength: 2048 },
+        documentId: { type: mongoose.Schema.Types.ObjectId, ref: 'DocItem' }, // from the document library
       },
     ],
     customFields: [
@@ -108,5 +109,6 @@ eventSchema.index({ tenantId: 1, deleted: 1, start: 1, end: 1 });
 eventSchema.index({ tenantId: 1, deleted: 1, 'recurrence.freq': 1 });
 eventSchema.index({ tenantId: 1, slug: 1 }, { unique: true });
 eventSchema.index({ tenantId: 1, externalUid: 1 }, { sparse: true });
+eventSchema.index({ tenantId: 1, 'attachments.documentId': 1 });
 
 export default mongoose.model('CalendarEvent', eventSchema);
