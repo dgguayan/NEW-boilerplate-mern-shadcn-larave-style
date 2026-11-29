@@ -70,7 +70,13 @@ export const PERMISSIONS = [
   },
   {
     module: 'Documents',
-    actions: [{ key: 'documents.view', label: 'Preview and download documents', access: all }],
+    actions: [
+      { key: 'documents.view', label: 'Preview and download documents', access: all, note: 'Their own, and those whose owner (or a folder above them) lets everyone view. Private documents stay private, administrators included.' },
+      { key: 'documents.upload', label: 'Upload files and create folders', access: all, note: 'At the top level, or inside folders they can edit.' },
+      { key: 'documents.edit', label: 'Rename, move, tag and upload new versions', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' }, note: '“Own” also covers documents whose owner lets everyone edit, and everything inside folders they own.' },
+      { key: 'documents.trash', label: 'Move documents to the trash and restore them', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' }, note: `Trashed documents are deleted for good after 30 days.` },
+      { key: 'documents.visibility', label: 'Change who can see a document, delete it for good', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' } },
+    ],
   },
   {
     module: 'Administration',
