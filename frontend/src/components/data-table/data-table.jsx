@@ -101,6 +101,8 @@ function stringifyCellValue(value) {
  * @param {boolean}  [props.syncUrl]      keep the search text and filters in the URL (?q=…&<columnId>=…)
  * @param {(rows: object[], clearSelection: () => void) => React.ReactNode} [props.bulkActions]
  *        buttons shown in a bar while rows are selected; receives the selected rows' data
+ * @param {'table' | 'grid'} [props.layout]  'grid' shows `renderGrid` in place of the table, same filters and paging
+ * @param {(rows: object[]) => React.ReactNode} [props.renderGrid]  this page's rows (TanStack rows) as cards
  */
 export function DataTable({
   data,
@@ -117,6 +119,8 @@ export function DataTable({
   storageKey,
   syncUrl = false,
   bulkActions,
+  layout = 'table',
+  renderGrid,
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
@@ -537,68 +541,72 @@ export function DataTable({
         </div>
       )}
 
-      {/* ── Table ── */}
-      <div
-        role="grid"
-        tabIndex={0}
-        onKeyDown={handleGridKeyDown}
-        className="overflow-auto rounded-lg border bg-background shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      >
-        <Table
-          className="table-fixed border-separate border-spacing-0"
-          style={{ minWidth: table.getTotalSize(), width: '100%' }}
+      {/* ── Table (or the page's own card grid) ── */}
+      {layout === 'grid' && renderGrid ? (
+        renderGrid(table.getRowModel().rows.filter((row) => !row.getIsGrouped()))
+      ) : (
+        <div
+          role="grid"
+          tabIndex={0}
+          onKeyDown={handleGridKeyDown}
+          className="overflow-auto rounded-lg border bg-background shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         >
-          <TableHeader className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    colSpan={header.colSpan}
-                    style={getPinnedStyles(header.column)}
-                    className={cn(
-                      'relative bg-muted/95',
-                      NON_DATA_COLUMNS.includes(header.column.id) ? 'px-2' : 'px-4',
-                      pinnedEdgeClass(header.column.getIsPinned()),
-                    )}
-                  >
-                    {header.isPlaceholder ? null : <table.FlexRender header={header} />}
-                    {header.column.getCanResize() && (
-                      <button
-                        type="button"
-                        aria-label={`Resize ${header.column.id} column`}
-                        onDoubleClick={() => header.column.resetSize()}
-                        onMouseDown={header.getResizeHandler()}
-                        onTouchStart={header.getResizeHandler()}
-                        className={cn(
-                          'absolute top-0 right-0 h-full w-1 cursor-col-resize touch-none select-none hover:bg-primary',
-                          header.column.getIsResizing() && 'bg-primary',
-                        )}
-                      />
-                    )}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {topRows.map((row) => renderRow(row, true))}
-            {centerRows.length ? (
-              centerRows.map((row) => renderRow(row))
-            ) : (
-              <TableRow>
-                <TableCell colSpan={table.getVisibleLeafColumns().length} className="h-32 text-center">
-                  <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                    <Search className="size-6" />
-                    {emptyMessage}
-                  </div>
-                </TableCell>
-              </TableRow>
-            )}
-            {bottomRows.map((row) => renderRow(row, true))}
-          </TableBody>
-        </Table>
-      </div>
+          <Table
+            className="table-fixed border-separate border-spacing-0"
+            style={{ minWidth: table.getTotalSize(), width: '100%' }}
+          >
+            <TableHeader className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
+              {table.getHeaderGroups().map((headerGroup) => (
+                <TableRow key={headerGroup.id}>
+                  {headerGroup.headers.map((header) => (
+                    <TableHead
+                      key={header.id}
+                      colSpan={header.colSpan}
+                      style={getPinnedStyles(header.column)}
+                      className={cn(
+                        'relative bg-muted/95',
+                        NON_DATA_COLUMNS.includes(header.column.id) ? 'px-2' : 'px-4',
+                        pinnedEdgeClass(header.column.getIsPinned()),
+                      )}
+                    >
+                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                      {header.column.getCanResize() && (
+                        <button
+                          type="button"
+                          aria-label={`Resize ${header.column.id} column`}
+                          onDoubleClick={() => header.column.resetSize()}
+                          onMouseDown={header.getResizeHandler()}
+                          onTouchStart={header.getResizeHandler()}
+                          className={cn(
+                            'absolute top-0 right-0 h-full w-1 cursor-col-resize touch-none select-none hover:bg-primary',
+                            header.column.getIsResizing() && 'bg-primary',
+                          )}
+                        />
+                      )}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {topRows.map((row) => renderRow(row, true))}
+              {centerRows.length ? (
+                centerRows.map((row) => renderRow(row))
+              ) : (
+                <TableRow>
+                  <TableCell colSpan={table.getVisibleLeafColumns().length} className="h-32 text-center">
+                    <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                      <Search className="size-6" />
+                      {emptyMessage}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )}
+              {bottomRows.map((row) => renderRow(row, true))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
 
       {/* ── Footer ── */}
       <div className="flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between">
@@ -673,13 +681,15 @@ export function DataTable({
       </div>
 
       {/* ── Hints ── */}
-      <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-3">
-        <p className="flex items-center gap-1.5">
-          <Maximize2 className="size-3.5" /> Drag cells to select; use Shift + arrow keys to extend.
-        </p>
-        <p>Shift-click sortable headers for multi-column sorting.</p>
-        <p>Drag header edges to resize; double-click to reset width.</p>
-      </div>
+      {layout !== 'grid' && (
+        <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-3">
+          <p className="flex items-center gap-1.5">
+            <Maximize2 className="size-3.5" /> Drag cells to select; use Shift + arrow keys to extend.
+          </p>
+          <p>Shift-click sortable headers for multi-column sorting.</p>
+          <p>Drag header edges to resize; double-click to reset width.</p>
+        </div>
+      )}
     </div>
   );
 }

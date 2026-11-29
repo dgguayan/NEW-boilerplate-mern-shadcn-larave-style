@@ -21,3 +21,36 @@ export function downloadCsv(fileName, text) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/**
+ * Reads CSV text into rows of cells (quoted cells, "" escapes, CRLF or LF line ends).
+ * Stops after `maxRows` rows so a huge file can still be previewed quickly.
+ */
+export function parseCsv(text, maxRows = Infinity) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < text.length && rows.length < maxRows; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === '') quoted = true;
+    else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else cell += ch;
+  }
+  if ((cell !== '' || row.length) && rows.length < maxRows) rows.push([...row, cell]);
+  return rows;
+}

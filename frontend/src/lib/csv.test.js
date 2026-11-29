@@ -20,3 +20,16 @@ describe('csvCell', () => {
     expect(toCsv([['a', 'b'], [1, '=x']])).toBe('"a","b"\n"1","\'=x"');
   });
 });
+
+describe('parseCsv', async () => {
+  const { parseCsv } = await import('./csv.js');
+  it('reads quoted cells, escaped quotes and both line ends', () => {
+    expect(parseCsv('a,b\r\n"x, y","say ""hi"""\nlast,')).toEqual([['a', 'b'], ['x, y', 'say "hi"'], ['last', '']]);
+  });
+  it('keeps line breaks inside quotes and stops at maxRows', () => {
+    expect(parseCsv('"one\ntwo",2\n3,4\n5,6', 2)).toEqual([['one\ntwo', '2'], ['3', '4']]);
+  });
+  it('ignores a final line end', () => {
+    expect(parseCsv('a,b\n')).toEqual([['a', 'b']]);
+  });
+});
