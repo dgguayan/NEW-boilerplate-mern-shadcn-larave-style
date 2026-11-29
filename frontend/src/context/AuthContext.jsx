@@ -32,6 +32,9 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('user');
     sessionStorage.removeItem('securityPasswordConfirmation');
+    // Offline map areas belong to this person: their names and tiles go with them.
+    try { localStorage.removeItem('map.offlineAreas.v1'); } catch { /* storage blocked */ }
+    if (typeof caches !== 'undefined') caches.delete('map-tiles-v1').catch(() => {});
     setUser(null);
   }, []);
 

@@ -12,6 +12,7 @@ import calendarRoutes from './routes/calendar.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import mapRoutes from './routes/map.routes.js';
 import errorMiddleware from './middlewares/error.middleware.js';
 
 const app = express();
@@ -34,6 +35,8 @@ app.use(rateLimit({
 // ── Parsers ───────────────────────────────────────────────
 // Calendar events carry long descriptions and undo snapshots; everything else keeps the 10kb cap.
 app.use('/api/calendar', express.json({ limit: '200kb' }));
+// Map imports and drawings carry many coordinates.
+app.use('/api/map', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
@@ -53,6 +56,7 @@ app.use('/api/calendar', calendarRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/public', publicRoutes);
+app.use('/api/map', mapRoutes);
 
 // ── 404 ───────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ success: false, message: 'Route not found' }));

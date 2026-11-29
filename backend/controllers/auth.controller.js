@@ -2,6 +2,7 @@ import * as authService from '../services/auth.service.js';
 import * as apiResponse from '../utils/apiResponse.js';
 import { audit, auditFailedLogin } from '../utils/audit.js';
 import { verifyRefreshToken } from '../utils/jwt.js';
+import { stopSharingFor } from '../services/map-live.service.js';
 import User from '../models/User.model.js';
 
 const COOKIE_OPTS = {
@@ -60,6 +61,8 @@ export const logout = async (req, res) => {
   // Best effort: identify who is signing out from their refresh token.
   try {
     const { userId } = verifyRefreshToken(req.cookies?.refreshToken);
+    // Signing out ends a live location share straight away.
+    await stopSharingFor(userId).catch(() => {});
     const user = await User.findById(userId).select('name email role tenantId').lean();
     if (user) {
       audit(req, {
