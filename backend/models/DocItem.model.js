@@ -7,7 +7,8 @@ const { ObjectId } = mongoose.Schema.Types;
  *   private — only the owner (and people it is shared with)
  *   view    — everyone in the workspace can view
  *   edit    — everyone in the workspace can view, rename, upload new versions and add files
- * A folder's setting also applies to everything inside it.
+ * A folder's setting also applies to everything inside it. People can also be added one by one
+ * (`access`), as viewers or editors.
  */
 export const DOC_VISIBILITY = ['private', 'view', 'edit'];
 export const MAX_VERSIONS = 20;
@@ -41,6 +42,20 @@ const docItemSchema = new mongoose.Schema(
     visibility: { type: String, enum: DOC_VISIBILITY, default: 'private' },
     tags: { type: [String], default: [] },
     starredBy: { type: [ObjectId], default: [] },
+    // People it is shared with, beyond its visibility. Like visibility, a folder's list covers its contents.
+    access: {
+      type: [
+        {
+          _id: false,
+          userId: { type: ObjectId, ref: 'User', required: true },
+          role: { type: String, enum: ['viewer', 'editor'], default: 'viewer' },
+          addedBy: { type: ObjectId, ref: 'User' },
+          addedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    projectIds: { type: [ObjectId], ref: 'Project', default: [] }, // projects it is attached to
 
     // Files only. The last entry is the current version.
     versions: { type: [versionSchema], default: undefined },
@@ -71,6 +86,8 @@ docItemSchema.index({ tenantId: 1, deleted: 1, parentId: 1 });
 docItemSchema.index({ tenantId: 1, ancestors: 1 });
 docItemSchema.index({ tenantId: 1, deleted: 1, deletedAt: 1 });
 docItemSchema.index({ 'versions.fileId': 1 });
+docItemSchema.index({ tenantId: 1, 'access.userId': 1 });
+docItemSchema.index({ tenantId: 1, projectIds: 1 });
 docItemSchema.index(
   { name: 'text', description: 'text', tags: 'text', contentText: 'text' },
   { weights: { name: 10, tags: 5, description: 3, contentText: 1 }, name: 'doc_text', default_language: 'none' }

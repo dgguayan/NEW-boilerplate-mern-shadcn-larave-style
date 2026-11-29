@@ -238,3 +238,141 @@ test('search inside documents, thumbnails, stars and recent', async () => {
   await api('u2', 'GET', `/${doc._id}/content`);
   assert.equal((await api('u2', 'GET', '/recent')).body.data.recent[0].id, doc._id);
 });
+
+/* ── Phase 2: sharing and links ─────────────────────────── */
+
+async function share(token, method, path, body) {
+  const res = await fetch(`${base}/api/share${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const type = res.headers.get('content-type') || '';
+  return { status: res.status, headers: res.headers, body: type.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()) };
+}
+const userId = async (key) => (await mongoose.connection.db.collection('users').findOne({ email: `${key}@docs.test` }))._id.toString();
+
+test('sharing with people: viewers and editors, inherited from folders, notified, owner-only changes', async () => {
+  const folder = (await api('u1', 'POST', '/folders', { name: 'Shared plans' })).body.data.item;
+  const file = (await upload('u1', 'Plan.pdf', PDF, { parentId: folder._id })).body.data.item;
+  const u2 = await userId('u2');
+
+  const shared = await api('u1', 'PUT', `/${folder._id}/access`, { entries: [{ userId: u2, role: 'viewer' }] });
+  assert.equal(shared.status, 200);
+  assert.deepEqual(shared.body.data.item.sharedWith.map((p) => [p.name, p.role]), [['u2', 'viewer']]);
+
+  const seen = (await api('u2', 'GET', '/')).body.data.items.find((i) => i._id === file._id);
+  assert.ok(seen, 'the file inside a shared folder is visible');
+  assert.equal(seen.sharedWithMe, true);
+  assert.equal(seen.canEdit, false);
+  assert.ok(!(await api('admin', 'GET', '/')).body.data.items.some((i) => i._id === file._id), 'still private to everyone else');
+  assert.equal((await api('u2', 'GET', `/${file._id}/content`)).status, 200);
+  assert.equal((await api('u2', 'PUT', `/${file._id}`, { name: 'x' })).status, 403);
+  assert.equal((await api('u2', 'PUT', `/${folder._id}/access`, { entries: [] })).status, 403, 'only the owner or an admin changes sharing');
+
+  const notes = await mongoose.connection.db.collection('notifications').find({ type: 'document_shared' }).toArray();
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].title, /shared the folder “Shared plans” with you/);
+  assert.equal(notes[0].link, `/documents?doc=${folder._id}`);
+
+  await api('u1', 'PUT', `/${folder._id}/access`, { entries: [{ userId: u2, role: 'editor' }] });
+  assert.equal((await api('u2', 'PUT', `/${file._id}`, { name: 'Plan (edited)' })).status, 200);
+  assert.equal(await mongoose.connection.db.collection('notifications').countDocuments({ type: 'document_shared' }), 1, 'a role change is not a new share');
+
+  // The owner can't be added; outsiders and unknown people are refused.
+  const outsider = await userId('outsider');
+  assert.equal((await api('u1', 'PUT', `/${folder._id}/access`, { entries: [{ userId: outsider, role: 'viewer' }] })).status, 422);
+
+  await api('u1', 'PUT', `/${folder._id}/access`, { entries: [] });
+  assert.equal((await api('u2', 'GET', `/${file._id}`)).status, 404);
+  const activity = (await api('u1', 'GET', `/${folder._id}/activity`)).body.data.activity.filter((a) => a.action === 'shared').map((a) => a.detail);
+  assert.deepEqual(activity, ['Stopped sharing with u2', 'U2 can now edit', 'Shared with u2 (can view)']);
+});
+
+test('links for anyone: password, expiry, turned off, gone with the trash; owner or admin only', async () => {
+  const file = (await upload('u1', 'Brochure.pdf', PDF, { visibility: 'edit' })).body.data.item;
+  assert.equal((await api('u2', 'POST', `/${file._id}/links`, { days: 7 })).status, 403, 'editors can’t publish it');
+  assert.equal((await api('u1', 'POST', `/${file._id}/links`, { days: 5 })).status, 422);
+
+  const open = (await api('u1', 'POST', `/${file._id}/links`, { days: 7 })).body.data.link;
+  const token = open.url.split('/').pop();
+  const meta = await share(null, 'GET', `/${token}`);
+  assert.equal(meta.status, 200);
+  assert.equal(meta.body.data.file.name, 'Brochure');
+  assert.equal(meta.body.data.file.needsPassword, false);
+  assert.equal(meta.body.data.file.workspace, 'Acme');
+  const bytes = await share(null, 'POST', `/${token}/content`, {});
+  assert.equal(bytes.status, 200);
+  assert.equal(bytes.body.length, PDF.length);
+  assert.equal(bytes.headers.get('x-content-type-options'), 'nosniff');
+
+  const locked = (await api('u1', 'POST', `/${file._id}/links`, { days: 1, password: 'correct horse' })).body.data.link;
+  const lockedToken = locked.url.split('/').pop();
+  assert.equal((await share(null, 'GET', `/${lockedToken}`)).body.data.file.needsPassword, true);
+  assert.equal((await share(null, 'POST', `/${lockedToken}/content`, {})).status, 401);
+  assert.equal((await share(null, 'POST', `/${lockedToken}/content`, { password: 'wrong one' })).status, 401);
+  assert.equal((await share(null, 'POST', `/${lockedToken}/content`, { password: 'correct horse' })).status, 200);
+
+  const links = (await api('u1', 'GET', `/${file._id}/links`)).body.data.links;
+  assert.equal(links.length, 2);
+  assert.equal(links.find((l) => l.id === open.id).views, 1);
+
+  await api('u1', 'DELETE', `/${file._id}/links/${open.id}`);
+  assert.equal((await share(null, 'GET', `/${token}`)).status, 404);
+  assert.equal((await share(null, 'GET', '/not-a-real-token-but-long-enough-to-check-xx')).status, 404);
+
+  // Expired links stop working.
+  await mongoose.connection.db.collection('docsharelinks').updateOne({ _id: new mongoose.Types.ObjectId(locked.id) }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+  assert.equal((await share(null, 'GET', `/${lockedToken}`)).status, 404);
+
+  const third = (await api('u1', 'POST', `/${file._id}/links`, { days: 30 })).body.data.link;
+  await api('u1', 'DELETE', `/${file._id}`);
+  assert.equal((await share(null, 'GET', `/${third.url.split('/').pop()}`)).status, 404, 'a trashed file’s links stop working');
+  await api('u1', 'DELETE', `/${file._id}/purge`);
+  assert.equal(await mongoose.connection.db.collection('docsharelinks').countDocuments({ docId: new mongoose.Types.ObjectId(file._id) }), 0);
+});
+
+test('attached to projects and calendar events, shown where each person can see them', async () => {
+  const { default: Project } = await import('../models/Project.model.js');
+  const { default: CalendarEvent } = await import('../models/CalendarEvent.model.js');
+  const u1 = await userId('u1');
+  const tenantId = (await mongoose.connection.db.collection('users').findOne({ email: 'u1@docs.test' })).tenantId;
+  const mine = await Project.create({ title: 'Website relaunch', tenantId, createdBy: u1 });
+  const theirs = await Project.create({ title: 'Admin budget', tenantId, createdBy: await userId('admin') });
+  const doc = (await upload('u1', 'Wireframes.png', PNG, { visibility: 'view' })).body.data.item;
+
+  assert.equal((await api('u1', 'PUT', `/${doc._id}/projects/${mine._id}`)).status, 200);
+  assert.equal((await api('u1', 'PUT', `/${doc._id}/projects/${theirs._id}`)).status, 404, 'users only see their own projects');
+  assert.equal((await api('admin', 'PUT', `/${doc._id}/projects/${theirs._id}`)).status, 200, 'anyone who can see the document and change the project can attach it');
+  assert.equal((await api('u2', 'PUT', `/${doc._id}/projects/${mine._id}`)).status, 404);
+
+  const forProject = (await api('u1', 'GET', `/for-project/${mine._id}`)).body.data;
+  assert.deepEqual(forProject.items.map((i) => i.name), ['Wireframes']);
+
+  await CalendarEvent.create({ tenantId, title: 'Design review', start: new Date('2026-12-02T15:00:00Z'), end: new Date('2026-12-02T16:00:00Z'), timeZone: 'UTC', createdBy: await userId('admin'), visibility: 'public', slug: 'design-review', attachments: [{ name: 'Wireframes', url: `/documents?doc=${doc._id}`, documentId: doc._id }] });
+  const usedByU1 = (await api('u1', 'GET', `/${doc._id}/used-in`)).body.data;
+  assert.deepEqual(usedByU1.projects.map((p) => p.title), ['Website relaunch']);
+  assert.equal(usedByU1.hidden, 1, 'a project they can’t see is counted, not named');
+  assert.deepEqual(usedByU1.events.map((e) => e.title), ['Design review']);
+  const usedByAdmin = (await api('admin', 'GET', `/${doc._id}/used-in`)).body.data;
+  assert.deepEqual(usedByAdmin.projects.map((p) => p.title).sort(), ['Admin budget', 'Website relaunch']);
+
+  // Events may only attach documents the person attaching them can see; the link always points at the library.
+  const { checkEventAttachments } = await import('../services/documents-sharing.service.js');
+  const privateDoc = (await upload('u1', 'Secret.txt', Buffer.from('private'))).body.data.item;
+  const admin = { userId: await userId('admin'), tenantId, role: 'admin' };
+  await assert.rejects(checkEventAttachments(admin, [{ name: 'x', url: '/x', documentId: privateDoc._id }]), /aren’t shared with you/);
+  const fixed = await checkEventAttachments(admin, [{ name: 'Wireframes', url: 'https://evil.example', documentId: doc._id }]);
+  assert.equal(fixed[0].url, `/documents?doc=${doc._id}`);
+  // An event keeps documents it already had, even ones later trashed, so it can still be saved.
+  const event = await CalendarEvent.findOne({ slug: 'design-review' });
+  await api('u1', 'DELETE', `/${doc._id}`);
+  assert.equal((await checkEventAttachments(admin, event.attachments.map((a) => a.toObject()), String(event._id))).length, 1);
+  await assert.rejects(checkEventAttachments(admin, event.attachments.map((a) => a.toObject())), /aren’t in the library any more/);
+  await api('u1', 'POST', `/${doc._id}/restore`);
+  const members = (await api('u1', 'GET', '/members')).body.data.members;
+  assert.ok(members.length >= 3 && members.every((m) => !('email' in m)), 'the share picker shows names, never email addresses');
+
+  await api('u1', 'DELETE', `/${doc._id}/projects/${mine._id}`);
+  assert.deepEqual((await api('u1', 'GET', `/for-project/${mine._id}`)).body.data.items, []);
+});

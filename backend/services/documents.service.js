@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import DocItem, { DOC_VISIBILITY, MAX_VERSIONS } from '../models/DocItem.model.js';
 import DocActivity from '../models/DocActivity.model.js';
+import DocShareLink from '../models/DocShareLink.model.js';
 import User from '../models/User.model.js';
 import { FILE_TYPES, MAX_FILE_BYTES, QUOTA_BYTES, openDownload, removeFiles, storeUpload, typeOf } from './doc-storage.js';
 import logger from '../utils/logger.js';
@@ -9,10 +10,11 @@ import logger from '../utils/logger.js';
 /*
  * The document library: folders and files, each owned by the person who made it.
  *
- * Who can see an item: its owner, and everyone in the workspace when the item or any folder above
- * it is set to "view" or "edit". Private means private — administrators don't see other people's
- * private items. Who can change an item: its owner, the owner of a folder above it, everyone when
- * the item or a folder above it is set to "edit", and administrators (for items they can see).
+ * Who can see an item: its owner, people it (or a folder above it) is shared with, and everyone in
+ * the workspace when the item or any folder above it is set to "view" or "edit". Private means
+ * private — administrators don't see other people's private items. Who can change an item: its
+ * owner, the owner of a folder above it, editors it (or a folder above it) is shared with, everyone
+ * when the item or a folder above it is set to "edit", and administrators (for items they can see).
  * Only the owner or an administrator changes who can see an item or deletes it for good.
  */
 
@@ -31,24 +33,32 @@ const notFound = () => httpError(404, 'Document not found');
 /** Every folder in the workspace, and which of them this person can see or change directly. */
 async function accessContext(user) {
   const folders = await DocItem.find({ tenantId: user.tenantId, kind: 'folder', deleted: false })
-    .select('name parentId ancestors ownerId visibility')
+    .select('name parentId ancestors ownerId visibility access')
     .lean();
   const me = String(user.userId);
   const view = new Set();
   const edit = new Set();
+  const shared = new Set(); // folders shared with this person by name
   for (const f of folders) {
     const mine = sid(f.ownerId) === me;
-    if (mine || f.visibility !== 'private') view.add(String(f._id));
-    if (mine || f.visibility === 'edit') edit.add(String(f._id));
+    const entry = roleOf(f, me);
+    if (entry) shared.add(String(f._id));
+    if (mine || f.visibility !== 'private' || entry) view.add(String(f._id));
+    if (mine || f.visibility === 'edit' || entry === 'editor') edit.add(String(f._id));
   }
-  return { user, me, admin: isAdmin(user), folders: new Map(folders.map((f) => [String(f._id), f])), view, edit };
+  return { user, me, admin: isAdmin(user), folders: new Map(folders.map((f) => [String(f._id), f])), view, edit, shared };
 }
+
+/** 'viewer' | 'editor' when the item itself is shared with this person, else null. */
+const roleOf = (item, me) => (item.access || []).find((a) => sid(a.userId) === me)?.role ?? null;
 
 const above = (item) => (item.ancestors || []).map(String);
 export const canView = (item, ctx) =>
-  sid(item.ownerId) === ctx.me || item.visibility !== 'private' || above(item).some((id) => ctx.view.has(id));
+  sid(item.ownerId) === ctx.me || item.visibility !== 'private' || Boolean(roleOf(item, ctx.me)) || above(item).some((id) => ctx.view.has(id));
 export const canEdit = (item, ctx) =>
-  canView(item, ctx) && (ctx.admin || sid(item.ownerId) === ctx.me || item.visibility === 'edit' || above(item).some((id) => ctx.edit.has(id)));
+  canView(item, ctx) &&
+  (ctx.admin || sid(item.ownerId) === ctx.me || item.visibility === 'edit' || roleOf(item, ctx.me) === 'editor' || above(item).some((id) => ctx.edit.has(id)));
+export { accessContext, toItem };
 export const canManage = (item, ctx) => sid(item.ownerId) === ctx.me || (ctx.admin && canView(item, ctx));
 
 /** Where the item's audience comes from: its own setting, or the most open folder above it. */
@@ -93,6 +103,7 @@ function toItem(item, ctx, names) {
   const parentVisible = item.parentId && path.at(-1)?.id === sid(item.parentId);
   const { level, from } = effectiveVisibility(item, ctx);
   const ownerId = sid(item.ownerId);
+  const mine = ownerId === ctx.me;
   return {
     _id: String(item._id),
     kind: item.kind,
@@ -101,8 +112,12 @@ function toItem(item, ctx, names) {
     parentId: parentVisible ? sid(item.parentId) : null,
     path: parentVisible ? path : [],
     owner: { id: ownerId, name: (ownerId && names.get(ownerId)) || 'A former member' },
-    isMine: ownerId === ctx.me,
+    isMine: mine,
     visibility: item.visibility,
+    sharedWith: (item.access || []).map((a) => ({ id: sid(a.userId), name: names.get(sid(a.userId)) || 'A former member', role: a.role })),
+    // Shared with this person by name (the item or a folder above it), as opposed to workspace-wide.
+    sharedWithMe: !mine && (Boolean(roleOf(item, ctx.me)) || above(item).some((id) => ctx.shared.has(id))),
+    projectIds: (item.projectIds || []).map(String),
     access: level,
     accessFrom: from,
     tags: item.tags || [],
@@ -126,10 +141,10 @@ function toItem(item, ctx, names) {
   };
 }
 
-async function namesFor(tenantId, items) {
+export async function namesFor(tenantId, items) {
   const ids = new Set();
   for (const i of items) {
-    for (const v of [i.ownerId, i.updatedBy, i.deletedBy, ...(i.versions || []).map((x) => x.uploadedBy)]) if (v) ids.add(sid(v));
+    for (const v of [i.ownerId, i.updatedBy, i.deletedBy, ...(i.versions || []).map((x) => x.uploadedBy), ...(i.access || []).map((a) => a.userId)]) if (v) ids.add(sid(v));
   }
   const users = await User.find({ tenantId, _id: { $in: [...ids] } }).select('name').lean();
   return new Map(users.map((u) => [String(u._id), u.name]));
@@ -169,7 +184,7 @@ export async function listRecent({ user }) {
 
 /* ── Reading ──────────────────────────────────────────── */
 
-async function findVisible(user, id, { includeDeleted = false, select = '' } = {}) {
+export async function findVisible(user, id, { includeDeleted = false, select = '' } = {}) {
   if (!mongoose.isValidObjectId(id)) throw notFound();
   const item = await DocItem.findOne({ _id: id, tenantId: user.tenantId, ...(!includeDeleted && { deleted: false }) }).select(select);
   if (!item) throw notFound();
@@ -180,7 +195,7 @@ async function findVisible(user, id, { includeDeleted = false, select = '' } = {
   return item;
 }
 
-async function findEditable(user, id, opts) {
+export async function findEditable(user, id, opts) {
   const item = await findVisible(user, id, opts);
   if (!canEdit(item, item.$ctx)) throw httpError(403, 'You can view this, but not change it. Ask its owner for edit access.');
   return item;
@@ -202,7 +217,12 @@ export async function listItems({ user }) {
   const items = await DocItem.find({
     tenantId: user.tenantId,
     deleted: false,
-    $or: [{ ownerId: user.userId }, { visibility: { $ne: 'private' } }, { ancestors: { $in: [...ctx.view].map((id) => new mongoose.Types.ObjectId(id)) } }],
+    $or: [
+      { ownerId: user.userId },
+      { visibility: { $ne: 'private' } },
+      { 'access.userId': user.userId },
+      { ancestors: { $in: [...ctx.view].map((id) => new mongoose.Types.ObjectId(id)) } },
+    ],
   })
     .sort({ kind: -1, name: 1 })
     .limit(MAX_ITEMS)
@@ -227,7 +247,7 @@ export async function searchContent({ user, q }) {
   let hits;
   try {
     hits = await DocItem.find({ ...base, $text: { $search: term } }, { score: { $meta: 'textScore' } })
-      .select('+contentText ownerId visibility ancestors name')
+      .select('+contentText ownerId visibility access ancestors name')
       .sort({ score: { $meta: 'textScore' } })
       .limit(200)
       .lean();
@@ -235,7 +255,7 @@ export async function searchContent({ user, q }) {
     if (err.code !== 27) throw err; // the text index is still being built (first start): plain matching meanwhile
     const re = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     hits = await DocItem.find({ ...base, $or: [{ name: re }, { tags: re }, { description: re }, { contentText: re }] })
-      .select('+contentText ownerId visibility ancestors name')
+      .select('+contentText ownerId visibility access ancestors name')
       .limit(200)
       .lean();
   }
@@ -569,6 +589,7 @@ async function purge(items) {
   const ids = items.map((i) => i._id);
   await DocItem.deleteMany({ _id: { $in: ids } });
   await DocActivity.deleteMany({ docId: { $in: ids } });
+  await DocShareLink.deleteMany({ docId: { $in: ids } });
   await release(items.flatMap((i) => (i.versions || []).map((v) => v.fileId)));
 }
 

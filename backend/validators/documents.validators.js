@@ -1,5 +1,6 @@
 import Joi from 'joi';
 import { DOC_VISIBILITY } from '../models/DocItem.model.js';
+import { LINK_DAYS } from '../models/DocShareLink.model.js';
 
 const objectId = Joi.string().hex().length(24);
 const name = Joi.string().trim().min(1).max(200).pattern(/^[^\\/]+$/).messages({ 'string.pattern.base': 'Names can’t contain / or \\.' });
@@ -39,3 +40,18 @@ export const uploadQuery = Joi.object({
   note: Joi.string().trim().max(300).allow(''),
   tags: Joi.string().max(900).allow(''), // comma-separated
 });
+
+export const accessSchema = Joi.object({
+  entries: Joi.array()
+    .items(Joi.object({ userId: objectId.required(), role: Joi.string().valid('viewer', 'editor').required() }))
+    .unique('userId')
+    .max(200)
+    .required(),
+});
+
+export const linkSchema = Joi.object({
+  days: Joi.number().valid(...LINK_DAYS).required(),
+  password: Joi.string().min(6).max(100).allow('', null),
+});
+
+export const linkPasswordSchema = Joi.object({ password: Joi.string().max(100).allow('', null) });

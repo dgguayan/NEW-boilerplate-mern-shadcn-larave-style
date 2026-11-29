@@ -1,4 +1,5 @@
 import * as docs from '../services/documents.service.js';
+import * as sharing from '../services/documents-sharing.service.js';
 import * as apiResponse from '../utils/apiResponse.js';
 import { audit } from '../utils/audit.js';
 import { uploadQuery } from '../validators/documents.validators.js';
@@ -127,4 +128,63 @@ export const emptyTrash = handle(async (req, res) => {
   const count = await docs.emptyTrash({ user: req.user });
   if (count) log(req, 'trash_emptied', `Emptied the document trash (${count} item${count === 1 ? '' : 's'})`);
   return apiResponse.success(res, { count }, 'Trash emptied');
+});
+
+/* Sharing */
+
+export const members = handle(async (req, res) => apiResponse.success(res, { members: await sharing.listMembers({ user: req.user }) }));
+
+export const setAccess = handle(async (req, res) => {
+  const item = await sharing.setAccess({ user: req.user, id: req.params.id, entries: req.body.entries });
+  log(req, 'shared', `Changed who “${item.name}” is shared with (${item.sharedWith.length} ${item.sharedWith.length === 1 ? 'person' : 'people'})`, item, {
+    people: item.sharedWith.map((p) => ({ id: p.id, role: p.role })),
+  });
+  return apiResponse.success(res, { item }, 'Sharing saved');
+});
+
+export const listLinks = handle(async (req, res) => apiResponse.success(res, { links: await sharing.listLinks({ user: req.user, id: req.params.id }) }));
+
+export const createLink = handle(async (req, res) => {
+  const { item, link } = await sharing.createLink({ user: req.user, id: req.params.id, data: req.body });
+  log(req, 'link_created', `Made a link for anyone to “${item.name}”, valid ${req.body.days} day(s)${req.body.password ? ', with a password' : ''}`, { id: item._id, name: item.name });
+  return apiResponse.created(res, { link }, 'Link created');
+});
+
+export const revokeLink = handle(async (req, res) => {
+  const { item } = await sharing.revokeLink({ user: req.user, id: req.params.id, linkId: req.params.linkId });
+  log(req, 'link_revoked', `Turned off a link to “${item.name}”`, { id: item._id, name: item.name });
+  return apiResponse.success(res, {}, 'Link turned off');
+});
+
+export const linkProject = handle(async (req, res) => {
+  const { item, project } = await sharing.linkProject({ user: req.user, id: req.params.id, projectId: req.params.projectId });
+  return apiResponse.success(res, { item }, `Attached to ${project.title}`);
+});
+
+export const unlinkProject = handle(async (req, res) => {
+  const { item, project } = await sharing.unlinkProject({ user: req.user, id: req.params.id, projectId: req.params.projectId });
+  return apiResponse.success(res, { item }, `Removed from ${project.title}`);
+});
+
+export const forProject = handle(async (req, res) => apiResponse.success(res, await sharing.listForProject({ user: req.user, projectId: req.params.projectId })));
+export const usedIn = handle(async (req, res) => apiResponse.success(res, await sharing.usedIn({ user: req.user, id: req.params.id })));
+
+/* Links for anyone (no sign-in) */
+
+export const publicMeta = handle(async (req, res) => apiResponse.success(res, { file: await sharing.publicMeta(req.params.token) }));
+
+export const publicContent = handle(async (req, res) => {
+  const { stream, version, fileName } = await sharing.publicContent(req.params.token, req.body?.password);
+  const textual = version.mimeType.startsWith('text/') || version.mimeType === 'application/json';
+  res.set({
+    'Content-Type': textual ? 'text/plain; charset=utf-8' : version.mimeType,
+    'Content-Length': String(version.size),
+    'Content-Disposition': disposition(req.query.download === '1' ? 'attachment' : 'inline', fileName),
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'private, no-store',
+    'Referrer-Policy': 'no-referrer',
+  });
+  stream.on('error', (err) => (res.headersSent ? res.destroy(err) : res.status(404).json({ success: false, message: 'The file is missing from storage.' })));
+  stream.pipe(res);
 });

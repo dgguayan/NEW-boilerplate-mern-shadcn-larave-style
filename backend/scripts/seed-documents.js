@@ -7,6 +7,7 @@
  *  - folders shared for viewing, shared for editing, private, and nested two levels deep
  *  - text, Markdown, CSV and image files; a document with several versions (one restored)
  *  - tags, stars, something in the trash, and a private file only its owner sees
+ *  - a private folder shared by name with one person (as an editor), and documents attached to a project
  * Every item is marked as sample content. Projects, calendar, map and users are not touched.
  */
 import 'dotenv/config';
@@ -19,6 +20,7 @@ import Tenant from '../models/Tenant.model.js';
 import User from '../models/User.model.js';
 import DocItem from '../models/DocItem.model.js';
 import DocActivity from '../models/DocActivity.model.js';
+import Project from '../models/Project.model.js';
 import { FILE_TYPES, removeFiles, storeBuffer } from '../services/doc-storage.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -96,6 +98,11 @@ Attendees: product, design, engineering.
 Decisions: launch the customer portal beta in March; weekly demo on Thursdays.
 Next steps: draft the onboarding checklist and share it in the Projects folder.`;
 
+const HIRING = `# Hiring plan (sample)
+
+Two engineers and one designer in the first half of the year.
+Interview loops: screening call, take-home exercise, team interview.`;
+
 const PRIVATE = `Personal to-do list (sample)
 
 - Review the Q3 product report before Friday
@@ -142,7 +149,7 @@ async function main() {
       parentId: parent?._id ?? null, ancestors: parent ? [...parent.ancestors, parent._id] : [],
       versions: extra.versions || [await version(1, fileName, bytes, owner, at)],
       description: extra.description || '', tags: extra.tags || [], contentText: extra.contentText,
-      starredBy: extra.starredBy || [], updatedBy: owner._id,
+      starredBy: extra.starredBy || [], updatedBy: owner._id, access: extra.access || [], projectIds: extra.projectIds || [],
       pages: extra.pages, thumbnail: extra.thumbnail, hasThumbnail: Boolean(extra.thumbnail),
     });
     // Text files are read here; PDFs get their preview image the first time an editor opens them.
@@ -184,13 +191,24 @@ async function main() {
 
   // Shared team space: everyone can add and edit.
   const team = await folder('Team workspace', manager, 'edit', null, { description: 'Anyone can add files here (sample).' });
+  // Attached to the first two projects, if the main seed made any.
+  const projects = await Project.find({ tenantId: tenant._id, deleted: false }).sort({ createdAt: 1 }).limit(2).select('_id').lean();
   await file('Quarterly Product Report – Q3', 'quarterly-report.pdf', await pdf('quarterly-report.pdf'), manager, 'edit', team, {
     pages: 3,
+    projectIds: projects.map((p) => p._id),
     description: 'Workspace growth, feature adoption and the focus areas planned for next quarter.',
     tags: ['report', 'product'], starredBy: [admin._id],
   });
-  await file('Team budgets 2026', 'team-budgets-2026.csv', text(BUDGET), manager, 'edit', team, { tags: ['finance'], contentText: BUDGET, at: days(8) });
+  await file('Team budgets 2026', 'team-budgets-2026.csv', text(BUDGET), manager, 'edit', team, { tags: ['finance'], contentText: BUDGET, at: days(8), projectIds: projects.slice(0, 1).map((p) => p._id) });
   await file('Kickoff meeting notes', 'kickoff-notes.txt', text(NOTES), user, 'edit', team, { tags: ['meeting'], contentText: NOTES, at: days(3) });
+
+  // Private, but shared by name: the manager can edit; nobody else sees it.
+  const leadership = await folder('Leadership', admin, 'private', null, {
+    description: 'Shared with one manager by name (sample).',
+    access: [{ userId: manager._id, role: 'editor', addedBy: admin._id, addedAt: days(20) }],
+  });
+  log(leadership, admin, 'shared', `Shared with ${manager.name} (can edit)`, days(20));
+  await file('Hiring plan', 'hiring-plan.md', text(HIRING), admin, 'private', leadership, { contentText: HIRING, tags: ['hiring'], at: days(18) });
 
   // Private: only the owner sees these.
   const mine = await folder('My drafts', user, 'private', null);

@@ -75,7 +75,9 @@ export const PERMISSIONS = [
       { key: 'documents.upload', label: 'Upload files and create folders', access: all, note: 'At the top level, or inside folders they can edit.' },
       { key: 'documents.edit', label: 'Rename, move, tag and upload new versions', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' }, note: '“Own” also covers documents whose owner lets everyone edit, and everything inside folders they own.' },
       { key: 'documents.trash', label: 'Move documents to the trash and restore them', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' }, note: `Trashed documents are deleted for good after 30 days.` },
-      { key: 'documents.visibility', label: 'Change who can see a document, delete it for good', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' } },
+      { key: 'documents.visibility', label: 'Change who can see a document, share it with people, delete it for good', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' }, note: 'People can be added as viewers or editors; they are notified.' },
+      { key: 'documents.links', label: 'Make links that open a file without signing in', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' }, note: 'Links expire after 1 to 90 days, can have a password, and stop working when turned off or when the file goes to the trash.' },
+      { key: 'documents.attach', label: 'Attach documents to projects and events', access: { superadmin: 'all', admin: 'all', manager: 'all', user: 'own' }, note: 'Documents they can see, to projects or events they can change. Public event pages leave library documents out.' },
     ],
   },
   {

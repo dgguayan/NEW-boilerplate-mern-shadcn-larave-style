@@ -3,6 +3,7 @@ import * as rsvp from '../services/rsvp.service.js';
 import * as notifications from '../services/notification.service.js';
 import * as sharing from '../services/public.service.js';
 import { getAnalytics } from '../services/analytics.service.js';
+import { checkEventAttachments } from '../services/documents-sharing.service.js';
 import * as apiResponse from '../utils/apiResponse.js';
 import { audit } from '../utils/audit.js';
 import {
@@ -61,6 +62,7 @@ export const getEvent = handle(async (req, res) => {
 });
 
 export const createEvent = handle(async (req, res) => {
+  if (req.body.attachments) req.body.attachments = await checkEventAttachments(req.user, req.body.attachments);
   const result = await calendar.createEvent({ user: req.user, data: req.body });
   logCalendar(req, 'event_created', `Created event “${result.event.title}”`, eventTarget(result.event));
   return apiResponse.created(res, { ...result, conflicts: await conflictsFor(req.user, result.event) }, 'Event created');
@@ -81,6 +83,7 @@ async function repliesTouchedByEdit(req, result, scope, occurrenceKey) {
 
 export const updateEvent = handle(async (req, res) => {
   const { scope, occurrenceKey, data } = req.body;
+  if (data?.attachments) data.attachments = await checkEventAttachments(req.user, data.attachments, req.params.id);
   const result = await calendar.updateEvent({ user: req.user, id: req.params.id, scope, occurrenceKey, data });
   const { rootId, keys } = await repliesTouchedByEdit(req, result, scope, occurrenceKey);
   const change = notifications.describeEdit(data, result.changes[0]?.before);

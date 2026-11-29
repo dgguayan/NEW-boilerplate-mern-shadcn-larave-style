@@ -16,6 +16,11 @@ export const DOC_ACTIONS = [
   'restored',
   'viewed',
   'downloaded',
+  'shared', // people added, removed or their role changed
+  'link_created',
+  'link_revoked',
+  'linked', // attached to a project or an event
+  'unlinked',
 ];
 
 /** What happened to a document, shown on its Activity tab. Kept for a year. */

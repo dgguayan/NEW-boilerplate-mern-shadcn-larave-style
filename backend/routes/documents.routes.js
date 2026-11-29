@@ -5,7 +5,7 @@ import * as controller from '../controllers/documents.controller.js';
 import authMiddleware from '../middlewares/auth.middleware.js';
 import tenantMiddleware from '../middlewares/tenant.middleware.js';
 import validate from '../middlewares/validate.middleware.js';
-import { copySchema, derivedSchema, folderSchema, updateSchema } from '../validators/documents.validators.js';
+import { accessSchema, copySchema, derivedSchema, folderSchema, linkSchema, updateSchema } from '../validators/documents.validators.js';
 
 const router = Router();
 
@@ -13,6 +13,12 @@ router.param('id', (req, res, next, value) => {
   if (!mongoose.isValidObjectId(value)) return res.status(404).json({ success: false, message: 'Document not found' });
   next();
 });
+for (const param of ['linkId', 'projectId']) {
+  router.param(param, (req, res, next, value) => {
+    if (!mongoose.isValidObjectId(value)) return res.status(404).json({ success: false, message: 'Not found' });
+    next();
+  });
+}
 router.param('no', (req, res, next, value) => {
   if (!/^\d{1,6}$/.test(value)) return res.status(404).json({ success: false, message: 'That version no longer exists.' });
   next();
@@ -36,6 +42,8 @@ router.get('/trash', controller.listTrash);
 router.delete('/trash', controller.emptyTrash);
 router.post('/folders', validate(folderSchema), controller.createFolder);
 router.post('/files', uploadLimiter, controller.upload); // body: the file (application/octet-stream)
+router.get('/members', controller.members);
+router.get('/for-project/:projectId', controller.forProject);
 
 router.get('/:id', controller.get);
 router.put('/:id', validate(updateSchema), controller.update);
@@ -52,5 +60,12 @@ router.get('/:id/activity', controller.activity);
 router.post('/:id/versions', uploadLimiter, controller.addVersion);
 router.post('/:id/versions/:no/restore', controller.restoreVersion);
 router.delete('/:id/versions/:no', controller.deleteVersion);
+router.put('/:id/access', validate(accessSchema), controller.setAccess);
+router.get('/:id/links', controller.listLinks);
+router.post('/:id/links', validate(linkSchema), controller.createLink);
+router.delete('/:id/links/:linkId', controller.revokeLink);
+router.put('/:id/projects/:projectId', controller.linkProject);
+router.delete('/:id/projects/:projectId', controller.unlinkProject);
+router.get('/:id/used-in', controller.usedIn);
 
 export default router;

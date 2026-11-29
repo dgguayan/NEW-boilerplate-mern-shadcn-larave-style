@@ -25,7 +25,9 @@ const PUBLIC_FIELDS = [
   'organizer', 'contact', 'status', 'capacity', 'registrationDeadline', 'price', 'externalUrl',
   'attachments', 'customFields', 'tags', 'viewCount',
 ];
-const pick = (doc) => Object.fromEntries(PUBLIC_FIELDS.filter((f) => doc[f] !== undefined).map((f) => [f, doc[f]]));
+// Library documents need a sign-in to open, so public pages leave them out.
+const publicValue = (f, v) => (f === 'attachments' && Array.isArray(v) ? v.filter((a) => !a.documentId).map(({ name, url }) => ({ name, url })) : v);
+const pick = (doc) => Object.fromEntries(PUBLIC_FIELDS.filter((f) => doc[f] !== undefined).map((f) => [f, publicValue(f, doc[f])]));
 
 export async function publicTenant(slug) {
   const tenant = await Tenant.findOne({ slug: String(slug || '').toLowerCase(), isActive: true, 'publicCalendar.enabled': true })
