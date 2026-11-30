@@ -109,6 +109,11 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
   const atBottom = useRef(true)
   const anchor = useRef(null) // { height, top } while older messages are prepended
   const pendingJump = useRef(null)
+  // Where the view opened (the unread divider, or the bottom), held while the content settles
+  // (avatars, previews and players finishing their layout) until the reader scrolls themselves.
+  const pin = useRef(null)
+  const pinnedTop = useRef(0)
+  const content = useRef(null)
   const lastCount = useRef(0)
   const [newCount, setNewCount] = useState(0)
   const [highlight, setHighlight] = useState(null)
@@ -224,10 +229,12 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
     (seq) => {
       const el = scroller.current?.querySelector(`[data-seq="${seq}"]`)
       if (el) {
+        pin.current = null
         el.scrollIntoView({ block: "center" })
         flash(seq)
         return
       }
+      pin.current = null
       pendingJump.current = seq
       messaging.loadThread(id, "around", seq)
     },
@@ -261,9 +268,8 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
       }
     }
     if (first) {
-      const divider = el.querySelector("[data-unread-divider]")
-      if (divider) divider.scrollIntoView({ block: "start" })
-      else el.scrollTop = el.scrollHeight
+      pin.current = el.querySelector("[data-unread-divider]") ? "divider" : "bottom"
+      applyPin()
       atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM
       readIfVisible()
       return
@@ -271,6 +277,7 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
     if (added > 0) {
       const last = items.at(-1)
       if (atBottom.current || last?.senderId === me) {
+        if (pin.current === "divider") pin.current = null
         el.scrollTop = el.scrollHeight
         readIfVisible()
       } else {
@@ -279,9 +286,40 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
     }
   }, [items, thread?.loaded, me, readIfVisible])
 
+  function applyPin() {
+    const el = scroller.current
+    if (!el || !pin.current) return
+    const divider = pin.current === "divider" && el.querySelector("[data-unread-divider]")
+    el.scrollTop = divider ? divider.offsetTop - 8 : el.scrollHeight
+    pinnedTop.current = el.scrollTop
+  }
+
+  useEffect(() => {
+    const el = scroller.current
+    if (!el || typeof ResizeObserver === "undefined") return undefined
+    const observer = new ResizeObserver(() => {
+      if (!pin.current) return
+      applyPin()
+      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM
+    })
+    if (content.current) observer.observe(content.current)
+    // The reader taking over (wheel, touch, keys, scrollbar) ends the hold.
+    const release = () => {
+      pin.current = null
+    }
+    const events = ["wheel", "touchmove", "keydown", "pointerdown"]
+    events.forEach((e) => el.addEventListener(e, release, { passive: true }))
+    return () => {
+      observer.disconnect()
+      events.forEach((e) => el.removeEventListener(e, release))
+    }
+  }, [])
+
   const onScroll = () => {
     const el = scroller.current
     if (!el || !thread) return
+    // Any move away from the held position (however it was scrolled) ends the hold.
+    if (pin.current && Math.abs(el.scrollTop - pinnedTop.current) > 4) pin.current = null
     atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM
     if (atBottom.current) {
       setNewCount(0)
@@ -305,6 +343,7 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
   }, [readIfVisible])
 
   const toLatest = () => {
+    pin.current = null
     if (thread?.hasMoreAfter) {
       lastCount.current = 0
       messaging.loadThread(id)
@@ -413,6 +452,7 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
 
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} className="absolute inset-0 overflow-y-auto overscroll-contain py-2" role="log" aria-label={`Messages with ${conversation.name}`} aria-busy={Boolean(thread?.loading)}>
+          <div ref={content}>
           {thread?.loading === "older" && (
             <div className="flex justify-center py-2" role="status">
               <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label="Loading earlier messages" />
@@ -479,6 +519,7 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
               <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label="Loading newer messages" />
             </div>
           )}
+          </div>
         </div>
 
         {(newCount > 0 || thread?.hasMoreAfter) && (

@@ -67,7 +67,7 @@ Real-time direct and group chat at `/messages`, inside each workspace.
 
 **What it does:** text with emoji, reactions, replies, forwarding, editing (15 minutes), unsending for everyone (24 hours) and deleting for yourself; images, videos, documents and voice messages (up to 25 MB each); typing, online/last seen, and sent / delivered / read receipts ("read by n" in groups); pinned, archived and muted chats; search across people, chats and messages; group names, photos, members and admins; blocking and reporting. Drafts are kept per chat in the browser, unsent messages retry after a dropped connection without being stored twice, and older messages load as you scroll up.
 
-**Setup:** nothing extra. Real-time updates use [Socket.IO](https://socket.io) on the API's own port (no paid service). Files are stored in MongoDB GridFS (bucket `messages`). Sample chats: `cd backend && npm run seed:messages` (after `npm run seed`).
+**Setup:** nothing extra. Real-time updates use [Socket.IO](https://socket.io) on the API's own port (no paid service). Files are stored in MongoDB GridFS (bucket `messages`). Sample chats that show every feature: `cd backend && npm run seed:messages` (after `npm run seed`), then sign in as `admin@acme.com` or `user@acme.com`. It replaces the Acme workspace's conversations; the list of what it covers is at the top of `backend/scripts/seed-messages.js`.
 
 | Setting | Where | Default |
 | --- | --- | --- |
