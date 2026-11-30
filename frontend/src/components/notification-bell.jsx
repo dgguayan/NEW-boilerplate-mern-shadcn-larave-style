@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { DateTime } from "luxon"
-import { AlarmClock, Ban, Bell, CalendarClock, CheckCheck, FileText, PartyPopper, PauseCircle, Trash2, MapPinned } from "lucide-react"
+import { AlarmClock, Ban, Bell, CalendarClock, CheckCheck, FileText, PartyPopper, PauseCircle, Trash2, MapPinned, MessagesSquare, ShieldAlert } from "lucide-react"
 
 import * as notificationsApi from "@/api/notifications.api"
 import { cn } from "@/lib/utils"
@@ -19,6 +19,8 @@ const TYPE_ICON = {
   waitlist_promoted: PartyPopper,
   map_boundary: MapPinned,
   document_shared: FileText,
+  message_group_added: MessagesSquare,
+  message_report: ShieldAlert,
 }
 
 const POLL_MS = 60_000

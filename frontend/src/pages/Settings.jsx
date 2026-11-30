@@ -1,17 +1,24 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
-import { Eye, KeyRound, Monitor, Moon, Sun } from "lucide-react"
+import { Ban, Eye, KeyRound, Monitor, Moon, Sun } from "lucide-react"
+import { toast } from "sonner"
 import { useTheme } from "next-themes"
 
 import { useAuth } from "@/hooks/useAuth"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import * as messagesApi from "@/api/messages.api"
+import { Switch } from "@/components/map/Switch"
+import { Skeleton } from "@/components/ui/skeleton"
+import { useMessaging } from "@/components/messages/MessagingProvider"
+import { playChime } from "@/components/messages/lib"
 
 const tabs = [
   { label: "Profile", path: "/settings/profile" },
   { label: "Security", path: "/settings/security" },
   { label: "Appearance", path: "/settings/appearance" },
+  { label: "Notifications", path: "/settings/notifications" },
 ]
 
 function SettingsNav() {
@@ -143,6 +150,128 @@ function AppearanceSettings() {
   )
 }
 
+const PREF_ROWS = [
+  { key: "inApp", label: "Pop-up notices", hint: "A notice in the corner when a message arrives in another chat." },
+  { key: "sounds", label: "Sound", hint: "A short chime for new messages." },
+  { key: "previews", label: "Show message text", hint: "Include what the message says in notices and browser notifications." },
+  { key: "showOnline", label: "Show when I’m online", hint: "Others see “Online” or when you were last seen. When off, you don’t appear online to anyone." },
+]
+
+function browserPermission() {
+  return typeof Notification === "undefined" ? "unsupported" : Notification.permission
+}
+
+function NotificationSettings() {
+  const { state, updatePrefs } = useMessaging()
+  const prefs = state.prefs
+  const [saving, setSaving] = useState(null)
+  const [permission, setPermission] = useState(browserPermission)
+  const [blocked, setBlocked] = useState(null)
+
+  useEffect(() => {
+    messagesApi.listBlocked().then((res) => setBlocked(res.data.data.blocked)).catch(() => setBlocked([]))
+  }, [])
+
+  const set = async (key, value) => {
+    setSaving(key)
+    try {
+      await updatePrefs({ [key]: value })
+      if (key === "sounds" && value) playChime()
+    } catch (err) {
+      toast.error(messagesApi.errorMessage(err, "Couldn’t save that setting."))
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  const setBrowser = async (on) => {
+    if (on && permission === "default") {
+      const answer = await Notification.requestPermission()
+      setPermission(answer)
+      if (answer !== "granted") return toast.error("Your browser didn’t allow notifications.")
+    }
+    set("browser", on)
+  }
+
+  const unblock = async (person) => {
+    try {
+      const res = await messagesApi.unblock(person.id)
+      setBlocked(res.data.data.blocked)
+      toast.success(`${person.name} unblocked`)
+    } catch (err) {
+      toast.error(messagesApi.errorMessage(err, "Couldn’t unblock them."))
+    }
+  }
+
+  return (
+    <div className="w-full max-w-xl space-y-12">
+      <section>
+        <h2 className="font-medium">Message notifications</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Choose how you hear about new messages. Muted chats never notify you; mute one from its details.</p>
+        {!prefs ? (
+          <div className="mt-6 space-y-3" aria-busy="true">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        ) : (
+          <div className="mt-6 space-y-5">
+            {PREF_ROWS.map((row) => (
+              <div key={row.key} className="flex items-start justify-between gap-4">
+                <div>
+                  <label htmlFor={`pref-${row.key}`} className="text-sm font-medium">{row.label}</label>
+                  <p className="mt-0.5 text-sm text-muted-foreground">{row.hint}</p>
+                </div>
+                <Switch id={`pref-${row.key}`} checked={prefs[row.key]} disabled={saving === row.key} onChange={(v) => set(row.key, v)} />
+              </div>
+            ))}
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <label htmlFor="pref-browser" className="text-sm font-medium">Browser notifications</label>
+                <p className="mt-0.5 text-sm text-muted-foreground">
+                  {permission === "unsupported"
+                    ? "This browser doesn’t support notifications."
+                    : permission === "denied"
+                      ? "Notifications are blocked for this site. Allow them in your browser’s site settings, then turn this on."
+                      : "Shown while the app is open in a tab you’re not looking at. Clicking one opens the chat."}
+                </p>
+              </div>
+              <Switch
+                id="pref-browser"
+                checked={prefs.browser && permission === "granted"}
+                disabled={saving === "browser" || permission === "unsupported" || permission === "denied"}
+                onChange={setBrowser}
+              />
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section>
+        <h2 className="font-medium">Blocked people</h2>
+        <p className="mt-1 text-sm text-muted-foreground">You and people you block can’t message each other, and they don’t see when you’re online.</p>
+        {!blocked ? (
+          <Skeleton className="mt-6 h-10 w-full" />
+        ) : blocked.length === 0 ? (
+          <div className="mt-6 flex min-h-32 flex-col items-center justify-center rounded-lg border text-center">
+            <Ban className="size-6 text-muted-foreground" aria-hidden="true" />
+            <p className="mt-2 text-sm font-medium">No one is blocked</p>
+            <p className="mt-1 text-sm text-muted-foreground">Block someone from their chat’s details.</p>
+          </div>
+        ) : (
+          <ul className="mt-6 divide-y rounded-lg border">
+            {blocked.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                {p.name}
+                <Button variant="outline" size="sm" onClick={() => unblock(p)}>Unblock</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
 export default function SettingsPage() {
   const { pathname } = useLocation()
   return (
@@ -153,7 +282,7 @@ export default function SettingsPage() {
       </div>
       <div className="mt-8 flex flex-col gap-8 lg:flex-row lg:gap-12">
         <SettingsNav />
-        {pathname === "/settings/security" ? <SecuritySettings /> : pathname === "/settings/appearance" ? <AppearanceSettings /> : <ProfileSettings />}
+        {pathname === "/settings/security" ? <SecuritySettings /> : pathname === "/settings/appearance" ? <AppearanceSettings /> : pathname === "/settings/notifications" ? <NotificationSettings /> : <ProfileSettings />}
       </div>
     </div>
   )

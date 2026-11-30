@@ -19,6 +19,7 @@ import TemporaryPage from "./pages/TemporaryPage.jsx"
 import SettingsPage from "./pages/Settings.jsx"
 import ConfirmPassword from "./pages/ConfirmPassword.jsx"
 import SecurityGate from "./components/SecurityGate.jsx"
+import { MessagingProvider } from "./components/messages/MessagingProvider.jsx"
 
 // Public pages: no sign-in, loaded only when visited.
 const PublicCalendarPage = lazy(() => import("./pages/public/PublicCalendar.jsx"))
@@ -40,6 +41,9 @@ function embedTheme() {
 // The calendar (and FullCalendar) load only when the page is visited.
 const CalendarPage = lazy(() => import("./pages/Calendar.jsx"))
 const CalendarInsightsPage = lazy(() => import("./pages/CalendarInsights.jsx"))
+// Messages load only when the page is visited (the live connection itself runs on every page).
+const MessagesPage = lazy(() => import("./pages/Messages.jsx"))
+const MessageReportsPage = lazy(() => import("./pages/MessageReports.jsx"))
 // The map (MapLibre) loads only when the page is visited.
 const MapPage = lazy(() => import("./pages/MapPage.jsx"))
 // Administration pages (administrators only)
@@ -51,6 +55,7 @@ const adminPages = [
   ["members", UserManagementPage],
   ["access-control", RolesPermissionsPage],
   ["audit-trail", LogsPage],
+  ["message-reports", MessageReportsPage],
 ]
 
 const temporaryPages = [
@@ -68,13 +73,15 @@ function getSidebarDefaultOpen() {
 
 function AppLayout() {
   return (
-    <SidebarProvider defaultOpen={getSidebarDefaultOpen()}>
-      <AppSidebar />
-      <SidebarInset className="overflow-x-hidden">
-        <SiteHeader />
-        <Outlet />
-      </SidebarInset>
-    </SidebarProvider>
+    <MessagingProvider>
+      <SidebarProvider defaultOpen={getSidebarDefaultOpen()}>
+        <AppSidebar />
+        <SidebarInset className="overflow-x-hidden">
+          <SiteHeader />
+          <Outlet />
+        </SidebarInset>
+      </SidebarProvider>
+    </MessagingProvider>
   )
 }
 
@@ -99,6 +106,8 @@ export default function App() {
                 <Route path="/documents" element={<Documents />} />
                 <Route path="/calendar" element={<Suspense fallback={null}><CalendarPage /></Suspense>} />
                 <Route path="/map" element={<Suspense fallback={null}><MapPage /></Suspense>} />
+                <Route path="/messages" element={<Suspense fallback={null}><MessagesPage /></Suspense>} />
+                <Route path="/messages/:conversationId" element={<Suspense fallback={null}><MessagesPage /></Suspense>} />
                 <Route path="/calendar/insights" element={<ProtectedRoute requiredRole="manager"><Suspense fallback={null}><CalendarInsightsPage /></Suspense></ProtectedRoute>} />
                 {adminPages.map(([path, Page]) => (
                   <Route
@@ -113,6 +122,7 @@ export default function App() {
                 <Route path="/settings/profile" element={<SettingsPage />} />
                 <Route path="/settings/security" element={<SecurityGate><SettingsPage /></SecurityGate>} />
                 <Route path="/settings/appearance" element={<SettingsPage />} />
+                <Route path="/settings/notifications" element={<SettingsPage />} />
               </Route>
               <Route path="/" element={<Navigate to="/dashboard" replace />} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />

@@ -1,5 +1,6 @@
 import { createContext, useState, useEffect, useCallback } from 'react';
 import { login as apiLogin, logout as apiLogout } from '../api/auth.api.js';
+import { clearMessagingStorage } from '../components/messages/lib.js';
 
 export const AuthContext = createContext(null);
 
@@ -35,6 +36,8 @@ export function AuthProvider({ children }) {
     // Offline map areas belong to this person: their names and tiles go with them.
     try { localStorage.removeItem('map.offlineAreas.v1'); } catch { /* storage blocked */ }
     if (typeof caches !== 'undefined') caches.delete('map-tiles-v1').catch(() => {});
+    // Message drafts and unsent messages belong to this person too.
+    clearMessagingStorage();
     setUser(null);
   }, []);
 

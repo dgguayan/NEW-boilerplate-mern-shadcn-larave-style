@@ -81,6 +81,17 @@ export const PERMISSIONS = [
     ],
   },
   {
+    module: 'Messages',
+    actions: [
+      { key: 'messages.send', label: 'Message people and groups in the workspace', access: all, note: 'Direct messages are refused either way while one person has blocked the other.' },
+      { key: 'messages.read', label: 'Read conversations', access: { superadmin: 'own', admin: 'own', manager: 'own', user: 'own' }, note: 'Only conversations they are in, from when they joined until they left. Administrators included.' },
+      { key: 'messages.edit', label: 'Edit, unsend and delete their own messages', access: { superadmin: 'own', admin: 'own', manager: 'own', user: 'own' }, note: 'Edit for 15 minutes, unsend for everyone for 24 hours; delete for themselves at any time.' },
+      { key: 'messages.groups', label: 'Create groups and manage their members', access: all, note: 'Group admins rename, change the photo, add and remove people and make admins.' },
+      { key: 'messages.files', label: 'Send files and voice messages', access: all, note: 'Up to 25 MB each; only people in the conversation can open them.' },
+      { key: 'messages.reports', label: 'Review reported messages and remove them', access: adminsOnly, note: 'They see the reported message and up to five before it, not the conversation.' },
+    ],
+  },
+  {
     module: 'Administration',
     actions: [
       { key: 'users.manage', label: 'Manage users and assign roles', access: adminsOnly, note: 'Administrators can assign roles up to their own; only super admins can manage super admins.' },
