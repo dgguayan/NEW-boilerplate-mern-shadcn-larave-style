@@ -425,8 +425,18 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
 
   /* ── Render ── */
 
-  let lastDay = null
+  // Messages grouped by day, with whether each joins the one before (same sender, within minutes).
+  const firstUnreadSeq = unreadFrom != null ? items.find((x) => x.seq >= unreadFrom && x.senderId !== me && !x.pending)?.seq : null
+  const days = []
   let prev = null
+  for (const m of items) {
+    const key = dayKey(m.createdAt)
+    const newDay = days.at(-1)?.key !== key
+    if (newDay) days.push({ key, items: [] })
+    const joined = !newDay && prev && prev.kind !== "system" && m.kind !== "system" && prev.senderId === m.senderId && new Date(m.createdAt) - new Date(prev.createdAt) < JOIN_MS
+    days.at(-1).items.push({ m, joined, showDivider: firstUnreadSeq != null && m.seq === firstUnreadSeq })
+    prev = m
+  }
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-2 sm:px-3">
@@ -478,42 +488,37 @@ export function Thread({ messaging, conversation, jumpSeq, onBack, detailsOpen, 
               ))}
             </div>
           )}
-          {items.map((m) => {
-            const day = dayKey(m.createdAt)
-            const newDay = day !== lastDay
-            lastDay = day
-            const joined = !newDay && prev && prev.kind !== "system" && m.kind !== "system" && prev.senderId === m.senderId && new Date(m.createdAt) - new Date(prev.createdAt) < JOIN_MS
-            const showDivider = unreadFrom != null && m.seq === items.find((x) => x.seq >= unreadFrom && x.senderId !== me && !x.pending)?.seq
-            prev = m
-            return (
-              <Fragment key={m.id}>
-                {newDay && (
-                  <div className="sticky top-0 z-10 my-2 flex justify-center" role="separator" aria-label={dayLabel(m.createdAt)}>
-                    <span className="rounded-full border bg-background px-3 py-0.5 text-xs text-muted-foreground shadow-sm">{dayLabel(m.createdAt)}</span>
-                  </div>
-                )}
-                {showDivider && (
-                  <div data-unread-divider className="my-2 flex items-center gap-2 px-4 text-xs font-medium text-primary" role="separator" aria-label="Unread messages">
-                    <span className="h-px flex-1 bg-primary/40" />
-                    Unread messages
-                    <span className="h-px flex-1 bg-primary/40" />
-                  </div>
-                )}
-                <MessageBubble
-                  message={m}
-                  me={me}
-                  isGroup={conversation.type === "group"}
-                  showSender={!joined}
-                  joined={joined}
-                  highlight={highlight === m.seq}
-                  receipt={receiptFor(m)}
-                  canAct={!conversation.left}
-                  nameOf={nameOf}
-                  actions={actions}
-                />
-              </Fragment>
-            )
-          })}
+          {days.map((group) => (
+            // Each day is its own block, so its sticky label scrolls away when the next day's arrives.
+            <div key={group.key}>
+              <div className="sticky top-0 z-10 my-2 flex justify-center" role="separator" aria-label={dayLabel(group.items[0].m.createdAt)}>
+                <span className="rounded-full border bg-background px-3 py-0.5 text-xs text-muted-foreground shadow-sm">{dayLabel(group.items[0].m.createdAt)}</span>
+              </div>
+              {group.items.map(({ m, joined, showDivider }) => (
+                <Fragment key={m.id}>
+                  {showDivider && (
+                    <div data-unread-divider className="my-2 flex items-center gap-2 px-4 text-xs font-medium text-primary" role="separator" aria-label="Unread messages">
+                      <span className="h-px flex-1 bg-primary/40" />
+                      Unread messages
+                      <span className="h-px flex-1 bg-primary/40" />
+                    </div>
+                  )}
+                  <MessageBubble
+                    message={m}
+                    me={me}
+                    isGroup={conversation.type === "group"}
+                    showSender={!joined}
+                    joined={joined}
+                    highlight={highlight === m.seq}
+                    receipt={receiptFor(m)}
+                    canAct={!conversation.left}
+                    nameOf={nameOf}
+                    actions={actions}
+                  />
+                </Fragment>
+              ))}
+            </div>
+          ))}
           {thread?.loading === "newer" && thread?.hasMoreAfter && (
             <div className="flex justify-center py-2" role="status">
               <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label="Loading newer messages" />
