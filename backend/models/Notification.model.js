@@ -9,6 +9,8 @@ export const NOTIFICATION_TYPES = [
   'waitlist_promoted', // you got a place
   'map_boundary', // someone sharing their location entered or left an area you watch
   'document_shared', // someone shared a document or folder with you
+  'message_group_added', // someone added you to a group chat
+  'message_report', // (administrators) someone reported a message
 ];
 
 const { ObjectId } = mongoose.Schema.Types;

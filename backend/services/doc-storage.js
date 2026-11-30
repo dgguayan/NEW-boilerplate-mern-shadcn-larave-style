@@ -43,16 +43,17 @@ export function typeOf(fileName) {
   return { ext: ext === 'jpeg' ? 'jpg' : ext, ...type };
 }
 
-const bucket = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'documents' });
+const bucket = (bucketName = 'documents') => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName });
 
 /**
  * Streams a request body into GridFS without holding it in memory.
  * Refuses an empty file, one over `maxBytes`, and one whose first bytes don't match its type.
+ * Messaging passes its own bucket and type list.
  * @returns {{ fileId, size, sha256 }}
  */
-export async function storeUpload(stream, { fileName, ext, maxBytes, metadata }) {
-  const type = FILE_TYPES[ext];
-  const upload = bucket().openUploadStream(fileName, { metadata: { ...metadata, ext } });
+export async function storeUpload(stream, { fileName, ext, maxBytes, metadata, bucketName, types = FILE_TYPES }) {
+  const type = types[ext];
+  const upload = bucket(bucketName).openUploadStream(fileName, { metadata: { ...metadata, ext } });
   upload.on('error', () => {}); // reported through the promises below; an abort must not crash the process
   const hash = crypto.createHash('sha256');
   let size = 0;
@@ -89,15 +90,20 @@ export async function storeUpload(stream, { fileName, ext, maxBytes, metadata })
 }
 
 /** Stores a Buffer (seed data, copies). */
-export async function storeBuffer(buffer, { fileName, ext, metadata }) {
+export async function storeBuffer(buffer, { fileName, ext, metadata, bucketName, types }) {
   const { Readable } = await import('node:stream');
-  return storeUpload(Readable.from([buffer]), { fileName, ext, maxBytes: Infinity, metadata });
+  return storeUpload(Readable.from([buffer]), { fileName, ext, maxBytes: Infinity, metadata, bucketName, types });
 }
 
-export const openDownload = (fileId) => bucket().openDownloadStream(new mongoose.Types.ObjectId(String(fileId)));
+/** `range` ({ start, end }, end exclusive) streams part of the file, for video and audio seeking. */
+export const openDownload = (fileId, { bucketName, range } = {}) =>
+  bucket(bucketName).openDownloadStream(new mongoose.Types.ObjectId(String(fileId)), range);
 
-export async function removeFiles(fileIds) {
-  const b = bucket();
+export const fileInfo = (fileId, bucketName) =>
+  bucket(bucketName).find({ _id: new mongoose.Types.ObjectId(String(fileId)) }).next();
+
+export async function removeFiles(fileIds, bucketName) {
+  const b = bucket(bucketName);
   await Promise.all(
     fileIds.map((id) =>
       b.delete(new mongoose.Types.ObjectId(String(id))).catch((err) => {

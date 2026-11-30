@@ -15,6 +15,7 @@ import publicRoutes from './routes/public.routes.js';
 import mapRoutes from './routes/map.routes.js';
 import documentRoutes from './routes/documents.routes.js';
 import sharedFileRoutes from './routes/shared-files.routes.js';
+import messagingRoutes from './routes/messages.routes.js';
 import errorMiddleware from './middlewares/error.middleware.js';
 
 const app = express();
@@ -41,6 +42,8 @@ app.use('/api/calendar', express.json({ limit: '200kb' }));
 app.use('/api/map', express.json({ limit: '2mb' }));
 // Document search text and preview images (uploads themselves are streamed, never parsed).
 app.use('/api/documents', express.json({ limit: '600kb' }));
+// Messages carry up to 4,000 characters (several bytes each).
+app.use('/api/messaging', express.json({ limit: '64kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
@@ -63,6 +66,7 @@ app.use('/api/public', publicRoutes);
 app.use('/api/map', mapRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/share', sharedFileRoutes);
+app.use('/api/messaging', messagingRoutes);
 
 // ── 404 ───────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ success: false, message: 'Route not found' }));
