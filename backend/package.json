@@ -10,7 +10,8 @@
     "seed:calendar": "node scripts/seed-calendar.js",
     "test": "node --test \"tests/*.test.js\"",
     "seed:map": "node scripts/seed-map.js",
-    "seed:documents": "node scripts/seed-documents.js"
+    "seed:documents": "node scripts/seed-documents.js",
+    "seed:messages": "node scripts/seed-messages.js"
   },
   "engines": {
     "node": ">=18.0.0"

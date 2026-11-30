@@ -37,6 +37,9 @@ export function SiteHeader() {
     "/documents": "Documents",
     "/calendar": "Calendar",
     "/map": "Map",
+    "/messages": "Messages",
+    "/message-reports": "Message reports",
+    "/settings/notifications": "Notification settings",
     "/calendar/insights": "Calendar insights",
     "/reports": "Reports",
     "/teams": "Teams",
@@ -49,7 +52,7 @@ export function SiteHeader() {
     "/settings/profile": "Profile settings",
     "/settings/security": "Security settings",
     "/settings/appearance": "Appearance settings",
-  }[pathname] || "Dashboard"
+  }[pathname.startsWith("/messages/") ? "/messages" : pathname] || "Dashboard"
 
   return (
     <header className="flex h-16 shrink-0 items-center gap-2 border-b border-sidebar-border/50 px-6 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 md:px-4">

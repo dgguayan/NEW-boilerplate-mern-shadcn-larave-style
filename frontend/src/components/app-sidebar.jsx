@@ -2,10 +2,11 @@ import { Link, useLocation, useNavigate } from "react-router-dom"
 import {
   Activity, BarChart3, BookOpen, BriefcaseBusiness, CalendarDays, Map as MapIcon,
   ChevronsUpDown, FileText, FolderGit2, FolderKanban, Landmark,
-  LayoutDashboard, LogOut, Settings, ShieldCheck, Users,
+  LayoutDashboard, LogOut, MessagesSquare, Settings, ShieldCheck, ShieldAlert, Users,
 } from "lucide-react"
 
 import { useAuth } from "@/hooks/useAuth"
+import { useUnreadMessages } from "@/components/messages/MessagingProvider"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
@@ -13,7 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
-  SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton,
+  SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton,
   SidebarMenuItem, useSidebar,
 } from "@/components/ui/sidebar"
 
@@ -26,6 +27,7 @@ const mainGroups = [
       { title: "Documents", url: "/documents", icon: FileText },
       { title: "Calendar", url: "/calendar", icon: CalendarDays },
       { title: "Map", url: "/map", icon: MapIcon },
+      { title: "Messages", url: "/messages", icon: MessagesSquare, badge: "messages" },
       { title: "Reports", url: "/reports", icon: BarChart3 },
     ],
   },
@@ -43,6 +45,7 @@ const mainGroups = [
       { title: "User Management", url: "/members", icon: Users },
       { title: "Roles and Permissions", url: "/access-control", icon: ShieldCheck },
       { title: "Logs", url: "/audit-trail", icon: Activity },
+      { title: "Message reports", url: "/message-reports", icon: ShieldAlert },
     ],
   },
 ]
@@ -70,18 +73,20 @@ function AppLogo({ name }) {
 }
 
 function NavMain({ groups, pathname }) {
+  const { total } = useUnreadMessages()
   return groups.map((group) => (
     <SidebarGroup key={group.label} className="px-2 py-0">
       <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
       <SidebarMenu>
         {group.items.map((item) => (
           <SidebarMenuItem key={item.title}>
-            <SidebarMenuButton asChild isActive={pathname === item.url} tooltip={{ children: item.title }}>
-              <Link to={item.url}>
+            <SidebarMenuButton asChild isActive={pathname === item.url || (item.badge && pathname.startsWith(`${item.url}/`))} tooltip={{ children: item.badge && total ? `${item.title} (${total} unread)` : item.title }}>
+              <Link to={item.url} aria-label={item.badge && total ? `${item.title}, ${total} unread` : undefined}>
                 <item.icon />
                 <span>{item.title}</span>
               </Link>
             </SidebarMenuButton>
+            {item.badge && total > 0 && <SidebarMenuBadge aria-hidden="true">{total > 99 ? "99+" : total}</SidebarMenuBadge>}
           </SidebarMenuItem>
         ))}
       </SidebarMenu>

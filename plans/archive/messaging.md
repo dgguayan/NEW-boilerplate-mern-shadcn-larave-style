@@ -120,6 +120,34 @@ passes the scripted run (live messaging, groups, files, reconnect after killing 
 390 px and tablet 820 px screenshots); README documents setup and limits; `npm run seed:messages`
 adds sample chats.
 
+## UI checklist
+/messages against full-height workspace tool (own side pane + main area; Map, Calendar, Documents)
+— from Documents (most recent), 3 members of 3 candidates in frontend/src/pages, read 2026-12-01.
+Theme: shadcn CSS variables in index.css through Tailwind v4 token classes; no DESIGN.md; spacing on
+Tailwind's 0.25rem steps (family writes gap-2 ×10, gap-1 ×6, p-2…p-4; no px literals).
+
+- [ ] page holder — `flex h-[calc(100svh-4rem)] min-h-140 w-full min-w-0` (header is h-16) — 2 of 3
+      (Map, Calendar; Documents scrolls instead) — the majority for full-height tools
+- [ ] side pane — `bg-background`, `md:w-[22rem] md:shrink-0 md:border-r lg:w-96`, scrolling body
+      `min-h-0 flex-1 overflow-y-auto` — MapSidebar's (the family's only fixed side pane, the mechanism)
+- [ ] main area — `<main aria-label>` beside the pane — Map
+- [ ] buttons — shared `Button` (`variant` ghost/outline/secondary, icons via `data-icon="inline-start"`,
+      icon-only with `size="icon"` + `aria-label` + `title`) — 3 of 3
+- [ ] text fields — `fieldClass` from components/admin/shared on native input/select — Documents, dialogs
+- [ ] dialogs — shared ui/dialog with DialogHeader/Title/Description/Footer, `sm:max-w-md`, Cancel outline
+      then primary; confirmations through `useConfirm` (map) style hook — Documents dialogs + map ConfirmDialog
+- [ ] side sheets — ui/sheet for details (DetailsSheet, Logs) — the shared piece
+- [ ] loading — shared `Skeleton` with `aria-busy="true"` on the wrapper — 22 files
+- [ ] failures — sonner `toast.error(message from server or fallback)` for actions; inline
+      `role="alert"` box (`border-destructive/30 bg-destructive/10 text-destructive`) for a failed load — 28 / 41 files
+- [ ] empty states — centred icon + `text-sm font-medium` line + `text-xs text-muted-foreground` hint
+      (notification bell, Documents) — the majority
+- [ ] dates — luxon, `RelativeTime` from admin/shared where relative — the shared piece
+- [ ] avatars — ui/avatar with `initials()` from admin/shared — the shared pieces
+- [ ] admin "Message reports" page — `PageHeader` + ui/table + Sheet for detail, like Logs — 6 pages use PageHeader
+- [ ] Settings › Notifications — another entry in Settings `tabs`, same card/form layout as Appearance
+- [ ] not copied from Documents: its drop zone and table layout; not copied from Map: map-only CSS class
+
 ## Decision log
 | Decision | Chosen option | Why |
 | --- | --- | --- |
@@ -141,8 +169,30 @@ adds sample chats.
 ## Progress
 | Phase | Status |
 | --- | --- |
-| 1 Real-time core | pending |
-| 2 Conversation management | pending |
-| 3 Files and voice | pending |
-| 4 Notifications, prefs, blocking, reporting | pending |
-| 5 End-to-end check and docs | pending |
+| 1 Real-time core | done 2026-12-01 |
+| 2 Conversation management | done 2026-12-01 |
+| 3 Files and voice | done 2026-12-01 |
+| 4 Notifications, prefs, blocking, reporting | done 2026-12-01 |
+| 5 End-to-end check and docs | done 2026-12-01 |
+
+## Execution record (2026-12-01)
+- Shipped as two commits instead of one pair per phase: the backend for phases 1–4 is one service
+  (its permission rules belong together), then the frontend and docs. Deviation from the plan's
+  commit-per-phase; every phase's check still ran.
+- Send rate limit is 60 messages / minute per person (the plan's burst wording was simplified).
+- Empty direct chats are listed for nobody until someone writes (the app keeps one being started on screen).
+- The page's conversation area is a `<section>`, not `<main>`: the layout's SidebarInset is already
+  the page's `<main>` (Map nests a second one; worth fixing there too).
+- Verification: backend `npm test` 83/83 (messaging 13); frontend `vitest` 65/65 and `vite build`;
+  headless Edge with two accounts on an isolated DB, 25/25 checks: live delivery, typing, read
+  receipts, reactions, replies, edit, unsend, delete-for-me, image + voice delivery, wrong type
+  refused, drafts, group creation with live notice and badge, group permissions (UI and API),
+  rename live, older messages on scroll with position kept, no forced scroll + new-message pill,
+  in-chat search jump, server restart with queued message retried once, reports, blocking,
+  preferences persisted, phone 390 px / tablet 820 px layouts.
+- Bugs the browser run found and fixed: typing signals cancelled on re-render, drafts lost under
+  StrictMode, scroll anchor applied before older messages arrived, proxy errors not shown as
+  "no connection", details sheet auto-opening on phones, phone message actions hidden (Tailwind v4
+  `:where` specificity), focus returning to the dialog trigger instead of the composer.
+- Not exercised in a browser: recording with a real microphone (the uploaded voice note path was),
+  desktop browser notifications (needs a visible, permitted browser).
