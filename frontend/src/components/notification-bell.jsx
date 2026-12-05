@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { DateTime } from "luxon"
-import { AlarmClock, Ban, Bell, CalendarClock, CheckCheck, FileText, PartyPopper, PauseCircle, Trash2, MapPinned, MessagesSquare, ShieldAlert } from "lucide-react"
+import { AlarmClock, Ban, Bell, CalendarClock, CheckCheck, FileText, Mail, PartyPopper, PauseCircle, Trash2, MapPinned, MessagesSquare, ShieldAlert, Users } from "lucide-react"
 
 import * as notificationsApi from "@/api/notifications.api"
 import { cn } from "@/lib/utils"
@@ -11,6 +11,13 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "sonner"
 
 const TYPE_ICON = {
+  team_invitation: Mail,
+  team_membership: Users,
+  team_assignment: CheckCheck,
+  team_announcement: Bell,
+  team_mention: MessagesSquare,
+  team_reminder: AlarmClock,
+  team_meeting: CalendarClock,
   event_reminder: AlarmClock,
   event_changed: CalendarClock,
   event_cancelled: Ban,

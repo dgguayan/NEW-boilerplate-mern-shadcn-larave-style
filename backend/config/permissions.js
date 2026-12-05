@@ -38,6 +38,15 @@ const adminsOnly = { superadmin: 'all', admin: 'all', manager: 'none', user: 'no
 
 export const PERMISSIONS = [
   {
+    module: 'Teams',
+    actions: [
+      { key: 'teams.view', label: 'Browse and open teams', access: all, note: 'The directory shows public and restricted teams. Private teams require membership or workspace administration.' },
+      { key: 'teams.create', label: 'Create or duplicate teams', access: { ...all, user: 'none' } },
+      { key: 'teams.govern', label: 'Manage ownership, permissions and the team lifecycle', access: { ...adminsOnly, manager: 'own', user: 'own' }, note: 'Team owners and workspace administrators have lifecycle and policy access.' },
+      { key: 'teams.work', label: 'Manage team members, work and collaboration', access: all, note: 'The team role and its permission policy determine which actions each member can take.' },
+    ],
+  },
+  {
     module: 'Projects',
     actions: [
       { key: 'projects.view', label: 'View projects', access: { ...all, user: 'own' } },

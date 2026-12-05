@@ -18,6 +18,7 @@ const optionalFields = {
   spent: Joi.number().min(0),
   startDate: Joi.date().allow(null),
   dueDate: Joi.date().allow(null),
+  completedAt: Joi.date().iso().max('now').allow(null),
 };
 
 const createSchema = Joi.object({

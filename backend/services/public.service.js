@@ -49,6 +49,7 @@ function publicFilter(tenantId, categoryIds) {
     tenantId,
     deleted: false,
     visibility: 'public',
+    teamId: null,
     status: { $in: PUBLIC_STATUSES },
     $or: [{ categoryId: null }, { categoryId: { $in: categoryIds } }],
   };

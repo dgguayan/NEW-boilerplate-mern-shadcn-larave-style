@@ -42,10 +42,10 @@ router.get('/occurrences', controller.occurrences);
 router.get('/events/:id', controller.getEvent);
 router.get('/events/:id/ics', controller.eventIcs);
 router.post('/events', requireRole(...EDITORS), validate(createEventSchema), controller.createEvent);
-router.put('/events/:id', requireRole(...EDITORS), validate(updateEventSchema), controller.updateEvent);
-router.delete('/events/:id', requireRole(...EDITORS), controller.deleteEvent);
+router.put('/events/:id', validate(updateEventSchema), controller.updateEvent);
+router.delete('/events/:id', controller.deleteEvent);
 router.post('/events/:id/duplicate', requireRole(...EDITORS), controller.duplicateEvent);
-router.post('/revert', requireRole(...EDITORS), validate(revertSchema), controller.revert);
+router.post('/revert', validate(revertSchema), controller.revert);
 router.post('/conflicts', validate(conflictsSchema), controller.conflicts);
 
 router.get('/events/:id/rsvp', controller.getRsvp);

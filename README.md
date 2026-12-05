@@ -61,6 +61,26 @@ browser  →  React (Vite)  →  Axios (Bearer token)
 - [x] Soft deletes (no permanent data loss)
 - [x] Centralized error handler (no stack traces in production)
 
+## Teams
+
+Teams are available from the workspace sidebar at `/teams`. Managers and workspace administrators can create teams or departments. The team owner and workspace administrators can transfer ownership, configure permissions, archive teams, and recover teams from trash.
+
+Run `npm run migrate:teams` from `backend/` with the target `MONGO_URI` before deploying. The command creates the Teams indexes and the Calendar team lookup index. It is safe to rerun. Existing projects and events have optional completion and team fields, so existing records need no backfill. Use MongoDB Atlas, a replica set, or a sharded cluster for team operations that write multiple records, including membership transfers, recoverable deletion, and hierarchy changes. For local development, a single-node replica set is sufficient. Personal preferences work with standalone MongoDB.
+
+- Public teams are discoverable by workspace accounts and support self-service joining. Restricted teams are discoverable and require approval. Private teams appear only to their members, the owner, and workspace administrators.
+- Leaders, assistants, managers, members, and guests have built-in roles. Owners and workspace administrators can define custom roles and set team-wide or individual overrides. Denials take precedence for ordinary members.
+- Invitations go to existing active workspace accounts through the notification bell and the Teams inbox. Provision an account through the existing workspace flow before sending an invitation to an external collaborator. Temporary memberships expire automatically for permission checks.
+- Teams can link projects, documents, group conversations, and events. Linked records follow their source module's access rules. File owners can grant view access through a team link, and scheduled team meetings appear in Calendar. Access follows the current team membership and resource policy.
+- Completion reports use UTC days. The preceding period has the same length as the selected period. Workload counts reflect current assignments, and historical completions remain recorded when a task is reopened or removed. CSV opens in spreadsheet tools, and the report offers a browser print and PDF view.
+- Archived teams retain their work and membership history. Recovery from trash restores the archived record, with the option to rename it when a replacement team has claimed its name.
+- The API sends due-task reminders while the server is running. `REMINDERS=off` disables the scheduled Calendar and Teams reminder checks. Team notifications are queued in the same transaction as the changes that generate them and retried after delivery failures.
+
+### Teams showcase data
+
+Run `npm run seed:teams` from `backend/` to add the showcase directly to the existing `acme` workspace. For another existing workspace, run `npm run seed:teams -- workspace-slug`. Use your usual account to open Teams. The seeder assigns showcase work to active workspace accounts and adds missing records on reruns.
+
+Start with **Storefront Experience** for tasks and workload reports, **Pickup Launch Council** for cross-department work, and **Financial Close** for completed goals. **North Region Rollout Pod** demonstrates an empty roster, and **Spring Partner Roadshow** is available in Trash.
+
 ## Messages
 
 Real-time direct and group chat at `/messages`, inside each workspace.

@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import CalendarEvent from '../models/CalendarEvent.model.js';
 import CalendarRsvp from '../models/CalendarRsvp.model.js';
-import { accessFilter, canEditEvent, httpError, occurrenceAt } from './calendar.service.js';
+import { accessFilter, mayEditEvent, httpError, occurrenceAt } from './calendar.service.js';
 
 /*
  * RSVP rules
@@ -122,7 +122,7 @@ async function summarize(user, target) {
     ...registrationState(target),
     // "Can't go" stays possible until the event ends.
     ended: new Date(target.end) <= new Date(),
-    canSeeAttendees: canEditEvent(user, target.event),
+    canSeeAttendees: await mayEditEvent(user, target.event),
   };
 }
 
@@ -164,7 +164,7 @@ export async function setRsvp({ user, id, occurrenceKey, status, note }) {
 /** Everyone who answered, for the event's editors. */
 export async function listAttendees({ user, id, occurrenceKey }) {
   const target = await resolveTarget(user, id, occurrenceKey);
-  if (!canEditEvent(user, target.event)) throw httpError(403, 'Only the event’s organizers can see who replied.');
+  if (!await mayEditEvent(user, target.event)) throw httpError(403, 'Only the event’s organizers can see who replied.');
   const rows = await CalendarRsvp.find(where(user, target))
     .sort({ status: 1, queuedAt: 1 })
     .populate('userId', 'name email')

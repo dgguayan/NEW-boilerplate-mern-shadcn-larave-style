@@ -1,0 +1,13 @@
+MERIDIAN WORKS | RETAIL PICKUP PILOT
+Fictional training workspace
+
+Before admitting a store to the pilot
+
+[ ] Confirm the latest stock-feed reconciliation with Partner Enablement.
+[ ] Run a pickup order, a payment retry, and a reservation expiry on staging.
+[ ] Review support escalation coverage for the store's operating hours.
+[ ] Record the finance sign-off and the release evidence owner in the council.
+[ ] Confirm go/no-go and post the decision in the Pickup Launch Council.
+
+Harbor East and Cedar Point are ready. Riverside stays in the next wave until
+the feed backfill and support coverage have both been reviewed.
