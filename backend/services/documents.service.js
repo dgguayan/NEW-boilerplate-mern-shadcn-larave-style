@@ -3,9 +3,11 @@ import mongoose from 'mongoose';
 import DocItem, { DOC_VISIBILITY, MAX_VERSIONS } from '../models/DocItem.model.js';
 import DocActivity from '../models/DocActivity.model.js';
 import DocShareLink from '../models/DocShareLink.model.js';
+import { TeamLink } from '../models/Team.model.js';
 import User from '../models/User.model.js';
 import { FILE_TYPES, MAX_FILE_BYTES, QUOTA_BYTES, openDownload, removeFiles, storeUpload, typeOf } from './doc-storage.js';
 import logger from '../utils/logger.js';
+import { resourceScopes } from './teams/access.js';
 
 /*
  * The document library: folders and files, each owned by the person who made it.
@@ -32,9 +34,14 @@ const notFound = () => httpError(404, 'Document not found');
 
 /** Every folder in the workspace, and which of them this person can see or change directly. */
 async function accessContext(user) {
-  const folders = await DocItem.find({ tenantId: user.tenantId, kind: 'folder', deleted: false })
-    .select('name parentId ancestors ownerId visibility access')
-    .lean();
+  const [folders, scopes] = await Promise.all([
+    DocItem.find({ tenantId: user.tenantId, kind: 'folder', deleted: false }).select('name parentId ancestors ownerId visibility access').lean(),
+    resourceScopes(user, { administrative: false }),
+  ]);
+  const grants = scopes.read.length ? await TeamLink.find({
+    tenantId: user.tenantId, teamId: { $in: scopes.read }, kind: 'document', grantsDocumentView: true,
+  }).select('targetId documentGrantOwner').lean() : [];
+  const teamFiles = new Map(grants.map((grant) => [String(grant.targetId), String(grant.documentGrantOwner)]));
   const me = String(user.userId);
   const view = new Set();
   const edit = new Set();
@@ -46,20 +53,22 @@ async function accessContext(user) {
     if (mine || f.visibility !== 'private' || entry) view.add(String(f._id));
     if (mine || f.visibility === 'edit' || entry === 'editor') edit.add(String(f._id));
   }
-  return { user, me, admin: isAdmin(user), folders: new Map(folders.map((f) => [String(f._id), f])), view, edit, shared };
+  return { user, me, admin: isAdmin(user), folders: new Map(folders.map((f) => [String(f._id), f])), view, edit, shared, teamFiles };
 }
 
 /** 'viewer' | 'editor' when the item itself is shared with this person, else null. */
 const roleOf = (item, me) => (item.access || []).find((a) => sid(a.userId) === me)?.role ?? null;
 
 const above = (item) => (item.ancestors || []).map(String);
-export const canView = (item, ctx) =>
+const teamCanView = (item, ctx) => Boolean(item.ownerId && ctx.teamFiles?.get(String(item._id)) === sid(item.ownerId));
+const nativeCanView = (item, ctx) =>
   sid(item.ownerId) === ctx.me || item.visibility !== 'private' || Boolean(roleOf(item, ctx.me)) || above(item).some((id) => ctx.view.has(id));
+export const canView = (item, ctx) => nativeCanView(item, ctx) || teamCanView(item, ctx);
 export const canEdit = (item, ctx) =>
-  canView(item, ctx) &&
+  nativeCanView(item, ctx) &&
   (ctx.admin || sid(item.ownerId) === ctx.me || item.visibility === 'edit' || roleOf(item, ctx.me) === 'editor' || above(item).some((id) => ctx.edit.has(id)));
 export { accessContext, toItem };
-export const canManage = (item, ctx) => sid(item.ownerId) === ctx.me || (ctx.admin && canView(item, ctx));
+export const canManage = (item, ctx) => sid(item.ownerId) === ctx.me || (ctx.admin && nativeCanView(item, ctx));
 
 /** Where the item's audience comes from: its own setting, or the most open folder above it. */
 function effectiveVisibility(item, ctx) {
@@ -116,7 +125,7 @@ function toItem(item, ctx, names) {
     visibility: item.visibility,
     sharedWith: (item.access || []).map((a) => ({ id: sid(a.userId), name: names.get(sid(a.userId)) || 'A former member', role: a.role })),
     // Shared with this person by name (the item or a folder above it), as opposed to workspace-wide.
-    sharedWithMe: !mine && (Boolean(roleOf(item, ctx.me)) || above(item).some((id) => ctx.shared.has(id))),
+    sharedWithMe: !mine && (Boolean(roleOf(item, ctx.me)) || teamCanView(item, ctx) || above(item).some((id) => ctx.shared.has(id))),
     projectIds: (item.projectIds || []).map(String),
     access: level,
     accessFrom: from,
@@ -211,25 +220,47 @@ export async function usage(tenantId) {
   return { used: row?.used || 0, quota: QUOTA_BYTES, maxFileBytes: MAX_FILE_BYTES, types: Object.keys(FILE_TYPES).filter((e) => e !== 'jpeg') };
 }
 
-/** Every item this person can see (not in the trash), with storage use. */
-export async function listItems({ user }) {
-  const ctx = await accessContext(user);
-  const items = await DocItem.find({
+function itemCandidates(user, ctx) {
+  return {
     tenantId: user.tenantId,
     deleted: false,
     $or: [
       { ownerId: user.userId },
       { visibility: { $ne: 'private' } },
       { 'access.userId': user.userId },
+      { _id: { $in: [...ctx.teamFiles.keys()] } },
       { ancestors: { $in: [...ctx.view].map((id) => new mongoose.Types.ObjectId(id)) } },
     ],
-  })
+  };
+}
+
+/** Every item this person can see (not in the trash), with storage use. */
+export async function listItems({ user }) {
+  const ctx = await accessContext(user);
+  const items = await DocItem.find(itemCandidates(user, ctx))
     .sort({ kind: -1, name: 1 })
     .limit(MAX_ITEMS)
     .lean();
   const visible = items.filter((i) => canView(i, ctx));
   const names = await namesFor(user.tenantId, visible);
   return { items: visible.map((i) => toItem(i, ctx, names)), usage: await usage(user.tenantId), truncated: items.length === MAX_ITEMS };
+}
+
+export async function findLinkableItems({ user, name }) {
+  const ctx = await accessContext(user);
+  const items = await DocItem.find({ ...itemCandidates(user, ctx), name })
+    .sort({ name: 1, _id: 1 }).limit(100).lean();
+  return items.filter((item) => canView(item, ctx)).slice(0, 25).map((item) => ({ _id: item._id, title: item.name }));
+}
+
+export async function viewDocumentLinks(user, ids) {
+  if (!ids.length) return [];
+  const [ctx, items] = await Promise.all([
+    accessContext(user),
+    DocItem.find({ tenantId: user.tenantId, _id: { $in: ids }, deleted: false })
+      .select('name kind ownerId visibility access ancestors').lean(),
+  ]);
+  return items.filter((item) => canView(item, ctx));
 }
 
 export async function getItem({ user, id }) {

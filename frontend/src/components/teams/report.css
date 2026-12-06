@@ -1,0 +1,20 @@
+@media print {
+  body:has([data-team-report]) [data-slot="sidebar"],
+  body:has([data-team-report]) [data-slot="sidebar-wrapper"] header,
+  body:has([data-team-report]) [data-team-controls],
+  body:has([data-team-report]) [data-team-report] button,
+  body:has([data-team-report]) [data-team-report] nav {
+    display: none !important;
+  }
+
+  body:has([data-team-report]) [data-slot="sidebar-wrapper"],
+  body:has([data-team-report]) [data-slot="sidebar-inset"] {
+    display: block;
+    margin: 0;
+    overflow: visible;
+  }
+
+  [data-team-report] tr {
+    break-inside: avoid;
+  }
+}

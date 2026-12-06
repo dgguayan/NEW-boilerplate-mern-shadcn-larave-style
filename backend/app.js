@@ -8,6 +8,7 @@ import { rateLimit } from 'express-rate-limit';
 import corsOptions from './config/cors.js';
 import authRoutes from './routes/auth.routes.js';
 import projectRoutes from './routes/project.routes.js';
+import teamRoutes from './routes/team.routes.js';
 import calendarRoutes from './routes/calendar.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
@@ -44,6 +45,8 @@ app.use('/api/map', express.json({ limit: '2mb' }));
 app.use('/api/documents', express.json({ limit: '600kb' }));
 // Messages carry up to 4,000 characters (several bytes each).
 app.use('/api/messaging', express.json({ limit: '64kb' }));
+// Team policy changes can include several custom roles and permission overrides.
+app.use('/api/teams', express.json({ limit: '48kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
@@ -59,6 +62,7 @@ app.get('/api/health', (_req, res) => res.json({ status: 'ok', timestamp: new Da
 // ── Routes ────────────────────────────────────────────────
 app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);
+app.use('/api/teams', teamRoutes);
 app.use('/api/calendar', calendarRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/notifications', notificationRoutes);

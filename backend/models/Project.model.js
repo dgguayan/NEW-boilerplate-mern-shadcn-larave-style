@@ -24,6 +24,7 @@ const projectSchema = new mongoose.Schema(
     spent: { type: Number, min: 0, default: 0 },
     startDate: { type: Date },
     dueDate: { type: Date },
+    completedAt: { type: Date, default: null },
     tenantId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Tenant',

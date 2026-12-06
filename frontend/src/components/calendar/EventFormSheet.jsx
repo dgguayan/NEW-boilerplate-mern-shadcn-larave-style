@@ -371,13 +371,15 @@ export function EventFormSheet() {
                     ))}
                   </select>
                 </Field>
-                <Field id="visibility" label="Visibility" hint={{ public: "May appear on public pages.", restricted: "Everyone in your workspace.", private: "Only you and administrators." }[values.visibility]}>
-                  <select id="visibility" className={fieldClass} value={values.visibility} onChange={(e) => set({ visibility: e.target.value })}>
-                    <option value="public">Public</option>
-                    <option value="restricted">Members only</option>
-                    <option value="private">Private</option>
-                  </select>
-                </Field>
+                {source?.teamId ? <p className="self-end text-sm text-muted-foreground">Visible to the team.</p> : (
+                  <Field id="visibility" label="Visibility" hint={{ public: "May appear on public pages.", restricted: "Everyone in your workspace.", private: "Only you and administrators." }[values.visibility]}>
+                    <select id="visibility" className={fieldClass} value={values.visibility} onChange={(e) => set({ visibility: e.target.value })}>
+                      <option value="public">Public</option>
+                      <option value="restricted">Members only</option>
+                      <option value="private">Private</option>
+                    </select>
+                  </Field>
+                )}
                 <div>
                   <label className="mb-1 flex items-center gap-2 text-sm font-medium">
                     <input type="checkbox" checked={values.useCustomColor} onChange={(e) => set({ useCustomColor: e.target.checked })} />

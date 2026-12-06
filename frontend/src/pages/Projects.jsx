@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Archive, CircleCheck, CircleSlash, FolderPlus, LoaderCircle, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { getProjects, createProject, updateProject, deleteProject } from '../api/project.api.js';
+import { getProject, getProjects, createProject, updateProject, deleteProject } from '../api/project.api.js';
 import { errorMessage } from '@/api/admin.api';
 import { useAuth } from '../hooks/useAuth.js';
 import { PageHeader, fieldClass } from '@/components/admin/shared';
@@ -33,6 +34,18 @@ const fetchAllProjects = () =>
     return { items: data.data, pages: data.pagination?.pages };
   });
 
+async function fetchProjectPage(id) {
+  if (!id) return fetchAllProjects();
+  if (!/^[a-f0-9]{24}$/i.test(id)) return [];
+  try {
+    const { data } = await getProject(id);
+    return [data.data.project];
+  } catch (error) {
+    if (error.response?.status === 404) return [];
+    throw error;
+  }
+}
+
 function Field({ id, label, error, className, children }) {
   return (
     <div className={className}>
@@ -62,6 +75,7 @@ function emptyForm(initial = {}) {
     spent: initial.spent ?? '',
     startDate: toDateInput(initial.startDate),
     dueDate: toDateInput(initial.dueDate),
+    completedAt: toDateInput(initial.completedAt),
   };
 }
 
@@ -98,6 +112,7 @@ function ProjectDialog({ open, project, onClose, onSaved }) {
       spent: values.spent === '' ? 0 : Number(values.spent),
       startDate: values.startDate || null,
       dueDate: values.dueDate || null,
+      completedAt: !values.completedAt ? null : values.completedAt === toDateInput(project?.completedAt) ? project.completedAt : values.completedAt,
     };
     setSaving(true);
     try {
@@ -164,6 +179,9 @@ function ProjectDialog({ open, project, onClose, onSaved }) {
           <Field id="project-dueDate" label="Due date" error={errors.dueDate}>
             <input id="project-dueDate" name="dueDate" type="date" className={fieldClass} value={values.dueDate} onChange={set} {...invalid('dueDate')} />
           </Field>
+          <Field id="project-completedAt" label="Completion date">
+            <input id="project-completedAt" name="completedAt" type="date" className={fieldClass} value={values.completedAt} max={toDateInput(new Date())} onChange={set} />
+          </Field>
           <Field id="project-status" label="Status" className="sm:col-span-2">
             <select id="project-status" name="status" className={fieldClass} value={values.status} onChange={set}>
               {STATUSES.map((s) => (
@@ -195,6 +213,8 @@ function ProjectDialog({ open, project, onClose, onSaved }) {
 
 export default function Projects() {
   const { can, user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const linkedProject = params.get('project')?.toLowerCase();
   const [projects, setProjects] = useState(null);
   const [error, setError] = useState(null);
   const [version, setVersion] = useState(0);
@@ -205,7 +225,7 @@ export default function Projects() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchAllProjects()
+    fetchProjectPage(linkedProject)
       .then((items) => {
         if (cancelled) return;
         setProjects(items);
@@ -215,7 +235,7 @@ export default function Projects() {
     return () => {
       cancelled = true;
     };
-  }, [version]);
+  }, [version, linkedProject]);
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -296,6 +316,16 @@ export default function Projects() {
           {error}
         </p>
       )}
+      {linkedProject && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span>{projects && !projects.some((project) => project._id === linkedProject) ? 'This project is unavailable.' : 'Showing the linked project.'}</span>
+          <Button size="sm" variant="outline" onClick={() => setParams((current) => {
+            const next = new URLSearchParams(current);
+            next.delete('project');
+            return next;
+          })}>Show all projects</Button>
+        </div>
+      )}
 
       {/* Skeleton only on first load so table state survives refreshes after edits */}
       {!projects && !error ? (
@@ -308,7 +338,7 @@ export default function Projects() {
       ) : (
         projects && (
           <ProjectsDataTable
-            data={projects}
+            data={linkedProject ? projects.filter((project) => project._id === linkedProject) : projects}
             onEdit={openEdit}
             onDelete={openDelete}
             onDocuments={openDocuments}

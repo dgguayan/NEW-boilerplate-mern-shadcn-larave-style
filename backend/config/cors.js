@@ -13,7 +13,7 @@ const corsOptions = {
     }
   },
   credentials: true, // Required for cookies (refresh token)
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 };
 

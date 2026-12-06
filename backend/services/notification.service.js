@@ -6,6 +6,7 @@ import CalendarRsvp from '../models/CalendarRsvp.model.js';
 import { expandOccurrences } from './calendar/recurrence.js';
 import { repliers } from './rsvp.service.js';
 import logger from '../utils/logger.js';
+import { allowedTeamRecipients } from './teams/access.js';
 
 const KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -128,7 +129,8 @@ export function describeEdit(data, before) {
  */
 export async function noticeEventChange({ tenantId, event, rootId, scope, change, actorId }) {
   const people = await repliers(tenantId, rootId, scope);
-  const recipients = people.filter((p) => String(p.userId) !== String(actorId));
+  const allowed = event.teamId && await allowedTeamRecipients(tenantId, event.teamId, people.map((p) => p.userId), 'viewResources');
+  const recipients = people.filter((p) => String(p.userId) !== String(actorId) && (!allowed || allowed.has(String(p.userId))));
   if (!recipients.length) return 0;
 
   const title = {
@@ -169,9 +171,10 @@ export async function noticeEventChange({ tenantId, event, rootId, scope, change
 
 /** Tells people they moved off the waitlist. */
 export async function noticePromoted({ tenantId, event, rootId, promoted }) {
+  const allowed = event.teamId && await allowedTeamRecipients(tenantId, event.teamId, promoted.map((p) => p.userId), 'viewResources');
   return notify(
     tenantId,
-    promoted.map(({ userId, key }) => ({
+    promoted.filter(({ userId }) => !allowed || allowed.has(String(userId))).map(({ userId, key }) => ({
       userId,
       type: 'waitlist_promoted',
       title: `You got a place at “${event.title}”`,
@@ -210,11 +213,24 @@ export async function sendDueReminders({ now = new Date(), leadHours = 24 } = {}
   const byId = new Map(roots.map((e) => [String(e._id), e]));
   const overrides = await CalendarEvent.find({ seriesId: { $in: roots.map((r) => r._id) }, deleted: false }).lean();
   const overrideOf = new Map(overrides.map((o) => [`${o.seriesId}|${o.recurrenceKey}`, o]));
+  const teamCandidates = new Map();
+  for (const answer of answers) {
+    const root = byId.get(String(answer.eventId));
+    if (!root?.teamId) continue;
+    const key = String(root.teamId);
+    if (!teamCandidates.has(key)) teamCandidates.set(key, { tenantId: root.tenantId, teamId: root.teamId, users: [] });
+    teamCandidates.get(key).users.push(answer.userId);
+  }
+  const teamAudience = new Map();
+  for (const [key, team] of teamCandidates) {
+    teamAudience.set(key, await allowedTeamRecipients(team.tenantId, team.teamId, team.users, 'viewResources'));
+  }
 
   const items = new Map(); // tenantId -> notifications
   for (const a of answers) {
     const root = byId.get(String(a.eventId));
     if (!root) continue;
+    if (root.teamId && !teamAudience.get(String(root.teamId))?.has(String(a.userId))) continue;
     let event = root;
     let start = root.start;
     if (a.occurrenceKey) {

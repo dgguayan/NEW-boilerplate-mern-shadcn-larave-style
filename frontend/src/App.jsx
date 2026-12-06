@@ -50,6 +50,8 @@ const MapPage = lazy(() => import("./pages/MapPage.jsx"))
 const UserManagementPage = lazy(() => import("./pages/UserManagement.jsx"))
 const RolesPermissionsPage = lazy(() => import("./pages/RolesPermissions.jsx"))
 const LogsPage = lazy(() => import("./pages/Logs.jsx"))
+const TeamsPage = lazy(() => import("./pages/Teams.jsx"))
+const TeamInboxPage = lazy(() => import("./pages/Teams.jsx").then(({ TeamInbox }) => ({ default: TeamInbox })))
 
 const adminPages = [
   ["members", UserManagementPage],
@@ -60,7 +62,6 @@ const adminPages = [
 
 const temporaryPages = [
   ["reports", "Reports"],
-  ["teams", "Teams"],
   ["clients", "Clients"],
   ["resources", "Resources"],
   ["help", "Help Center"],
@@ -103,6 +104,9 @@ export default function App() {
               <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/projects" element={<Projects />} />
+                <Route path="/teams" element={<Suspense fallback={null}><TeamsPage /></Suspense>} />
+                <Route path="/teams/invitations" element={<Suspense fallback={null}><TeamInboxPage /></Suspense>} />
+                <Route path="/teams/:teamId" element={<Suspense fallback={null}><TeamsPage /></Suspense>} />
                 <Route path="/documents" element={<Documents />} />
                 <Route path="/calendar" element={<Suspense fallback={null}><CalendarPage /></Suspense>} />
                 <Route path="/map" element={<Suspense fallback={null}><MapPage /></Suspense>} />

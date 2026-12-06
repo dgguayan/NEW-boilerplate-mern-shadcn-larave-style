@@ -5,6 +5,7 @@ import CalendarEvent from '../models/CalendarEvent.model.js';
 import CalendarCategory from '../models/CalendarCategory.model.js';
 import CalendarResource from '../models/CalendarResource.model.js';
 import Tenant from '../models/Tenant.model.js';
+import { allowedTeamRecipients, resourceScopes } from './teams/access.js';
 import { countBefore, expandOccurrences, firstKey, keyForInstant } from './calendar/recurrence.js';
 import { buildIcs, parseIcs, parseRRule } from './calendar/ics.js';
 import { buildCsv, parseCsv } from './calendar/csv.js';
@@ -19,8 +20,13 @@ const rank = (role) => RANK[role] || 0;
 export const canCreate = (user) => rank(user.role) >= RANK.manager;
 export const isAdmin = (user) => rank(user.role) >= RANK.admin;
 export const canEditEvent = (user, event) =>
-  isAdmin(user) ||
-  (rank(user.role) >= RANK.manager && String(event.createdBy?._id ?? event.createdBy) === String(user.userId));
+  event.teamId ? Boolean(user.editableTeamEvents?.has(String(event.teamId)))
+    : isAdmin(user) || (rank(user.role) >= RANK.manager && String(event.createdBy?._id ?? event.createdBy) === String(user.userId));
+
+export async function mayEditEvent(user, event) {
+  if (!event.teamId) return canEditEvent(user, event);
+  return (await allowedTeamRecipients(user.tenantId, event.teamId, [user.userId], 'resources')).has(String(user.userId));
+}
 
 export const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -28,9 +34,13 @@ export const MAX_RANGE_DAYS = 400;
 const MAX_OCCURRENCES = 5000;
 
 /** Events the user may see: admins see everything; others see non-draft public/restricted events and their own. */
-export async function accessFilter(user) {
+export async function accessFilter(user, scopes) {
   const base = { tenantId: user.tenantId, deleted: false };
-  if (isAdmin(user)) return base;
+  const { read: teams, edit, admin } = scopes || await resourceScopes(user);
+  const ownCalendar = isAdmin(user) ? { teamId: null } : { teamId: null, $or: [
+    { visibility: { $in: ['public', 'restricted'] }, status: { $ne: 'draft' } },
+    { createdBy: user.userId },
+  ] };
   const privateCategories = await CalendarCategory.find({
     tenantId: user.tenantId,
     deleted: false,
@@ -38,10 +48,12 @@ export async function accessFilter(user) {
   }).distinct('_id');
   return {
     ...base,
-    ...(privateCategories.length && { categoryId: { $nin: privateCategories } }),
+    ...(!isAdmin(user) && privateCategories.length && { categoryId: { $nin: privateCategories } }),
     $or: [
-      { visibility: { $in: ['public', 'restricted'] }, status: { $ne: 'draft' } },
-      { createdBy: user.userId },
+      ownCalendar,
+      { teamId: { $in: teams }, ...(admin ? {} : {
+        $or: [{ status: { $ne: 'draft' } }, { teamId: { $in: edit } }],
+      }) },
     ],
   };
 }
@@ -125,8 +137,16 @@ async function findEditable(user, id) {
   if (!mongoose.isValidObjectId(id)) throw httpError(404, 'Event not found');
   const event = await CalendarEvent.findOne({ _id: id, tenantId: user.tenantId, deleted: false });
   if (!event) throw httpError(404, 'Event not found');
-  if (!canEditEvent(user, event)) throw httpError(403, 'You do not have permission to change this event.');
+  await assertEventEditable(user, event);
   return event;
+}
+
+async function assertEventEditable(user, event) {
+  if (event.teamId) {
+    const visible = await allowedTeamRecipients(user.tenantId, event.teamId, [user.userId], 'viewResources');
+    if (!visible.has(String(user.userId))) throw httpError(404, 'Event not found');
+  }
+  if (!await mayEditEvent(user, event)) throw httpError(403, 'You do not have permission to change this event.');
 }
 
 /** Start and end of one occurrence of a series. */
@@ -157,7 +177,7 @@ function copyFields(source) {
 const LIST_FIELDS =
   'title slug summary start end allDay timeZone recurrence exdates seriesId recurrenceKey categoryId color ' +
   'location virtualUrl organizer.name status capacity registrationDeadline price tags visibility resourceIds ' +
-  'imageUrl viewCount createdAt createdBy';
+  'imageUrl viewCount createdAt createdBy teamId';
 
 function toOccurrence(event, occurrence, user, isSeries) {
   return {
@@ -243,7 +263,9 @@ export async function getOccurrences({ user, start, end }) {
   if ((end - start) / 86_400_000 > MAX_RANGE_DAYS) {
     throw httpError(422, `The date range can span at most ${MAX_RANGE_DAYS} days.`);
   }
-  return expandRange({ filter: await accessFilter(user), start, end, user });
+  const scopes = await resourceScopes(user);
+  return expandRange({ filter: await accessFilter(user, scopes), start, end,
+    user: { ...user, editableTeamEvents: new Set(scopes.edit.map(String)) } });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -252,7 +274,8 @@ export async function getOccurrences({ user, start, end }) {
 
 export async function getEvent({ user, id, countView = false }) {
   if (!mongoose.isValidObjectId(id)) throw httpError(404, 'Event not found');
-  const filter = { ...(await accessFilter(user)), _id: id };
+  const scopes = await resourceScopes(user);
+  const filter = { ...(await accessFilter(user, scopes)), _id: id };
   const event = countView
     ? await CalendarEvent.findOneAndUpdate(filter, { $inc: { viewCount: 1 } }, { new: true, timestamps: false })
         .populate('createdBy', 'name email')
@@ -267,28 +290,29 @@ export async function getEvent({ user, id, countView = false }) {
       .select('title recurrence start end timeZone allDay exdates')
       .lean();
   }
-  return { event: { ...event, canEdit: canEditEvent(user, event) }, series };
+  return { event: { ...event, canEdit: canEditEvent({ ...user, editableTeamEvents: new Set(scopes.edit.map(String)) }, event) }, series };
 }
 
 /** The bare facts of an event before a change (for notifications); null when not found. */
 export async function peekEvent(user, id) {
   if (!mongoose.isValidObjectId(id)) return null;
   return CalendarEvent.findOne({ _id: id, tenantId: user.tenantId, deleted: false })
-    .select('title start end allDay timeZone recurrence seriesId recurrenceKey status location virtualUrl')
+    .select('title start end allDay timeZone recurrence seriesId recurrenceKey status location virtualUrl teamId')
     .lean();
 }
 
-export async function createEvent({ user, data }) {
-  if (!canCreate(user)) throw httpError(403, 'You do not have permission to create events.');
-  const values = normaliseTimes(data);
+export async function createEvent({ user, data, teamScope }) {
+  if (!teamScope && !canCreate(user)) throw httpError(403, 'You do not have permission to create events.');
+  const values = normaliseTimes(teamScope ? { ...data, visibility: 'private' } : data);
   await checkReferences(user.tenantId, values);
   await assertBookable(user, { status: 'published', timeZone: 'UTC', ...values });
-  const event = await CalendarEvent.create({
+  const [event] = await CalendarEvent.create([{
     ...values,
     slug: makeSlug(values.title),
     tenantId: user.tenantId,
     createdBy: user.userId,
-  });
+    ...(teamScope && { teamId: teamScope.teamId }),
+  }], { session: teamScope?.session });
   return { event: event.toObject(), changes: [change(event, null)] };
 }
 
@@ -300,6 +324,7 @@ export async function createEvent({ user, data }) {
  */
 export async function updateEvent({ user, id, scope = 'all', occurrenceKey, data }) {
   const event = await findEditable(user, id);
+  if (event.teamId) data = { ...data, visibility: 'private' };
   await checkReferences(user.tenantId, data);
   const isSeries = Boolean(event.recurrence?.freq);
   const changes = [];
@@ -327,6 +352,7 @@ export async function updateEvent({ user, id, scope = 'all', occurrenceKey, data
       tenantId: user.tenantId,
       deleted: false,
       seriesId: event._id,
+      teamId: event.teamId,
       recurrenceKey: occurrenceKey,
     });
     if (existing) {
@@ -378,6 +404,7 @@ export async function updateEvent({ user, id, scope = 'all', occurrenceKey, data
   await assertBookable(user, values, [event._id]);
   const newSeries = await CalendarEvent.create({
     ...values,
+    teamId: event.teamId,
     slug: makeSlug(values.title),
     tenantId: user.tenantId,
     createdBy: event.createdBy,
@@ -465,6 +492,7 @@ export async function deleteEvent({ user, id, scope = 'all', occurrenceKey }) {
 export async function duplicateEvent({ user, id }) {
   if (!canCreate(user)) throw httpError(403, 'You do not have permission to create events.');
   const { event: source } = await getEvent({ user, id });
+  if (source.teamId) throw httpError(422, 'Create team meetings from the team profile.');
   const fields = copyFields(source);
   // A copy at the same time would clash with the original on rooms that can't be shared.
   const exclusive = new Set(
@@ -491,7 +519,7 @@ export async function revertChanges({ user, changes }) {
     if (!mongoose.isValidObjectId(id)) throw httpError(404, 'Event not found');
     const doc = await CalendarEvent.findOne({ _id: id, tenantId: user.tenantId });
     if (!doc) throw httpError(404, 'Event not found');
-    if (!canEditEvent(user, doc)) throw httpError(403, 'You do not have permission to change this event.');
+    await assertEventEditable(user, doc);
     if (state) await checkReferences(user.tenantId, state);
     docs.push({ doc, state });
   }
@@ -500,6 +528,7 @@ export async function revertChanges({ user, changes }) {
       Object.assign(doc, { deleted: true, deletedAt: new Date(), deletedBy: user.userId });
     } else {
       for (const field of EDITABLE_FIELDS) doc.set(field, state[field] ?? undefined);
+      if (doc.teamId) doc.visibility = 'private';
       doc.deleted = false;
       doc.deletedAt = undefined;
       doc.deletedBy = undefined;
