@@ -1,76 +1,52 @@
 import { Router } from 'express';
 import Joi from 'joi';
-import { IANAZone } from 'luxon';
 import auth from '../middlewares/auth.middleware.js';
 import tenant from '../middlewares/tenant.middleware.js';
-import { success } from '../utils/apiResponse.js';
-import { fail, loadActor, teamPermissions } from '../services/teams/access.js';
+import { error as failure, success } from '../utils/apiResponse.js';
+import { loadActor } from '../services/teams/access.js';
 import * as core from '../services/teams/core.js';
 import * as people from '../services/teams/membership.js';
 import * as work from '../services/teams/work.js';
 import * as share from '../services/teams/collaboration.js';
+import {
+  object, id, requiredId, revision, text, name, search, short, date, boolean, sequence, permissions, paging, url, visibility, status, kind, role, memberKind, availability, taskStatus, postKinds, linkKind, day, profile, membership, task, post, goal, boundedLookup, timeZone,
+} from '../validators/teams.validators.js';
 
 const router = Router();
-const object = (shape) => Joi.object(shape);
-const id = Joi.string().hex().length(24).lowercase();
-const requiredId = id.required();
-const revision = Joi.number().integer().min(0).required();
-const text = (max) => Joi.string().trim().max(max).allow('');
-const name = (max) => Joi.string().trim().min(1).max(max);
-const search = text(120);
-const short = text(500);
-const date = Joi.date().iso().allow(null);
-const boolean = Joi.boolean();
-const sequence = (schema, max = 25) => Joi.array().items(schema).unique().max(max);
-const permissions = sequence(Joi.string().valid(...teamPermissions));
-const paging = { page: Joi.number().integer().min(1).max(100000).default(1), limit: Joi.number().integer().min(1).max(100).default(24) };
-const url = Joi.string().trim().max(2000).uri({ scheme: ['https', 'http'], allowRelative: false });
-const visibility = Joi.string().valid('public', 'private', 'restricted');
-const status = Joi.string().valid('active', 'inactive', 'archived');
-const kind = Joi.string().valid('department', 'team');
-const role = Joi.string().pattern(/^[a-z][a-z0-9_-]{0,39}$/);
-const memberKind = Joi.string().valid('regular', 'temporary', 'guest', 'external');
-const availability = Joi.string().valid('available', 'limited', 'unavailable');
-const taskStatus = Joi.string().valid('todo', 'in_progress', 'blocked', 'completed');
-const postKinds = Joi.string().valid('announcement', 'discussion', 'note');
-const linkKind = Joi.string().valid('project', 'event', 'document', 'conversation');
-const day = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value, helpers) => {
-  const parsed = new Date(value);
-  return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === value ? parsed : helpers.error('date.format', { format: 'YYYY-MM-DD' });
-});
-const profile = {
-  name: name(100), description: text(1600), category: text(80), imageUrl: url.allow(''),
-  color: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/), visibility, kind, parentId: id.allow(null),
-};
-const membership = { role, kind: memberKind, expiresAt: date, responsibilities: short };
-const task = {
-  title: name(160), description: text(1800), status: taskStatus, priority: Joi.string().valid('low', 'medium', 'high', 'critical'),
-  assigneeId: id.allow(null), projectId: id.allow(null), dueAt: date,
-};
-const post = { title: text(160), body: name(2000), pinned: boolean, mentions: sequence(id) };
-const goal = {
-  title: name(160), description: text(1600), kind: Joi.string().valid('goal', 'milestone', 'kpi'),
-  current: Joi.number().min(0).max(1e12), target: Joi.number().greater(0).max(1e12),
-  unit: text(30), dueAt: date, ownerId: id.allow(null),
-};
-const boundedLookup = object({ q: search.min(2).required() });
-
 router.use(auth, tenant);
+
+// A malformed id names nothing, so it is "not found", as in the other routers.
+for (const [param, message] of [['teamId', 'Team not found'], ['id', 'Not found']]) {
+  router.param(param, (req, res, next, value) => {
+    if (!/^[0-9a-fA-F]{24}$/.test(value)) return res.status(404).json({ success: false, message });
+    req.params[param] = value.toLowerCase();
+    next();
+  });
+}
+
+class ValidationFailed extends Error {
+  constructor(details) {
+    super('Validation failed');
+    this.errors = details.map((detail) => detail.message.replace(/"/g, "'"));
+  }
+}
 
 function validate(schema, source) {
   const { value, error } = schema.validate(source ?? {}, { abortEarly: false });
-  if (error) fail(422, 'Validation failed', error.details.map((detail) => detail.message));
+  if (error) throw new ValidationFailed(error.details);
   return value;
 }
 
 function endpoint(operation, { schema = object({}), write = false, created = false } = {}) {
   return async (req, res, next) => {
     try {
-      const params = Object.fromEntries(Object.entries(req.params).map(([key, value]) => [key, validate(requiredId.label(key), value)]));
+      const params = req.params;
       const data = validate(schema, write ? req.body : req.query);
       const user = write ? req.user : await loadActor(req.user);
       return success(res, await operation(user, params.teamId, data, params.id), 'OK', created ? 201 : 200);
     } catch (error) {
+      // Same 422 body as the shared validate middleware: { success, message, errors }.
+      if (error instanceof ValidationFailed) return failure(res, error.message, 422, error.errors);
       next(error);
     }
   };
@@ -168,7 +144,7 @@ router.delete('/:teamId/links/:id', write(item(share.removeLink), object({ revis
 router.post('/:teamId/meetings', write(share.scheduleMeeting, object({
   title: name(160).required(), summary: text(300), start: Joi.date().iso().required(),
   end: Joi.date().iso().greater(Joi.ref('start')).required(), virtualUrl: url.allow(''),
-  timeZone: Joi.string().max(80).custom((value, helpers) => IANAZone.isValidZone(value) ? value : helpers.message({ custom: 'Choose a valid time zone' })).default('UTC'),
+  timeZone: timeZone.default('UTC'),
 }), true));
 
 export default router;

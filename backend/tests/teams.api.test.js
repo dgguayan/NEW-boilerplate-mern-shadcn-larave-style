@@ -62,6 +62,21 @@ const nowInHours = (hours) => new Date(Date.now() + hours * 3_600_000).toISOStri
 const revision = async (path, actor = 'Alice') => (await get(actor, path)).team.revision;
 const add = (path, user, fields = {}, actor = 'Alice') => create(actor, `${path}/members`, { userIds: [accounts[user].id], ...fields });
 
+test('malformed ids are not found and validation failures use the shared error shape', async () => {
+  const notFound = await fetch(`${base}/teams/not-an-id`, { headers: { Authorization: `Bearer ${accounts.Alice.token}` } });
+  assert.equal(notFound.status, 404);
+  assert.deepEqual(await notFound.json(), { success: false, message: 'Team not found' });
+  const invalid = await fetch(`${base}/teams`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accounts.Alice.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '' }),
+  });
+  assert.equal(invalid.status, 422);
+  const body = await invalid.json();
+  assert.equal(body.message, 'Validation failed');
+  assert.ok(body.errors.length && body.errors.every((message) => !message.includes('"')), JSON.stringify(body));
+});
+
 test('directory visibility, unique normalized names, revisions and hierarchy recovery', async () => {
   await get(null, '/teams', 401);
   await call('Bob', 'POST', '/teams', { name: 'Denied' }, 403);

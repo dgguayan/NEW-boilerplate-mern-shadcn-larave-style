@@ -19,6 +19,7 @@ export async function readTeamDirectory(trash, signal) {
 }
 export function teamError(error) {
   const data = error?.response?.data;
+  if (data?.errors?.length) return data.errors.join(' ');
   if (Array.isArray(data?.details)) return data.details.join(' ');
   if (data?.details?.openTasks !== undefined) {
     const { openTasks, openGoals, activeProjects, projectLeads } = data.details;

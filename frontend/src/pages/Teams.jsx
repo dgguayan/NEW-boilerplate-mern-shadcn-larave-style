@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createColumnHelper } from '@tanstack/react-table';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Building2, GitBranch, Layers3, LayoutGrid, List, Mail, MoreHorizontal, Pencil, Pin, PinOff, Plus, Star, Trash2, Users, UsersRound } from 'lucide-react';
+import { ArrowRight, Building2, GitBranch, Layers3, LayoutGrid, List, Mail, MoreHorizontal, Pencil, Pin, PinOff, Plus, Star, StarOff, Trash2, Users, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { changeTeams, readTeamDirectory, teamError, teamPath } from '@/api/teams.api';
 import { PageHeader } from '@/components/admin/shared';
@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useAuth } from '@/hooks/useAuth';
-import { ActionDialog, Empty, ErrorNotice, Load, Pages, Panel, Status, TeamAvatar, dateTime, label, options, useTeamData } from '@/components/teams/shared';
+import { ActionDialog, Empty, ErrorNotice, Load, Pages, Panel, Status, TeamAvatar, dateTime, formatDate, label, options, useTeamData } from '@/components/teams/shared';
 import { TeamMembers } from '@/components/teams/TeamMembers';
 import { TeamWork } from '@/components/teams/TeamWork';
 import { TeamCollaboration } from '@/components/teams/TeamCollaboration';
@@ -31,7 +31,7 @@ const linkButton = (to, content, variant = 'outline') => <Button asChild variant
 const directoryViews = [
   { key: '', title: 'All teams', icon: UsersRound },
   { key: 'pinned', title: 'Pinned', icon: Pin },
-  { key: 'favorites', title: 'Favorites', icon: Star },
+  { key: 'favorites', title: 'Starred', icon: Star },
   { key: 'trash', title: 'Trash', icon: Trash2 },
   { key: 'organization', title: 'Organization', icon: GitBranch },
 ];
@@ -87,7 +87,7 @@ function TeamActions({ team, busy, onPreference }) {
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end">
       <DropdownMenuItem onSelect={() => onPreference(team, 'favorite')}>
-        <Star aria-hidden="true" /> {team.favorite ? 'Remove from favorites' : 'Add to favorites'}
+        {team.favorite ? <StarOff aria-hidden="true" /> : <Star aria-hidden="true" />} {team.favorite ? 'Remove star' : 'Star'}
       </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => onPreference(team, 'pinned')}>
         {team.pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />} {team.pinned ? 'Unpin team' : 'Pin team'}
@@ -100,7 +100,7 @@ function TeamName({ team }) {
   return <Link to={`/teams/${team._id}`} className="inline-flex max-w-full items-center gap-2.5 rounded-sm font-medium hover:underline focus-visible:outline-ring">
     <TeamAvatar team={team} className="size-8" />
     <span className="min-w-0 truncate">{team.name}</span>
-    {team.favorite && <Star className="size-3.5 shrink-0 text-muted-foreground" aria-label="Favorite" />}
+    {team.favorite && <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-500" aria-label="Starred" />}
     {team.pinned && <Pin className="size-3.5 shrink-0 text-muted-foreground" aria-label="Pinned" />}
   </Link>;
 }
@@ -141,7 +141,7 @@ function TeamsDataTable({ teams, categories, view, show, busy, onPreference, ini
       textColumn('category', 150, ({ getValue }) => getValue() || '—'),
       textColumn('visibility', 125, ({ getValue }) => <Badge variant="outline">{label(getValue())}</Badge>),
       textColumn('status', 120, ({ row, getValue }) => <Status value={row.original.deletedAt ? 'trashed' : getValue()} />),
-      textColumn('updatedAt', 170, ({ getValue }) => dateTime(getValue()), 'includesString'),
+      textColumn('updatedAt', 130, ({ getValue }) => <span className="tabular-nums">{formatDate(getValue())}</span>, 'includesString'),
       textColumn('description', 240, ({ getValue }) => <span className="block truncate">{getValue()}</span>, 'includesString'),
       columnHelper.display({
         id: 'actions', size: 48, enableCellSelection: false, enableHiding: false, enableResizing: false,
@@ -151,7 +151,7 @@ function TeamsDataTable({ teams, categories, view, show, busy, onPreference, ini
     ]);
   }, [busy, onPreference]);
   const emptyMessages = {
-    favorites: 'Add teams to favorites from their actions menu.',
+    favorites: 'Nothing starred yet. Star teams you use often to find them here.',
     pinned: 'Pin teams from their actions menu.',
     trash: 'The team trash is empty.',
   };
@@ -287,7 +287,7 @@ function TeamDirectory() {
           : row);
         return { ...current, active: { ...current.active, value: { ...current.active.value, items } } };
       });
-      toast.success(key === 'favorite' ? (prefs.favorite ? 'Team added to favorites' : 'Team removed from favorites')
+      toast.success(key === 'favorite' ? (prefs.favorite ? `“${team.name}” starred` : `Star removed from “${team.name}”`)
         : (prefs.pinned ? 'Team pinned' : 'Team unpinned'));
     } catch (err) {
       setError(teamError(err));
@@ -442,9 +442,9 @@ function TeamProfile({ id }) {
             <span className="max-w-full wrap-break-word">{team.name}</span>
             <Status value={team.deletedAt ? 'trashed' : team.status} />
           </span>} description={[label(team.kind), team.category, scopeNames[team.visibility]].filter(Boolean).join(' · ')}>
-              {!team.deletedAt && <Button variant="outline" size="icon" aria-label={prefs.favorite ? 'Remove favorite' : 'Favorite this team'}
+              {!team.deletedAt && <Button variant="outline" size="icon" aria-label={prefs.favorite ? 'Remove star' : 'Star this team'}
                 disabled={preferenceBusy} aria-pressed={prefs.favorite} onClick={() => setPreference('favorite', !prefs.favorite)}>
-                <Star className={prefs.favorite ? 'fill-current text-amber-600' : ''} />
+                <Star className={prefs.favorite ? 'fill-amber-400 text-amber-500' : ''} />
               </Button>}
               {!team.deletedAt && <Button variant="outline" size="icon" aria-label={prefs.pinned ? 'Unpin team' : 'Pin this team'}
                 disabled={preferenceBusy} aria-pressed={prefs.pinned} onClick={() => setPreference('pinned', !prefs.pinned)}>
@@ -458,7 +458,7 @@ function TeamProfile({ id }) {
           </PageHeader>
         </div>
         <Tabs value={tab} onValueChange={chooseTab}>
-          <div data-team-controls className="overflow-x-auto border-b"><TabsList variant="line" aria-label="Team sections">
+          <div data-team-controls className="no-scrollbar overflow-x-auto border-b"><TabsList variant="line" aria-label="Team sections">
             {tabs.map((key) => <TabsTrigger key={key} value={key} className="px-3">{label(key)}</TabsTrigger>)}
           </TabsList></div>
           <TabsContent value="overview"><TeamOverview {...common} /></TabsContent>

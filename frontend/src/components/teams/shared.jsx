@@ -14,6 +14,8 @@ import { cn } from '@/lib/utils';
 
 export const label = (value) => String(value ?? '').replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
 export const options = (values) => values.map((value) => ({ value, label: label(value) }));
+const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+export const formatDate = (value) => (value ? dateFormat.format(new Date(value)) : '—');
 export const dateTime = (value) => value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 export function toLocalInput(value) {
   if (!value) return '';
