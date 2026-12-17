@@ -166,9 +166,24 @@ describe("board helpers", () => {
   })
   it("orders at the ends and in empty columns", () => {
     expect(moveDeal(board(), "lead1", "proposal", 2).order).toBe(2)
-    expect(moveDeal(board(), "lead2", "proposal", 0).order).toBe(0)
+    const first = moveDeal(board(), "lead2", "proposal", 0)
+    expect(first.renumbered.length).toBe(2)
     const empty = board().map((s) => (s.stage === "won" ? withTotals("won", []) : s))
     expect(moveDeal(empty, "lead1", "won", 0).order).toBe(0)
+  })
+  it("keeps the position after a reload when the top has no room", () => {
+    // the server sorts by (order, createdAt): apply the saved orders to the original column and sort
+    const check = (stages, id, stage, index) => {
+      const res = moveDeal(stages, id, stage, index)
+      const saved = new Map(res.renumbered.map((r) => [r._id, r.order]))
+      const column = stages.find((s) => s.stage === stage).deals.filter((d) => d._id !== id).concat(stages.flatMap((s) => s.deals).filter((d) => d._id === id))
+        .map((d, i) => ({ ...d, order: d._id === id ? res.order : saved.get(d._id) ?? d.order, created: i }))
+      return column.sort((a, b) => a.order - b.order || a.created - b.created).map((d) => d._id)
+    }
+    expect(check(board(), "lead2", "proposal", 0)[0]).toBe("lead2")
+    expect(check(board(), "proposal2", "proposal", 0)).toEqual(["proposal2", "proposal1"])
+    const ties = DEAL_STAGES.map((st) => withTotals(st, [deal(`${st}1`, st, 1, 0), deal(`${st}2`, st, 1, 0), deal(`${st}3`, st, 1, 0)]))
+    expect(check(ties, "lead3", "lead", 1)).toEqual(["lead1", "lead3", "lead2"])
   })
   it("reorders within a column and ignores unknown ids", () => {
     const { stages } = moveDeal(board(), "lead1", "lead", 1)

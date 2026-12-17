@@ -143,8 +143,9 @@ export default function ClientPipeline() {
   const active = activeId && dealOf(activeId)
 
   // Saves a move; the board already shows it, so a failure puts the old board back (the lost-reason dialog shows its own error and the board goes back when it is cancelled).
-  async function save(before, deal, stage, order, lostReason, revert = true) {
+  async function save(before, deal, stage, order, renumbered, lostReason, revert = true) {
     try {
+      await Promise.all(renumbered.map((r) => clientsApi.updateDeal(r._id, { order: r.order })))
       await clientsApi.updateDeal(deal._id, { stage, order, ...(lostReason && { lostReason }) })
       if (stage !== before.stage) toast.success(`“${deal.title}” moved to ${label(stage).toLowerCase()}`)
       reload()
@@ -157,12 +158,12 @@ export default function ClientPipeline() {
     }
   }
 
-  function commit(before, deal, stage, order) {
+  function commit(before, deal, stage, { order, renumbered }) {
     if (stage === "lost" && before.stage !== "lost") {
-      setLost({ deal, onSubmit: (reason) => save(before, deal, stage, order, reason, false), onCancel: () => setStages(before.stages) })
+      setLost({ deal, onSubmit: (reason) => save(before, deal, stage, order, renumbered, reason, false), onCancel: () => setStages(before.stages) })
       return
     }
-    save(before, deal, stage, order).catch(() => {})
+    save(before, deal, stage, order, renumbered).catch(() => {})
   }
 
   function moveTo(deal, stage) {
@@ -170,7 +171,7 @@ export default function ClientPipeline() {
     const target = stages.find((s) => s.stage === stage)
     const next = moveDeal(stages, deal._id, stage, target.deals.length)
     setStages(next.stages)
-    commit(before, deal, stage, next.order)
+    commit(before, deal, stage, next)
   }
 
   function onDragStart({ active: a }) {
@@ -201,7 +202,7 @@ export default function ClientPipeline() {
     const deal = before.stages.flatMap((s) => s.deals).find((d) => d._id === a.id)
     if (column.stage === before.stage && to === before.stages.find((s) => s.stage === before.stage).deals.findIndex((d) => d._id === a.id)) return setStages(before.stages)
     setStages(moved.stages)
-    commit(before, deal, column.stage, moved.order)
+    commit(before, deal, column.stage, moved)
   }
 
   const onCancel = () => { setActiveId(null); if (snapshot.current) setStages(snapshot.current.stages) }
@@ -216,7 +217,7 @@ export default function ClientPipeline() {
   const quarter = stages ? quarterSummary(stages) : null
   const all = stages?.flatMap((s) => s.deals) || []
   const currency = commonCurrency(all)
-  const summary = (part) => (part ? `${formatMoney(part.total, currency)} · ${part.count} ${part.count === 1 ? "deal" : "deals"}` : "—")
+  const count = (part) => (part ? `${part.count} ${part.count === 1 ? "deal" : "deals"}` : undefined)
   const announcements = {
     onDragStart: ({ active: a }) => `Picked up ${dealOf(a.id)?.title || "deal"}.`,
     onDragOver: ({ active: a, over }) => (over ? `${dealOf(a.id)?.title || "Deal"} is over ${label(findStage(stages, over.id)?.stage || "")}.` : undefined),
@@ -233,8 +234,8 @@ export default function ClientPipeline() {
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric title="Open pipeline" value={forecast ? formatMoney(forecast.total, currency) : "—"} icon={Briefcase} />
         <Metric title="Weighted forecast" value={forecast ? formatMoney(forecast.weighted, currency) : "—"} icon={TrendingUp} />
-        <Metric title="Won this quarter" value={summary(quarter?.won)} icon={Trophy} />
-        <Metric title="Lost this quarter" value={summary(quarter?.lost)} icon={CircleX} />
+        <Metric title="Won this quarter" value={quarter ? formatMoney(quarter.won.total, currency) : "—"} note={count(quarter?.won)} icon={Trophy} />
+        <Metric title="Lost this quarter" value={quarter ? formatMoney(quarter.lost.total, currency) : "—"} note={count(quarter?.lost)} icon={CircleX} />
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <label htmlFor="pipeline-owner" className="text-sm font-medium">Owner</label>

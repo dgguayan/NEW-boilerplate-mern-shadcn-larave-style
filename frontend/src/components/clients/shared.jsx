@@ -81,7 +81,7 @@ const invoiceTone = {
 export const InvoiceBadge = ({ value }) => <Badge variant="outline" className={invoiceTone[value]}>{label(value)}</Badge>
 
 /** Count card, the Teams directory style. */
-export function Metric({ title, value, icon: Icon }) {
+export function Metric({ title, value, icon: Icon, note }) {
   return (
     <Card className="@container/card py-3">
       <CardHeader className="px-3">
@@ -90,6 +90,7 @@ export function Metric({ title, value, icon: Icon }) {
         <CardAction>
           <Badge variant="outline" className="px-1.5 text-muted-foreground"><Icon aria-hidden="true" /></Badge>
         </CardAction>
+        {note && <p className="text-xs text-muted-foreground tabular-nums">{note}</p>}
       </CardHeader>
     </Card>
   )

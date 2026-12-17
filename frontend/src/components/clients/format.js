@@ -174,13 +174,15 @@ const weightOf = (deal) => ((Number(deal.value) || 0) * (deal.probability ?? STA
 export const withTotals = (stage, deals) => ({ stage, deals, total: sumValues(deals), weighted: cents(deals.reduce((n, d) => n + weightOf(d), 0)) })
 
 /**
- * Moves a deal to `index` of `stage`. Returns { stages, order }: the new columns (totals recomputed) and the
- * `order` to save so the server keeps the same position (between its new neighbours; orders can’t go below 0).
+ * Moves a deal to `index` of `stage`. Returns { stages, order, renumbered }: the new columns (totals recomputed),
+ * the `order` to save for the moved deal, and `renumbered` ([{ _id, order }] for other deals) that must be saved too.
+ * The order goes between its new neighbours; when there is no room (orders can’t go below 0, or the neighbours tie)
+ * the whole destination column is renumbered in steps of 1000, so the position survives a reload.
  */
 export function moveDeal(stages, dealId, stage, index) {
   const from = stages.find((s) => s.deals.some((d) => d._id === dealId))
   const deal = from?.deals.find((d) => d._id === dealId)
-  if (!deal || !stages.some((s) => s.stage === stage)) return { stages, order: deal?.order ?? 0 }
+  if (!deal || !stages.some((s) => s.stage === stage)) return { stages, order: deal?.order ?? 0, renumbered: [] }
   const target = stages.find((s) => s.stage === stage)
   const rest = target.deals.filter((d) => d._id !== dealId)
   const at = Math.max(0, Math.min(index, rest.length))
@@ -191,13 +193,24 @@ export function moveDeal(stages, dealId, stage, index) {
   else if (before !== undefined) order = before + 1
   else if (after !== undefined) order = after / 2
   else order = 0
+  const noRoom = after !== undefined && (before === undefined ? !(order < after) : !(order > before && order < after))
+  const renumbered = []
+  let list = rest
+  if (noRoom) {
+    order = at * 1000
+    list = rest.map((d, i) => {
+      const next = (i < at ? i : i + 1) * 1000
+      if (d.order !== next) renumbered.push({ _id: d._id, order: next })
+      return { ...d, order: next }
+    })
+  }
   const moved = { ...deal, stage, order, probability: stage === deal.stage ? deal.probability : STAGE_PROBABILITY[stage] }
   const next = stages.map((s) => {
-    if (s.stage === stage) return withTotals(s.stage, [...rest.slice(0, at), moved, ...rest.slice(at)])
+    if (s.stage === stage) return withTotals(s.stage, [...list.slice(0, at), moved, ...list.slice(at)])
     if (s.stage === from.stage) return withTotals(s.stage, s.deals.filter((d) => d._id !== dealId))
     return s
   })
-  return { stages: next, order }
+  return { stages: next, order, renumbered }
 }
 
 /** Deals won and lost in the quarter of `now`, with counts and values. */

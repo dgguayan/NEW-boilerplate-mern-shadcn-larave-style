@@ -56,6 +56,7 @@ export function InvoiceEditor({ invoice, client, clients, onClose, onSaved }) {
 
   async function submit(event) {
     event.preventDefault()
+    if (lines.some((l) => !(numeric(l.quantity) > 0))) return setError("Every line needs a quantity above zero.")
     if (tooMuch) return setError("The discount can’t be larger than the invoice total.")
     setBusy(true)
     setError(null)
@@ -116,7 +117,7 @@ export function InvoiceEditor({ invoice, client, clients, onClose, onSaved }) {
               return (
                 <div key={line.key} className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_5rem_7rem_5rem_6rem_2rem] sm:items-center">
                   <input aria-label={`Description, line ${n}`} placeholder="Description" className={cn(fieldClass, cell, "col-span-2 sm:col-span-1")} required maxLength={300} value={line.description} onChange={setLine(line.key, "description")} />
-                  <input aria-label={`Quantity, line ${n}`} type="number" min="0" step="any" className={cn(fieldClass, cell, "tabular-nums")} required value={line.quantity} onChange={setLine(line.key, "quantity")} />
+                  <input aria-label={`Quantity, line ${n}`} type="number" min="0.01" step="any" className={cn(fieldClass, cell, "tabular-nums")} required aria-invalid={numeric(line.quantity) <= 0} value={line.quantity} onChange={setLine(line.key, "quantity")} />
                   <input aria-label={`Unit price, line ${n}`} type="number" min="0" step="0.01" className={cn(fieldClass, cell, "tabular-nums")} required value={line.unitPrice} onChange={setLine(line.key, "unitPrice")} />
                   <input aria-label={`Tax rate in percent, line ${n}`} type="number" min="0" max="100" step="any" className={cn(fieldClass, cell, "tabular-nums")} value={line.taxRate} onChange={setLine(line.key, "taxRate")} />
                   <span className="text-right text-sm tabular-nums" aria-label={`Amount, line ${n}`}>{formatMoney(amount, currency)}</span>

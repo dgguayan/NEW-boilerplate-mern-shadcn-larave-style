@@ -48,7 +48,7 @@ export default function ClientInvoicesPage() {
     const date = (id) => sortable(id, 120, (row) => row[id], ({ getValue }) => <span className="tabular-nums">{formatDate(getValue())}</span>, "includesString")
     const amount = (id, get) => sortable(id, 130, get, ({ row, getValue }) => <span className="block text-right tabular-nums">{formatMoney(getValue(), row.original.currency)}</span>, "includesString", "right")
     return columnHelper.columns([
-      sortable("number", 130, (row) => row.number, ({ getValue }) => <span className="font-medium">{getValue()}</span>, "includesString"),
+      sortable("number", 170, (row) => row.number, ({ getValue }) => <span className="font-medium whitespace-nowrap tabular-nums">{getValue()}</span>, "includesString"),
       sortable("client", 220, (row) => row.clientName || "", ({ row }) => (
         <span className="inline-flex max-w-full items-center gap-2">
           <Link to={`/clients/${row.original.clientId}`} className="min-w-0 truncate rounded-sm hover:underline focus-visible:outline-ring">{row.original.clientName || "Client"}</Link>
