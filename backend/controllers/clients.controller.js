@@ -1,5 +1,6 @@
 import * as directory from '../services/clients/directory.js';
-import { listQuery } from '../validators/clients.validators.js';
+import * as people from '../services/clients/people.js';
+import { activityQuery, contactQuery, listQuery, taskQuery } from '../validators/clients.validators.js';
 import * as apiResponse from '../utils/apiResponse.js';
 
 const handle = (fn) => async (req, res, next) => {
@@ -36,3 +37,27 @@ export const views = handle(async (req, res) => ok(res, await directory.listView
 export const createView = handle(async (req, res) => apiResponse.created(res, await directory.createView({ user: req.user, data: req.body })));
 export const deleteView = handle(async (req, res) => ok(res, await directory.deleteView({ user: req.user, viewId: req.params.viewId })));
 export const bulk = handle(async (req, res) => ok(res, await directory.bulkUpdate({ req, user: req.user, data: req.body })));
+
+const item = (req) => ({ req, user: req.user, id: req.params.id, itemId: req.params.itemId });
+export const contacts = handle(async (req, res) => {
+  const q = query(contactQuery, req, res);
+  if (q) ok(res, await people.listContacts({ user: req.user, id: req.params.id, archived: q.archived }));
+});
+export const addContact = handle(async (req, res) => apiResponse.created(res, await people.addContact({ req, user: req.user, id: req.params.id, data: req.body })));
+export const updateContact = handle(async (req, res) => ok(res, await people.updateContact({ ...item(req), data: req.body })));
+export const deleteContact = handle(async (req, res) => ok(res, await people.deleteContact(item(req))));
+export const activity = handle(async (req, res) => {
+  const q = query(activityQuery, req, res);
+  if (q) ok(res, await people.listActivity({ user: req.user, id: req.params.id, query: q }));
+});
+export const addActivity = handle(async (req, res) => apiResponse.created(res, await people.addActivity({ req, user: req.user, id: req.params.id, data: req.body })));
+export const updateActivity = handle(async (req, res) => ok(res, await people.updateActivity({ ...item(req), data: req.body })));
+export const deleteActivity = handle(async (req, res) => ok(res, await people.deleteActivity(item(req))));
+export const tasks = handle(async (req, res) => {
+  const q = query(taskQuery, req, res);
+  if (q) ok(res, await people.listTasks({ user: req.user, id: req.params.id, status: q.status }));
+});
+export const myTasks = handle(async (req, res) => ok(res, await people.myTasks({ user: req.user })));
+export const addTask = handle(async (req, res) => apiResponse.created(res, await people.addTask({ req, user: req.user, id: req.params.id, data: req.body })));
+export const updateTask = handle(async (req, res) => ok(res, await people.updateTask({ ...item(req), data: req.body })));
+export const deleteTask = handle(async (req, res) => ok(res, await people.deleteTask(item(req))));

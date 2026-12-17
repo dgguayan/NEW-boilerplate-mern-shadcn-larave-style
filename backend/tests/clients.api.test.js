@@ -208,3 +208,110 @@ test('bulk updates skip what the caller can’t edit', async () => {
   assert.deepEqual(await call('Admin', 'POST', '/clients/bulk', { ids: [mine._id], trash: true }), { updated: 1, skipped: 0 });
   assert.ok(!(await get('Alice', '/clients')).items.some((c) => c._id === mine._id));
 });
+
+test('contacts: one primary at a time, the first becomes primary, owner or admin manage them', async () => {
+  const client = await make('Alice', { name: 'Contacts Co' });
+  const base = `/clients/${client._id}/contacts`;
+  const first = (await call('Alice', 'POST', base, { name: 'Ann', email: 'ann@example.com', role: 'billing' }, 201)).contact;
+  assert.equal(first.isPrimary, true);
+  const second = (await call('Alice', 'POST', base, { name: 'Ben', isPrimary: true }, 201)).contact;
+  assert.equal(second.isPrimary, true);
+  const third = (await call('Alice', 'POST', base, { name: 'Cy' }, 201)).contact;
+  assert.equal(third.isPrimary, false);
+  let list = (await get('Bob', base)).items;
+  assert.deepEqual(list.filter((c) => c.isPrimary).map((c) => c.name), ['Ben']);
+  await call('Alice', 'PATCH', `${base}/${third._id}`, { isPrimary: true });
+  list = (await get('Alice', base)).items;
+  assert.deepEqual(list.filter((c) => c.isPrimary).map((c) => c.name), ['Cy']);
+  await call('Bob', 'POST', base, { name: 'Nope' }, 403);
+  await call('Bob', 'PATCH', `${base}/${third._id}`, { role: 'technical' }, 403);
+  await call('Alice', 'POST', base, { name: '' }, 422);
+  await call('Alice', 'PATCH', `${base}/not-an-id`, { role: 'technical' }, 404);
+  await call('Outsider', 'GET', base, undefined, 404);
+  await call('Alice', 'PATCH', `${base}/${second._id}`, { archived: true });
+  assert.equal((await get('Alice', base)).items.length, 2);
+  assert.equal((await get('Alice', `${base}?archived=true`)).items.length, 1);
+  await call('Alice', 'DELETE', `${base}/${third._id}`);
+  assert.ok((await get('Alice', base)).items.some((c) => c.name === 'Ann'), 'a remaining contact is promoted');
+  assert.equal((await get('Alice', base)).items.filter((c) => c.isPrimary).length, 1);
+  assert.ok(await AuditLog.findOne({ action: 'client.contact_added', 'target.id': client._id }));
+});
+
+test('timeline: own entries editable, mentions notify, lastContactAt only moves forward, pinned first', async () => {
+  const client = await make('Alice', { name: 'Timeline Co' });
+  const base = `/clients/${client._id}/activity`;
+  const note = (await call('Bob', 'POST', base, { kind: 'note', body: 'Hello team' }, 201)).entry;
+  assert.equal(note.authorId, accounts.Bob.id);
+  await call('Bob', 'PATCH', `${base}/${note._id}`, { body: 'Hello, team' });
+  const alices = (await call('Alice', 'POST', base, { kind: 'note', body: 'Alice’s note' }, 201)).entry;
+  await call('Bob', 'PATCH', `${base}/${alices._id}`, { body: 'hijack' }, 403);
+  await call('Bob', 'DELETE', `${base}/${alices._id}`, undefined, 403);
+  await call('Alice', 'PATCH', `${base}/${note._id}`, { pinned: true });
+  await call('Admin', 'PATCH', `${base}/${alices._id}`, { body: 'Edited by admin' });
+  await call('Bob', 'POST', base, { kind: 'system', body: 'fake' }, 422);
+
+  const bobsOwn = (await call('Bob', 'POST', base, { body: 'mine' }, 201)).entry;
+  await call('Bob', 'DELETE', `${base}/${bobsOwn._id}`);
+
+  await call('Alice', 'POST', base, { body: 'Ping', mentions: [accounts.Mia.id, accounts.Outsider.id, accounts.Alice.id, '0123456789abcdef01234567'] }, 201);
+  assert.equal(await Notification.countDocuments({ userId: accounts.Mia.id, type: 'client_mention' }), 1);
+  assert.equal(await Notification.countDocuments({ userId: accounts.Outsider.id }), 0);
+  assert.equal(await Notification.countDocuments({ userId: accounts.Alice.id, type: 'client_mention' }), 0);
+
+  const recent = new Date(Date.now() - 3 * 86400000);
+  const older = new Date(Date.now() - 30 * 86400000);
+  await call('Alice', 'POST', base, { kind: 'call', body: 'Called', occurredAt: recent.toISOString() }, 201);
+  assert.equal(new Date((await Client.findById(client._id).lean()).lastContactAt).getTime(), recent.getTime());
+  await call('Alice', 'POST', base, { kind: 'meeting', body: 'Old meeting', occurredAt: older.toISOString() }, 201);
+  assert.equal(new Date((await Client.findById(client._id).lean()).lastContactAt).getTime(), recent.getTime());
+  await call('Alice', 'POST', base, { kind: 'note', body: 'A note', occurredAt: new Date().toISOString() }, 201);
+  assert.equal(new Date((await Client.findById(client._id).lean()).lastContactAt).getTime(), recent.getTime());
+
+  const page = await get('Bob', base);
+  assert.equal(page.items[0]._id, note._id, 'pinned first');
+  assert.ok(page.total >= 5 && page.page === 1);
+  const calls = await get('Bob', `${base}?kind=call`);
+  assert.deepEqual(calls.items.map((e) => e.kind), ['call']);
+  await call('Bob', 'GET', `${base}?kind=bogus`, undefined, 422);
+  await call('Outsider', 'POST', base, { body: 'x' }, 404);
+  assert.ok(await AuditLog.findOne({ action: 'client.activity_added', 'target.id': client._id }));
+});
+
+test('tasks: assignment notifies, done/open filters, mine, own-or-owner editing', async () => {
+  const client = await make('Alice', { name: 'Tasks Co' });
+  const base = `/clients/${client._id}/tasks`;
+  const due = new Date(Date.now() + 86400000).toISOString();
+  const mine = (await call('Alice', 'POST', base, { title: 'Send proposal', assigneeId: accounts.Bob.id, dueAt: due, priority: 'high' }, 201)).task;
+  assert.equal(await Notification.countDocuments({ userId: accounts.Bob.id, type: 'client_task' }), 1);
+  await call('Alice', 'POST', base, { title: 'Self task', assigneeId: accounts.Alice.id }, 201);
+  assert.equal(await Notification.countDocuments({ userId: accounts.Alice.id, type: 'client_task' }), 0);
+  await call('Alice', 'POST', base, { title: 'Outside', assigneeId: accounts.Outsider.id }, 422);
+  const bobs = (await call('Bob', 'POST', base, { title: 'Bob’s own' }, 201)).task;
+  await call('Mia', 'PATCH', `${base}/${bobs._id}`, { title: 'hijack' }, 403);
+  await call('Mia', 'DELETE', `${base}/${bobs._id}`, undefined, 403);
+  await call('Alice', 'PATCH', `${base}/${bobs._id}`, { title: 'Owner edit' }); // client owner may
+  const mineList = (await get('Bob', '/clients/tasks/mine')).items;
+  assert.ok(mineList.some((t) => t._id === mine._id && t.clientName === 'Tasks Co'));
+  const done = (await call('Bob', 'PATCH', `${base}/${mine._id}`, { done: true })).task;
+  assert.equal(done.doneBy, accounts.Bob.id);
+  assert.ok(done.doneAt);
+  assert.ok(!(await get('Bob', '/clients/tasks/mine')).items.some((t) => t._id === mine._id));
+  assert.deepEqual((await get('Alice', `${base}?status=done`)).items.map((t) => t._id), [mine._id]);
+  assert.ok((await get('Alice', `${base}?status=open`)).items.every((t) => !t.doneAt));
+  const reopened = (await call('Bob', 'PATCH', `${base}/${mine._id}`, { done: false })).task;
+  assert.equal(reopened.doneAt, null);
+  await call('Alice', 'PATCH', `${base}/${mine._id}`, { assigneeId: accounts.Mia.id });
+  assert.equal(await Notification.countDocuments({ userId: accounts.Mia.id, type: 'client_task' }), 1);
+  await call('Alice', 'DELETE', `${base}/${mine._id}`);
+  await get('Alice', `${base}?status=bogus`, 422);
+  await call('Alice', 'PATCH', `${base}/${mine._id}`, { title: 'gone' }, 404);
+});
+
+test('addSystemActivity writes a system entry without moving lastContactAt', async () => {
+  const client = await make('Alice', { name: 'System Co' });
+  const { addSystemActivity } = await import('../services/clients/people.js');
+  await addSystemActivity(await Client.findById(client._id), { userId: accounts.Alice.id, tenantId: workspace._id }, 'Status changed');
+  const entries = (await get('Alice', `/clients/${client._id}/activity`)).items;
+  assert.equal(entries[0].kind, 'system');
+  assert.equal((await Client.findById(client._id).lean()).lastContactAt, null);
+});

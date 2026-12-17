@@ -1,5 +1,5 @@
 import Joi from 'joi';
-import { CLIENT_SOURCES, CLIENT_STATUSES, CLIENT_TIERS, SENTIMENTS } from '../models/Client.model.js';
+import { ACTIVITY_KINDS, CLIENT_SOURCES, CLIENT_STATUSES, CLIENT_TIERS, CONTACT_ROLES, SENTIMENTS } from '../models/Client.model.js';
 
 const id = Joi.string().hex().length(24);
 const text = (max) => Joi.string().trim().max(max).allow('', null);
@@ -66,3 +66,48 @@ export const listQuery = Joi.object({
   ownerId: id,
   tag: Joi.string().trim().max(30),
 });
+
+const ACTIVITY_INPUT_KINDS = ['note', 'call', 'email', 'meeting'];
+const contactFields = {
+  name: Joi.string().trim().min(1).max(120),
+  jobTitle: text(120),
+  email: Joi.string().trim().email().max(160).allow('', null),
+  phone: text(40),
+  role: Joi.string().valid(...CONTACT_ROLES),
+  isPrimary: Joi.boolean(),
+  notes: text(1000),
+};
+export const contactSchema = Joi.object({ ...contactFields, name: contactFields.name.required() });
+export const contactUpdateSchema = Joi.object({ ...contactFields, archived: Joi.boolean() }).min(1);
+export const contactQuery = Joi.object({ archived: Joi.boolean().default(false) });
+
+export const activitySchema = Joi.object({
+  kind: Joi.string().valid(...ACTIVITY_INPUT_KINDS).default('note'),
+  body: Joi.string().trim().min(1).max(5000).required(),
+  contactIds: Joi.array().items(id).max(20).unique(),
+  mentions: Joi.array().items(id).max(20).unique(),
+  occurredAt: Joi.date().iso(),
+  pinned: Joi.boolean(),
+});
+export const activityUpdateSchema = Joi.object({
+  kind: Joi.string().valid(...ACTIVITY_INPUT_KINDS),
+  body: Joi.string().trim().min(1).max(5000),
+  contactIds: Joi.array().items(id).max(20).unique(),
+  mentions: Joi.array().items(id).max(20).unique(),
+  occurredAt: Joi.date().iso(),
+  pinned: Joi.boolean(),
+}).min(1);
+export const activityQuery = Joi.object({
+  page: Joi.number().integer().min(1).max(10000).default(1),
+  kind: Joi.string().valid(...ACTIVITY_KINDS),
+});
+
+const taskFields = {
+  title: Joi.string().trim().min(1).max(200),
+  dueAt: Joi.date().iso().allow(null),
+  assigneeId: id.allow(null),
+  priority: Joi.string().valid('low', 'medium', 'high'),
+};
+export const taskSchema = Joi.object({ ...taskFields, title: taskFields.title.required() });
+export const taskUpdateSchema = Joi.object({ ...taskFields, done: Joi.boolean() }).min(1);
+export const taskQuery = Joi.object({ status: Joi.string().valid('open', 'done') });
