@@ -8,18 +8,18 @@ const DAY = 86_400_000;
 
 // Each reminder is claimed with a conditional update on a marker stored on the task or invoice,
 // so it goes out once however often this runs and across restarts or several servers.
-async function claim(model, id, marker, extra = {}) {
-  const res = await model.updateOne({ _id: id, [marker]: null, ...extra }, { $set: { [marker]: new Date() } });
+async function claim(model, doc, marker, extra = {}) {
+  const res = await model.updateOne({ _id: doc._id, tenantId: doc.tenantId, [marker]: null, ...extra }, { $set: { [marker]: new Date() } });
   return res.modifiedCount === 1;
 }
-const release = (model, id, marker) => model.updateOne({ _id: id }, { $unset: { [marker]: '' } });
+const release = (model, doc, marker) => model.updateOne({ _id: doc._id, tenantId: doc.tenantId }, { $unset: { [marker]: '' } });
 
 async function remind(model, doc, marker, item) {
-  if (!(await claim(model, doc._id, marker, item.where))) return 0;
+  if (!(await claim(model, doc, marker, item.where))) return 0;
   try {
     await notify(doc.tenantId, [item.note]);
   } catch (err) {
-    await release(model, doc._id, marker); // try again on the next run
+    await release(model, doc, marker); // try again on the next run
     throw err;
   }
   return 1;

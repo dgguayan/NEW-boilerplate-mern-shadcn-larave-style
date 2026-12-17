@@ -9,7 +9,7 @@ import Tenant from '../models/Tenant.model.js';
 import User from '../models/User.model.js';
 import { Client } from '../models/Client.model.js';
 import { accessFilter } from './calendar.service.js';
-import { accessContext, canManage, canView, findVisible, getItem, namesFor, record } from './documents.service.js';
+import { accessContext, canManage, canView, findEditable, findVisible, getItem, namesFor, record } from './documents.service.js';
 import { FILE_TYPES, openDownload } from './doc-storage.js';
 import { notify, quietly } from './notification.service.js';
 
@@ -224,7 +224,7 @@ async function findClient(user, clientId) {
 }
 
 export async function linkClient({ user, id, clientId }) {
-  const item = await findVisible(user, id);
+  const item = await findEditable(user, id);
   const client = await findClient(user, clientId);
   if (!(item.clientIds || []).some((c) => String(c) === String(client._id))) {
     item.clientIds.push(client._id);
@@ -235,7 +235,7 @@ export async function linkClient({ user, id, clientId }) {
 }
 
 export async function unlinkClient({ user, id, clientId }) {
-  const item = await findVisible(user, id);
+  const item = await findEditable(user, id);
   const client = await findClient(user, clientId);
   const before = item.clientIds.length;
   item.clientIds = item.clientIds.filter((c) => String(c) !== String(client._id));

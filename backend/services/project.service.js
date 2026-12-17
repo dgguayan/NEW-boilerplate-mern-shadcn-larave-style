@@ -62,9 +62,19 @@ export const update = async ({ id, tenantId, userId, role, data }) => {
   // 'user' can only update their own
   if (role === 'user') filter.createdBy = userId;
 
+  // A client the project already has (even if since trashed) isn't checked again.
+  let changes = data;
+  if (data.clientId) {
+    const current = await Project.findOne(filter).select('clientId').lean();
+    if (current && String(current.clientId) === String(data.clientId)) {
+      const { clientId, ...rest } = data;
+      changes = rest;
+    } else changes = await withClient(tenantId, data);
+  }
+
   const project = await Project.findOneAndUpdate(
     filter,
-    { ...(await withClient(tenantId, data)), updatedBy: userId },
+    { ...changes, updatedBy: userId },
     { new: true, runValidators: true }
   );
 

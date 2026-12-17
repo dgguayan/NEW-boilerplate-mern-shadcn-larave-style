@@ -175,3 +175,23 @@ test('reminders: task due today and newly overdue invoices notify once across ru
   assert.equal(kept.clientId, null);
   assert.ok(await AuditLog.exists({ action: 'client.purged', tenantId: workspace._id }));
 });
+
+test('documents: a read-only viewer can’t attach or detach clients', async () => {
+  const c = await make('Admin', { name: 'Readonly Docs Co' });
+  const shared = await DocItem.create({ tenantId: workspace._id, kind: 'folder', name: 'View only', ownerId: accounts.Admin.id, visibility: 'view' });
+  await call('Bob', 'PUT', `/documents/${shared._id}/clients/${c._id}`, undefined, 403);
+  assert.equal((await DocItem.findById(shared._id).lean()).clientIds.length, 0);
+  await call('Admin', 'PUT', `/documents/${shared._id}/clients/${c._id}`);
+  await call('Bob', 'DELETE', `/documents/${shared._id}/clients/${c._id}`, undefined, 403);
+  assert.equal((await DocItem.findById(shared._id).lean()).clientIds.length, 1);
+});
+
+test('projects: resending an unchanged clientId after the client was trashed still saves', async () => {
+  const c = await make('Admin', { name: 'Trashed Later Co' });
+  const p = (await call('Alice', 'POST', '/projects', { title: 'Keeps link', clientId: c._id }, 201)).project;
+  await call('Admin', 'POST', `/clients/${c._id}/trash`);
+  const saved = (await call('Alice', 'PUT', `/projects/${p._id}`, { title: 'Renamed', clientId: c._id })).project;
+  assert.equal(saved.title, 'Renamed');
+  assert.equal(String(saved.clientId), c._id);
+  await call('Alice', 'PUT', `/projects/${p._id}`, { clientId: null });
+});
