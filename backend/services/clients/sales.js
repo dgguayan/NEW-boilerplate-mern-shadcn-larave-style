@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { Client, ClientCounter, ClientDeal, ClientInvoice } from '../../models/Client.model.js';
 import User from '../../models/User.model.js';
+import Project from '../../models/Project.model.js';
 import { audit } from '../../utils/audit.js';
 import { cents, DEAL_STAGES, invoiceTotals, STAGE_PROBABILITY } from './money.js';
 import { canEdit, loadClient } from './access.js';
@@ -17,6 +18,13 @@ const money = (value, currency) => `${Number(value).toLocaleString('en-US', { mi
 
 async function requireEditor(user, client) {
   if (!canEdit(user, client)) throw fail('Only the client’s owner or an administrator can change its deals and invoices', 403);
+}
+// The project must be in this workspace and either unassigned or already this client's.
+async function checkProject(user, client, projectId) {
+  if (!projectId) return;
+  const project = await Project.findOne({ _id: projectId, tenantId: user.tenantId, deleted: false }).select('clientId').lean();
+  if (!project) throw fail('Project not found in this workspace', 422);
+  if (project.clientId && String(project.clientId) !== String(client._id)) throw fail('That project belongs to another client', 422);
 }
 async function checkOwner(user, ownerId) {
   if (ownerId && !(await User.exists({ _id: ownerId, tenantId: user.tenantId, isActive: true }))) throw fail('Owner must be a member of this workspace', 422);
@@ -183,6 +191,7 @@ export async function getInvoice({ user, invoiceId }) {
 export async function createInvoice({ req, user, id, data }) {
   const client = await loadClient(user, id);
   await requireEditor(user, client);
+  await checkProject(user, client, data.projectId);
   const issueDate = data.issueDate || new Date();
   const dueDate = data.dueDate || new Date(new Date(issueDate).getTime() + (client.paymentTermsDays ?? 30) * 86_400_000);
   if (new Date(dueDate) < new Date(issueDate)) throw fail('The due date can’t be before the issue date', 422);
@@ -199,6 +208,7 @@ export async function createInvoice({ req, user, id, data }) {
 export async function updateInvoice({ req, user, invoiceId, data }) {
   const { invoice, client } = await invoiceForEdit(user, invoiceId);
   if (invoice.status !== 'draft') throw fail('Only draft invoices can be edited', 409);
+  await checkProject(user, client, data.projectId);
   const merged = { ...invoice.toObject(), ...data };
   if (new Date(merged.dueDate) < new Date(merged.issueDate)) throw fail('The due date can’t be before the issue date', 422);
   checkTotals(merged);

@@ -1,4 +1,5 @@
 import Project from '../models/Project.model.js';
+import { resolveClient } from './clients/access.js';
 
 const BASE_FILTER = (tenantId) => ({ tenantId, deleted: false });
 
@@ -45,8 +46,15 @@ export const getById = async ({ id, tenantId, userId, role }) => {
   return project;
 };
 
+// A linked client names the project's client; free text is kept as typed when there is no link.
+const withClient = async (tenantId, data) => {
+  if (!data.clientId) return data;
+  const client = await resolveClient(tenantId, data.clientId);
+  return { ...data, client: client.name };
+};
+
 export const create = async ({ tenantId, userId, data }) => {
-  return Project.create({ ...data, tenantId, createdBy: userId });
+  return Project.create({ ...(await withClient(tenantId, data)), tenantId, createdBy: userId });
 };
 
 export const update = async ({ id, tenantId, userId, role, data }) => {
@@ -56,7 +64,7 @@ export const update = async ({ id, tenantId, userId, role, data }) => {
 
   const project = await Project.findOneAndUpdate(
     filter,
-    { ...data, updatedBy: userId },
+    { ...(await withClient(tenantId, data)), updatedBy: userId },
     { new: true, runValidators: true }
   );
 

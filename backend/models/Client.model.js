@@ -125,6 +125,7 @@ const invoice = new Schema({
   payments: [payment],
   sentAt: Date,
   voidedAt: Date,
+  overdueNotifiedAt: Date, // set once the owner has been told it went overdue
   createdBy: id('User', false),
 }, { timestamps: true });
 invoice.index({ tenantId: 1, number: 1 }, { unique: true });
@@ -151,6 +152,7 @@ const task = new Schema({
   priority: { type: String, enum: ['low', 'medium', 'high'], default: 'medium' },
   doneAt: { type: Date, default: null },
   doneBy: id('User', false),
+  dueNotifiedAt: Date, // set once the “due today” reminder went out
   createdBy: id('User', false),
 }, { timestamps: true });
 task.index({ tenantId: 1, clientId: 1, doneAt: 1, dueAt: 1 });

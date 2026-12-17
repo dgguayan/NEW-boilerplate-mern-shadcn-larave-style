@@ -113,5 +113,6 @@ eventSchema.index({ tenantId: 1, slug: 1 }, { unique: true });
 eventSchema.index({ tenantId: 1, teamId: 1, deleted: 1, start: 1 });
 eventSchema.index({ tenantId: 1, externalUid: 1 }, { sparse: true });
 eventSchema.index({ tenantId: 1, 'attachments.documentId': 1 });
+eventSchema.index({ tenantId: 1, clientId: 1, start: -1 });
 
 export default mongoose.model('CalendarEvent', eventSchema);

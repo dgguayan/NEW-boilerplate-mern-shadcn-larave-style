@@ -12,6 +12,7 @@ const optionalFields = {
   description: Joi.string().trim().max(1000).allow('', null),
   code: Joi.string().trim().max(40).allow('', null),
   client: Joi.string().trim().max(120).allow('', null),
+  clientId: Joi.string().hex().length(24).allow(null),
   category: Joi.string().valid('development', 'design', 'marketing', 'infrastructure', 'research').allow(null),
   priority: Joi.string().valid('low', 'medium', 'high', 'critical'),
   budget: Joi.number().min(0),

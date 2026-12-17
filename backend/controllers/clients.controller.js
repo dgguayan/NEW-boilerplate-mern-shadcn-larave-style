@@ -1,6 +1,7 @@
 import * as directory from '../services/clients/directory.js';
 import * as people from '../services/clients/people.js';
 import * as admin from '../services/clients/admin.js';
+import * as links from '../services/clients/links.js';
 import * as sales from '../services/clients/sales.js';
 import { activityQuery, contactQuery, dealQuery, invoiceQuery, listQuery, taskQuery } from '../validators/clients.validators.js';
 import * as apiResponse from '../utils/apiResponse.js';
@@ -90,3 +91,7 @@ export const fields = handle(async (req, res) => ok(res, await admin.listFields(
 export const putFields = handle(async (req, res) => ok(res, await admin.putFields({ req, user: req.user, data: req.body })));
 export const importClients = handle(async (req, res) => ok(res, await admin.importClients({ req, user: req.user, data: req.body })));
 export const merge = handle(async (req, res) => ok(res, await admin.mergeClients({ req, user: req.user, id: req.params.id, intoId: req.body.intoId })));
+
+export const clientProjects = handle(async (req, res) => ok(res, await links.clientProjects({ user: req.user, id: req.params.id })));
+export const clientDocuments = handle(async (req, res) => ok(res, await links.clientDocuments({ user: req.user, id: req.params.id })));
+export const clientEvents = handle(async (req, res) => ok(res, await links.clientEvents({ user: req.user, id: req.params.id })));

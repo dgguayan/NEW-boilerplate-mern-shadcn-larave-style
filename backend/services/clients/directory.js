@@ -7,6 +7,10 @@ import { audit } from '../../utils/audit.js';
 import { invoiceTotals } from './money.js';
 import { healthScore } from './health.js';
 import { checkCustom, definitions, visibleCustom } from './fields.js';
+import Project from '../../models/Project.model.js';
+import DocItem from '../../models/DocItem.model.js';
+import CalendarEvent from '../../models/CalendarEvent.model.js';
+import { projectCounts } from './links.js';
 import { canCreate, canEdit, loadClient, seesMoney, stripHealth, stripMoney } from './access.js';
 
 export const TRASH_DAYS = 30;
@@ -44,15 +48,16 @@ export async function findDuplicates(tenantId, { name, website }, excludeId) {
   return { exact: !!exact, duplicates: [...found.values()].map(summary) };
 }
 
-/* Money and health, computed from invoices and deals (projects are linked in a later task). */
+/* Money and health, computed from invoices, deals and linked projects. */
 async function measure(tenantId, clients, now = new Date()) {
   const ids = clients.map((c) => c._id);
-  const [invoices, deals] = await Promise.all([
+  const [invoices, deals, projects] = await Promise.all([
     ClientInvoice.find({ tenantId, clientId: { $in: ids }, status: { $in: ['sent', 'paid'] } }).lean(),
     ClientDeal.aggregate([
       { $match: { tenantId: oid(tenantId), clientId: { $in: ids }, stage: { $nin: ['won', 'lost'] } } },
       { $group: { _id: '$clientId', count: { $sum: 1 }, value: { $sum: '$value' } } },
     ]),
+    projectCounts(tenantId, ids, now),
   ]);
   const byClient = new Map(ids.map((id) => [String(id), { lifetimeValue: 0, outstanding: 0, overdue: 0, openDeals: 0, openDealValue: 0 }]));
   for (const invoice of invoices) {
@@ -72,6 +77,7 @@ async function measure(tenantId, clients, now = new Date()) {
     const m = byClient.get(String(c._id));
     const health = healthScore({
       daysSinceContact: c.lastContactAt ? Math.floor((now - new Date(c.lastContactAt)) / DAY) : null,
+      projectsOnTrack: projects.get(String(c._id)).onTrack, projectsLate: projects.get(String(c._id)).late,
       overdueAmount: m.overdue, outstandingAmount: m.outstanding, openDeals: m.openDeals, sentiment: c.sentiment,
     });
     out.set(String(c._id), { ...m, health });
@@ -216,6 +222,9 @@ export async function updateClient({ req, user, id, data }) {
     await Client.updateOne({ _id: client._id, tenantId: user.tenantId }, { $set: changes, ...(Object.keys(unset).length && { $unset: unset }) }, { runValidators: true });
   } catch (err) { onDuplicateKey(err); }
   const fresh = await Client.findOne({ _id: client._id, tenantId: user.tenantId }).lean();
+  if (data.name !== undefined && fresh.name !== client.name) {
+    await Project.updateMany({ tenantId: user.tenantId, clientId: client._id }, { $set: { client: fresh.name } });
+  }
   fresh.custom = visibleCustom(defs, fresh.custom);
   if (data.ownerId && String(data.ownerId) !== previousOwner) await notifyOwner(user, fresh, data.ownerId);
   log(req, 'updated', fresh, `Updated client “${fresh.name}” (${Object.keys(data).join(', ')})`);
@@ -243,12 +252,23 @@ export async function restoreClient({ req, user, id }) {
   return { id: String(client._id) };
 }
 
-// Admin only (route guard). Removes the client and everything that hangs off it.
+// Removes the client and everything that hangs off it. Projects, documents and events keep
+// existing; they just stop pointing at it (projects keep the client name as text).
+export async function removeClientData(tenantId, clientId) {
+  const scope = { tenantId, clientId };
+  await Promise.all([ClientContact, ClientDeal, ClientInvoice, ClientActivity, ClientTask, ClientPref].map((model) => model.deleteMany(scope)));
+  await Promise.all([
+    Project.updateMany({ tenantId, clientId }, { $set: { clientId: null } }),
+    CalendarEvent.updateMany({ tenantId, clientId }, { $set: { clientId: null } }),
+    DocItem.updateMany({ tenantId, clientIds: clientId }, { $pull: { clientIds: clientId } }, { timestamps: false }),
+  ]);
+  await Client.deleteOne({ _id: clientId, tenantId });
+}
+
+// Admin only (route guard).
 export async function purgeClient({ req, user, id }) {
   const client = await loadClient(user, id, { trashed: true });
-  const scope = { tenantId: user.tenantId, clientId: client._id };
-  await Promise.all([ClientContact, ClientDeal, ClientInvoice, ClientActivity, ClientTask, ClientPref].map((model) => model.deleteMany(scope)));
-  await Client.deleteOne({ _id: client._id, tenantId: user.tenantId });
+  await removeClientData(user.tenantId, client._id);
   log(req, 'purged', client, `Permanently deleted client “${client.name}”`);
   return { id: String(client._id) };
 }

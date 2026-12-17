@@ -5,6 +5,7 @@ import CalendarEvent from '../models/CalendarEvent.model.js';
 import CalendarCategory from '../models/CalendarCategory.model.js';
 import CalendarResource from '../models/CalendarResource.model.js';
 import Tenant from '../models/Tenant.model.js';
+import { resolveClient } from './clients/access.js';
 import { allowedTeamRecipients, resourceScopes } from './teams/access.js';
 import { countBefore, expandOccurrences, firstKey, keyForInstant } from './calendar/recurrence.js';
 import { buildIcs, parseIcs, parseRRule } from './calendar/ics.js';
@@ -67,7 +68,7 @@ export const EDITABLE_FIELDS = [
   'title', 'summary', 'description', 'imageUrl', 'start', 'end', 'allDay', 'timeZone',
   'recurrence', 'exdates', 'categoryId', 'color', 'location', 'virtualUrl', 'organizer',
   'contact', 'status', 'capacity', 'registrationDeadline', 'price', 'externalUrl',
-  'attachments', 'customFields', 'tags', 'visibility', 'resourceIds',
+  'attachments', 'customFields', 'tags', 'visibility', 'resourceIds', 'clientId',
 ];
 
 const plain = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)));
@@ -127,6 +128,7 @@ async function checkReferences(tenantId, data) {
     const exists = await CalendarCategory.exists({ _id: data.categoryId, tenantId, deleted: false });
     if (!exists) throw httpError(422, 'The selected category does not exist.');
   }
+  if (data.clientId) await resolveClient(tenantId, data.clientId);
   if (data.resourceIds?.length) {
     const count = await CalendarResource.countDocuments({ _id: { $in: data.resourceIds }, tenantId, deleted: false });
     if (count !== new Set(data.resourceIds.map(String)).size) throw httpError(422, 'A selected resource does not exist.');
@@ -325,7 +327,8 @@ export async function createEvent({ user, data, teamScope }) {
 export async function updateEvent({ user, id, scope = 'all', occurrenceKey, data }) {
   const event = await findEditable(user, id);
   if (event.teamId) data = { ...data, visibility: 'private' };
-  await checkReferences(user.tenantId, data);
+  // A client the event already has (even if since trashed) doesn't block other edits.
+  await checkReferences(user.tenantId, String(data.clientId) === String(event.clientId) ? { ...data, clientId: undefined } : data);
   const isSeries = Boolean(event.recurrence?.freq);
   const changes = [];
 

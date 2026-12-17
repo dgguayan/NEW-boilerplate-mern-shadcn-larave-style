@@ -7,6 +7,7 @@ import Project from '../models/Project.model.js';
 import CalendarEvent from '../models/CalendarEvent.model.js';
 import Tenant from '../models/Tenant.model.js';
 import User from '../models/User.model.js';
+import { Client } from '../models/Client.model.js';
 import { accessFilter } from './calendar.service.js';
 import { accessContext, canManage, canView, findVisible, getItem, namesFor, record } from './documents.service.js';
 import { FILE_TYPES, openDownload } from './doc-storage.js';
@@ -213,6 +214,36 @@ export async function unlinkProject({ user, id, projectId }) {
     record(user, item._id, 'unlinked', `Removed from the project “${project.title}”`);
   }
   return { item: await getItem({ user, id: item._id }), project };
+}
+
+async function findClient(user, clientId) {
+  if (!mongoose.isValidObjectId(clientId)) throw httpError(404, 'Client not found');
+  const client = await Client.findOne({ _id: clientId, tenantId: user.tenantId, deletedAt: null }).select('name').lean();
+  if (!client) throw httpError(404, 'Client not found');
+  return client;
+}
+
+export async function linkClient({ user, id, clientId }) {
+  const item = await findVisible(user, id);
+  const client = await findClient(user, clientId);
+  if (!(item.clientIds || []).some((c) => String(c) === String(client._id))) {
+    item.clientIds.push(client._id);
+    await item.save({ timestamps: false });
+    record(user, item._id, 'linked', `Attached to the client “${client.name}”`);
+  }
+  return { item: await getItem({ user, id: item._id }), client };
+}
+
+export async function unlinkClient({ user, id, clientId }) {
+  const item = await findVisible(user, id);
+  const client = await findClient(user, clientId);
+  const before = item.clientIds.length;
+  item.clientIds = item.clientIds.filter((c) => String(c) !== String(client._id));
+  if (item.clientIds.length !== before) {
+    await item.save({ timestamps: false });
+    record(user, item._id, 'unlinked', `Removed from the client “${client.name}”`);
+  }
+  return { item: await getItem({ user, id: item._id }), client };
 }
 
 /** Documents attached to a project that this person can see. */

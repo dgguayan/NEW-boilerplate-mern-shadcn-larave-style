@@ -74,6 +74,10 @@ router.post('/:id/tasks', validate(taskSchema), controller.addTask);
 router.patch('/:id/tasks/:itemId', validate(taskUpdateSchema), controller.updateTask);
 router.delete('/:id/tasks/:itemId', controller.deleteTask);
 
+router.get('/:id/projects', controller.clientProjects);
+router.get('/:id/documents', controller.clientDocuments);
+router.get('/:id/events', controller.clientEvents);
+
 router.get('/:id/deals', controller.clientDeals);
 router.post('/:id/deals', validate(dealSchema), controller.addDeal);
 router.get('/:id/invoices', controller.clientInvoices);

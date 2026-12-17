@@ -74,6 +74,7 @@ const eventFields = {
   tags: Joi.array().items(Joi.string().trim().lowercase().min(1).max(40)).unique().max(20),
   visibility: Joi.string().valid(...VISIBILITIES),
   resourceIds: Joi.array().items(objectId).unique().max(20),
+  clientId: objectId.allow(null),
 };
 
 export const createEventSchema = Joi.object({
