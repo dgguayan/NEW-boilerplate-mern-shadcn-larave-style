@@ -445,3 +445,21 @@ test('invoices: numbers, totals, draft-only edits, payments, void race, trashed 
   await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items }, 404);
   await call('Alice', 'POST', `/clients/invoices/${next._id}/send`, undefined, 404);
 });
+
+test('invoices: payments are stored verbatim and a partly paid invoice can’t be voided; lost deals keep a reason', async () => {
+  const client = await make('Alice', { name: 'Literal Co' });
+  const invoice = (await call('Alice', 'POST', `/clients/${client._id}/invoices`, { items: [{ description: 'Work', quantity: 1, unitPrice: 100 }] }, 201)).invoice;
+  await call('Alice', 'POST', `/clients/invoices/${invoice._id}/send`);
+  await call('Alice', 'POST', `/clients/invoices/${invoice._id}/payments`, { amount: 40, reference: '$payments' }, 201);
+  await call('Alice', 'POST', `/clients/invoices/${invoice._id}/payments`, { amount: 10, reference: '$$ROOT' }, 201);
+  const stored = (await ClientInvoice.findById(invoice._id).lean()).payments;
+  assert.deepEqual(stored.map((p) => p.reference), ['$payments', '$$ROOT']);
+  const voided = await raw('Alice', 'POST', `/clients/invoices/${invoice._id}/void`);
+  assert.equal(voided.status, 409);
+  assert.match(voided.body.message, /payments recorded/);
+  assert.equal((await ClientInvoice.findById(invoice._id).lean()).status, 'sent');
+  assert.equal((await get('Alice', `/clients/${client._id}`)).metrics.lifetimeValue, 50);
+  const deal = (await call('Alice', 'POST', `/clients/${client._id}/deals`, { title: 'Gone', stage: 'lost', lostReason: 'Budget' }, 201)).deal;
+  await call('Alice', 'PATCH', `/clients/deals/${deal._id}`, { lostReason: '' }, 422);
+  assert.equal((await call('Alice', 'PATCH', `/clients/deals/${deal._id}`, { lostReason: 'Timing' })).deal.lostReason, 'Timing');
+});

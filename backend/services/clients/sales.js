@@ -88,12 +88,13 @@ export async function updateDeal({ req, user, dealId, data }) {
     if (data.probability === undefined) changes.probability = STAGE_PROBABILITY[stage];
     if (CLOSED.includes(stage)) {
       changes.closedAt = new Date();
-      if (stage === 'lost' && !(data.lostReason || deal.lostReason)) throw fail('Say why the deal was lost', 422);
     } else {
       changes.closedAt = null;
     }
     if (stage !== 'lost') changes.lostReason = null;
   }
+  const reason = 'lostReason' in data ? data.lostReason : deal.lostReason;
+  if (stage === 'lost' && !String(reason || '').trim()) throw fail('Say why the deal was lost', 422);
   await ClientDeal.updateOne({ _id: deal._id, tenantId: user.tenantId }, { $set: changes });
   const fresh = await ClientDeal.findOne({ _id: deal._id, tenantId: user.tenantId }).lean();
   log(req, 'deal_updated', client, `Updated deal “${fresh.title}” of “${client.name}” (${Object.keys(data).join(', ')})`);
@@ -227,8 +228,15 @@ export async function sendInvoice({ req, user, invoiceId }) {
 
 export async function voidInvoice({ req, user, invoiceId }) {
   const { invoice, client } = await invoiceForEdit(user, invoiceId);
-  const res = await ClientInvoice.updateOne({ _id: invoice._id, tenantId: user.tenantId, status: 'sent' }, { $set: { status: 'void', voidedAt: new Date() } });
-  if (!res.matchedCount) throw fail('Only sent invoices can be voided', 409);
+  const res = await ClientInvoice.updateOne(
+    { _id: invoice._id, tenantId: user.tenantId, status: 'sent', 'payments.0': { $exists: false } },
+    { $set: { status: 'void', voidedAt: new Date() } },
+  );
+  if (!res.matchedCount) {
+    const current = await loadInvoice(user, invoiceId);
+    if (current.status === 'sent' && current.payments?.length) throw fail('This invoice has payments recorded. It can’t be voided.', 409);
+    throw fail('Only sent invoices can be voided', 409);
+  }
   log(req, 'invoice_voided', client, `Voided invoice ${invoice.number}`);
   await addSystemActivity(client, user, `Invoice ${invoice.number} voided`);
   return { invoice: await reload(user, invoice._id, client) };
@@ -250,7 +258,7 @@ export async function recordPayment({ req, user, invoiceId, data }) {
   const updated = await ClientInvoice.findOneAndUpdate(
     { _id: invoice._id, tenantId: user.tenantId, status: 'sent', $expr: { $lte: [paidAfter, total + 0.004] } },
     [{ $set: {
-      payments: { $concatArrays: [{ $ifNull: ['$payments', []] }, [payment]] },
+      payments: { $concatArrays: [{ $ifNull: ['$payments', []] }, [{ $literal: payment }]] },
       status: { $cond: [{ $gte: [paidAfter, total - 0.004] }, 'paid', 'sent'] },
     } }],
     { new: true },
