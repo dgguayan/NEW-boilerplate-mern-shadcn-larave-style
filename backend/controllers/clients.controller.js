@@ -1,6 +1,7 @@
 import * as directory from '../services/clients/directory.js';
 import * as people from '../services/clients/people.js';
-import { activityQuery, contactQuery, listQuery, taskQuery } from '../validators/clients.validators.js';
+import * as sales from '../services/clients/sales.js';
+import { activityQuery, contactQuery, dealQuery, invoiceQuery, listQuery, taskQuery } from '../validators/clients.validators.js';
 import * as apiResponse from '../utils/apiResponse.js';
 
 const handle = (fn) => async (req, res, next) => {
@@ -61,3 +62,25 @@ export const myTasks = handle(async (req, res) => ok(res, await people.myTasks({
 export const addTask = handle(async (req, res) => apiResponse.created(res, await people.addTask({ req, user: req.user, id: req.params.id, data: req.body })));
 export const updateTask = handle(async (req, res) => ok(res, await people.updateTask({ ...item(req), data: req.body })));
 export const deleteTask = handle(async (req, res) => ok(res, await people.deleteTask(item(req))));
+
+const sale = (req) => ({ req, user: req.user });
+export const dealBoard = handle(async (req, res) => {
+  const q = query(dealQuery, req, res);
+  if (q) ok(res, await sales.dealBoard({ user: req.user, query: q }));
+});
+export const clientDeals = handle(async (req, res) => ok(res, await sales.listDeals({ user: req.user, id: req.params.id })));
+export const addDeal = handle(async (req, res) => apiResponse.created(res, await sales.createDeal({ ...sale(req), id: req.params.id, data: req.body })));
+export const updateDeal = handle(async (req, res) => ok(res, await sales.updateDeal({ ...sale(req), dealId: req.params.dealId, data: req.body })));
+export const deleteDeal = handle(async (req, res) => ok(res, await sales.deleteDeal({ ...sale(req), dealId: req.params.dealId })));
+export const invoices = handle(async (req, res) => {
+  const q = query(invoiceQuery, req, res);
+  if (q) ok(res, await sales.listInvoices({ user: req.user, query: q }));
+});
+export const clientInvoices = handle(async (req, res) => ok(res, await sales.clientInvoices({ user: req.user, id: req.params.id })));
+export const addInvoice = handle(async (req, res) => apiResponse.created(res, await sales.createInvoice({ ...sale(req), id: req.params.id, data: req.body })));
+export const getInvoice = handle(async (req, res) => ok(res, await sales.getInvoice({ user: req.user, invoiceId: req.params.invoiceId })));
+export const updateInvoice = handle(async (req, res) => ok(res, await sales.updateInvoice({ ...sale(req), invoiceId: req.params.invoiceId, data: req.body })));
+export const deleteInvoice = handle(async (req, res) => ok(res, await sales.deleteInvoice({ ...sale(req), invoiceId: req.params.invoiceId })));
+export const sendInvoice = handle(async (req, res) => ok(res, await sales.sendInvoice({ ...sale(req), invoiceId: req.params.invoiceId })));
+export const voidInvoice = handle(async (req, res) => ok(res, await sales.voidInvoice({ ...sale(req), invoiceId: req.params.invoiceId })));
+export const addPayment = handle(async (req, res) => apiResponse.created(res, await sales.recordPayment({ ...sale(req), invoiceId: req.params.invoiceId, data: req.body })));

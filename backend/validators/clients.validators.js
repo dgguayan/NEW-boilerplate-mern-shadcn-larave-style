@@ -1,5 +1,7 @@
 import Joi from 'joi';
-import { ACTIVITY_KINDS, CLIENT_SOURCES, CLIENT_STATUSES, CLIENT_TIERS, CONTACT_ROLES, SENTIMENTS } from '../models/Client.model.js';
+import {
+  ACTIVITY_KINDS, CLIENT_SOURCES, CLIENT_STATUSES, CLIENT_TIERS, CONTACT_ROLES, DEAL_STAGE_LIST, INVOICE_STATUSES, PAYMENT_METHODS, SENTIMENTS,
+} from '../models/Client.model.js';
 
 const id = Joi.string().hex().length(24);
 const text = (max) => Joi.string().trim().max(max).allow('', null);
@@ -111,3 +113,44 @@ const taskFields = {
 export const taskSchema = Joi.object({ ...taskFields, title: taskFields.title.required() });
 export const taskUpdateSchema = Joi.object({ ...taskFields, done: Joi.boolean() }).min(1);
 export const taskQuery = Joi.object({ status: Joi.string().valid('open', 'done') });
+
+// ---- Deals and invoices ----
+const dealFields = {
+  title: Joi.string().trim().min(1).max(200),
+  value: Joi.number().min(0).max(1e10),
+  currency: Joi.string().trim().uppercase().length(3),
+  stage: Joi.string().valid(...DEAL_STAGE_LIST),
+  probability: Joi.number().min(0).max(100),
+  expectedCloseAt: Joi.date().iso().allow(null),
+  ownerId: id.allow(null),
+  lostReason: text(300),
+  order: Joi.number().min(0).max(1e9),
+};
+export const dealSchema = Joi.object({ ...dealFields, title: dealFields.title.required() });
+export const dealUpdateSchema = Joi.object(dealFields).min(1);
+export const dealQuery = Joi.object({ ownerId: id, stage: Joi.string().valid(...DEAL_STAGE_LIST) });
+
+const invoiceItem = Joi.object({
+  description: Joi.string().trim().min(1).max(300).required(),
+  quantity: Joi.number().greater(0).max(1e7).required(),
+  unitPrice: Joi.number().min(0).max(1e9).required(),
+  taxRate: Joi.number().min(0).max(100).default(0),
+});
+const invoiceFields = {
+  items: Joi.array().items(invoiceItem).min(1).max(100),
+  discount: Joi.number().min(0).max(1e10),
+  issueDate: Joi.date().iso(),
+  dueDate: Joi.date().iso(),
+  currency: Joi.string().trim().uppercase().length(3),
+  notes: text(2000),
+  projectId: id.allow(null),
+};
+export const invoiceSchema = Joi.object({ ...invoiceFields, items: invoiceFields.items.required() });
+export const invoiceUpdateSchema = Joi.object(invoiceFields).min(1);
+export const invoiceQuery = Joi.object({ status: Joi.string().valid(...INVOICE_STATUSES, 'overdue'), clientId: id });
+export const paymentSchema = Joi.object({
+  amount: Joi.number().greater(0).max(1e10).required(),
+  paidAt: Joi.date().iso().default(() => new Date()),
+  method: Joi.string().valid(...PAYMENT_METHODS),
+  reference: text(120),
+});

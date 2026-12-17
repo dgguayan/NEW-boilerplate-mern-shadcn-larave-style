@@ -93,7 +93,7 @@ test('create defaults the owner, detects duplicates, and forces past soft matche
 test('profile and list: money is stripped for the user role and present for managers', async () => {
   const client = await make('Alice', { name: 'Hooli', status: 'active' });
   await ClientInvoice.create({
-    tenantId: workspace._id, clientId: client._id, number: 'INV-2026-0001', issueDate: new Date('2026-01-01'), dueDate: new Date('2026-02-01'),
+    tenantId: workspace._id, clientId: client._id, number: 'INV-2020-0001', issueDate: new Date('2026-01-01'), dueDate: new Date('2026-02-01'),
     items: [{ description: 'Work', quantity: 2, unitPrice: 100 }], status: 'sent', payments: [{ amount: 50, paidAt: new Date('2026-01-10') }],
   });
   const asAlice = await get('Alice', '/clients');
@@ -314,4 +314,134 @@ test('addSystemActivity writes a system entry without moving lastContactAt', asy
   const entries = (await get('Alice', `/clients/${client._id}/activity`)).items;
   assert.equal(entries[0].kind, 'system');
   assert.equal((await Client.findById(client._id).lean()).lastContactAt, null);
+});
+
+test('deals: role user is denied; board totals; won and lost rules; activity; delete', async () => {
+  const client = await make('Alice', { name: 'Deals Co' });
+  const base2 = `/clients/${client._id}/deals`;
+  await get('Bob', '/clients/deals', 403);
+  await get('Bob', base2, 403);
+  await call('Bob', 'POST', base2, { title: 'x' }, 403);
+  const a = (await call('Alice', 'POST', base2, { title: 'Alpha', value: 1000, stage: 'proposal' }, 201)).deal;
+  const b = (await call('Alice', 'POST', base2, { title: 'Beta', value: 400, stage: 'proposal', probability: 20 }, 201)).deal;
+  assert.equal(a.probability, 50);
+  assert.equal(b.order, a.order + 1);
+  await call('Mia', 'POST', base2, { title: 'Nope' }, 403);
+  await call('Alice', 'POST', base2, { title: 'Bad', value: -1 }, 422);
+  const board = await get('Alice', '/clients/deals');
+  assert.deepEqual(board.stages.map((s) => s.stage), ['lead', 'qualified', 'proposal', 'negotiation', 'won', 'lost']);
+  const proposal = board.stages.find((s) => s.stage === 'proposal');
+  assert.equal(proposal.deals.length, 2);
+  assert.equal(proposal.total, 1400);
+  assert.equal(proposal.weighted, 580);
+  assert.equal(proposal.deals[0].clientName, 'Deals Co');
+  await get('Alice', '/clients/deals?stage=bogus', 422);
+  assert.equal((await get('Alice', `/clients/deals?ownerId=${accounts.Mia.id}`)).stages.every((s) => s.deals.length === 0), true);
+  const lost = await raw('Alice', 'PATCH', `/clients/deals/${a._id}`, { stage: 'lost' });
+  assert.equal(lost.status, 422);
+  const won = (await call('Alice', 'PATCH', `/clients/deals/${a._id}`, { stage: 'won' })).deal;
+  assert.equal(won.probability, 100);
+  assert.ok(won.closedAt);
+  const reopened = (await call('Alice', 'PATCH', `/clients/deals/${a._id}`, { stage: 'negotiation', order: 5 })).deal;
+  assert.equal(reopened.closedAt, null);
+  assert.equal(reopened.order, 5);
+  const gone = (await call('Alice', 'PATCH', `/clients/deals/${b._id}`, { stage: 'lost', lostReason: 'Budget' })).deal;
+  assert.equal(gone.lostReason, 'Budget');
+  assert.ok(gone.closedAt);
+  const entries = (await get('Alice', `/clients/${client._id}/activity`)).items.filter((e) => e.kind === 'system');
+  assert.ok(entries.some((e) => e.body.includes('Alpha') && e.body.includes('won')));
+  assert.ok(entries.some((e) => e.body.includes('Beta') && e.body.includes('lost')));
+  await call('Mia', 'PATCH', `/clients/deals/${a._id}`, { title: 'hijack' }, 403);
+  await call('Outsider', 'PATCH', `/clients/deals/${a._id}`, { title: 'hijack' }, 404);
+  await call('Mia', 'DELETE', `/clients/deals/${a._id}`, undefined, 403);
+  await call('Alice', 'DELETE', `/clients/deals/${a._id}`);
+  assert.equal((await get('Alice', base2)).items.length, 1);
+  await get('Alice', '/clients/deals/not-an-id', 404);
+});
+
+test('invoices: numbers, totals, draft-only edits, payments, void race, trashed clients', async () => {
+  const year = new Date().getFullYear();
+  const one = await make('Alice', { name: 'Billing One' });
+  const two = await make('Alice', { name: 'Billing Two' });
+  const items = [{ description: 'Design', quantity: 0.5, unitPrice: 199.99, taxRate: 7.25 }, { description: 'Build', quantity: 2, unitPrice: 100 }];
+  await get('Bob', '/clients/invoices', 403);
+  await get('Bob', `/clients/${one._id}/invoices`, 403);
+  await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items: [] }, 422);
+  await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items: [{ description: 'x', quantity: 0, unitPrice: 1 }] }, 422);
+  await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items: [{ description: 'x', quantity: 1, unitPrice: 1, taxRate: 101 }] }, 422);
+  await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items: [{ description: 'x', quantity: 1, unitPrice: 10 }], discount: 11 }, 422);
+  await call('Mia', 'POST', `/clients/${one._id}/invoices`, { items }, 403);
+  const first = (await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items, discount: 5 }, 201)).invoice;
+  const second = (await call('Alice', 'POST', `/clients/${two._id}/invoices`, { items }, 201)).invoice;
+  assert.equal(first.number, `INV-${year}-0001`);
+  assert.equal(second.number, `INV-${year}-0002`);
+  assert.equal(first.status, 'draft');
+  // line 1: 99.995 -> 100.00 (cents) ... totals computed on the server
+  assert.equal(first.totals.total, first.totals.subtotal + first.totals.tax - 5);
+  const total = first.totals.total;
+  const edited = (await call('Alice', 'PATCH', `/clients/invoices/${first._id}`, { notes: 'Thanks', discount: 0 })).invoice;
+  assert.equal(edited.notes, 'Thanks');
+  await call('Alice', 'PATCH', `/clients/invoices/${first._id}`, { discount: 100000 }, 422);
+  await call('Alice', 'POST', `/clients/invoices/${first._id}/payments`, { amount: 10 }, 409);
+  const sent = (await call('Alice', 'POST', `/clients/invoices/${first._id}/send`)).invoice;
+  assert.equal(sent.status, 'sent');
+  await call('Alice', 'POST', `/clients/invoices/${first._id}/send`, undefined, 409);
+  await call('Alice', 'PATCH', `/clients/invoices/${first._id}`, { notes: 'late' }, 409);
+  await call('Alice', 'DELETE', `/clients/invoices/${first._id}`, undefined, 409);
+  const sentTotal = sent.totals.total;
+  assert.equal(sentTotal, total + 5);
+  await call('Alice', 'POST', `/clients/invoices/${first._id}/payments`, { amount: sentTotal + 1 }, 422);
+  await call('Alice', 'POST', `/clients/invoices/${first._id}/payments`, { amount: 0 }, 422);
+  await call('Mia', 'POST', `/clients/invoices/${first._id}/payments`, { amount: 1 }, 403);
+  const half = Math.round(sentTotal * 50) / 100;
+  const partly = (await call('Alice', 'POST', `/clients/invoices/${first._id}/payments`, { amount: half, method: 'card', reference: 'ch_1' }, 201)).invoice;
+  assert.equal(partly.status, 'sent');
+  assert.equal(partly.totals.state, 'partly_paid');
+  const list = await get('Alice', '/clients/invoices');
+  assert.ok(list.totals.outstanding >= sentTotal - half - 0.001);
+  assert.equal(list.items.find((i) => i._id === first._id).clientName, 'Billing One');
+  assert.equal((await get('Alice', `/clients/${one._id}`)).metrics.lifetimeValue, half);
+  const rest = Math.round((sentTotal - half) * 100) / 100;
+  const paid = (await call('Alice', 'POST', `/clients/invoices/${first._id}/payments`, { amount: rest }, 201)).invoice;
+  assert.equal(paid.status, 'paid');
+  assert.equal(paid.totals.balance, 0);
+  await call('Alice', 'POST', `/clients/invoices/${first._id}/payments`, { amount: 1 }, 409);
+  await call('Alice', 'POST', `/clients/invoices/${first._id}/void`, undefined, 409);
+  assert.ok((await get('Alice', '/clients/invoices')).totals.paidThisYear >= sentTotal);
+  assert.equal((await get('Alice', `/clients/${one._id}`)).metrics.outstanding, 0);
+  // void then pay
+  await call('Alice', 'POST', `/clients/invoices/${second._id}/send`);
+  await call('Mia', 'POST', `/clients/invoices/${second._id}/void`, undefined, 403);
+  const voided = (await call('Alice', 'POST', `/clients/invoices/${second._id}/void`)).invoice;
+  assert.equal(voided.status, 'void');
+  await call('Alice', 'POST', `/clients/invoices/${second._id}/payments`, { amount: 1 }, 409);
+  assert.equal((await ClientInvoice.findById(second._id).lean()).payments.length, 0);
+  await call('Alice', 'POST', `/clients/invoices/${second._id}/void`, undefined, 409);
+  // two simultaneous payments cannot overpay
+  const third = (await call('Alice', 'POST', `/clients/${two._id}/invoices`, { items: [{ description: 'One', quantity: 1, unitPrice: 100 }] }, 201)).invoice;
+  assert.equal(third.number, `INV-${year}-0003`);
+  await call('Alice', 'POST', `/clients/invoices/${third._id}/send`);
+  const results = await Promise.all([1, 2, 3].map(() => raw('Alice', 'POST', `/clients/invoices/${third._id}/payments`, { amount: 60 })));
+  assert.ok(results.every((r) => [201, 422, 409].includes(r.status)));
+  assert.equal(results.filter((r) => r.status === 201).length, 1);
+  assert.equal((await ClientInvoice.findById(third._id).lean()).payments.length, 1);
+  // drafts can be deleted; numbers are never reused
+  const draft = (await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items }, 201)).invoice;
+  assert.equal(draft.number, `INV-${year}-0004`);
+  await call('Alice', 'DELETE', `/clients/invoices/${draft._id}`);
+  const next = (await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items }, 201)).invoice;
+  assert.equal(next.number, `INV-${year}-0005`);
+  await call('Outsider', 'GET', `/clients/invoices/${next._id}`, undefined, 404);
+  await get('Alice', '/clients/invoices?status=bogus', 422);
+  assert.ok((await get('Alice', `/clients/invoices?clientId=${one._id}&status=paid`)).items.every((i) => i.clientId === one._id && i.status === 'paid'));
+  const entries = (await get('Alice', `/clients/${one._id}/activity`)).items.filter((e) => e.kind === 'system');
+  assert.ok(entries.some((e) => e.body.includes(first.number) && e.body.includes('sent')));
+  assert.ok(entries.some((e) => e.body.includes(first.number) && e.body.includes('paid')));
+  // trashed client: invoices stay readable, marked trashed
+  await call('Alice', 'POST', `/clients/${one._id}/trash`);
+  const after = await get('Alice', '/clients/invoices');
+  assert.equal(after.items.find((i) => i._id === first._id).clientTrashed, true);
+  assert.equal((await get('Alice', `/clients/invoices/${first._id}`)).invoice.clientTrashed, true);
+  await call('Alice', 'POST', `/clients/${one._id}/invoices`, { items }, 404);
+  await call('Alice', 'POST', `/clients/invoices/${next._id}/send`, undefined, 404);
 });
