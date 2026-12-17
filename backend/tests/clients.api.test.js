@@ -508,7 +508,7 @@ test('import: dry run writes nothing, the real run imports valid rows only, dupl
   await call('Alice', 'POST', '/clients/import', { rows: Array.from({ length: 1001 }, (_, i) => ({ name: `N${i}` })) }, 422);
   const existing = await make('Alice', { name: 'Already Here', website: 'https://already.example.org' });
   const rows = [
-    { name: 'Imp One', email: 'one@imp.example.com', tags: 'a;b', owner: 'mia@clients.test', status: 'active', paymentTermsDays: '45' },
+    { name: 'Imp One', email: 'one@imp.example.com', tags: 'a;b', owner: 'mia@clients.test', status: ' Active ', paymentTermsDays: '45' },
     { name: '', email: 'blank@imp.example.com' },
     { name: 'Imp Bad Status', status: 'bogus' },
     { name: 'Imp Bad Owner', owner: 'nobody@clients.test' },
@@ -520,20 +520,21 @@ test('import: dry run writes nothing, the real run imports valid rows only, dupl
   ];
   const before = await Client.countDocuments({ tenantId: workspace._id });
   const dry = await call('Alice', 'POST', '/clients/import', { rows, dryRun: true });
-  assert.equal(dry.created, 2);
+  assert.equal(dry.created, 3);
+  assert.deepEqual(dry.ignoredColumns, ['unknownColumn']);
   assert.equal(await Client.countDocuments({ tenantId: workspace._id }), before);
-  assert.deepEqual(dry.errors.map((e) => e.row), [2, 3, 4, 7, 8]);
+  assert.deepEqual(dry.errors.map((e) => e.row), [2, 3, 4, 7]);
   assert.ok(dry.errors.every((e) => e.messages.length && e.messages.every((m) => !m.includes('"'))));
   assert.deepEqual(dry.duplicates, [{ row: 5, clientId: existing._id }, { row: 6, clientId: existing._id }]);
   const real = await call('Alice', 'POST', '/clients/import', { rows });
-  assert.equal(real.created, 2);
+  assert.equal(real.created, 3);
   assert.deepEqual(real.errors, dry.errors);
   const one = await Client.findOne({ tenantId: workspace._id, nameKey: 'imp one' }).lean();
   assert.equal(String(one.ownerId), accounts.Mia.id);
   assert.deepEqual(one.tags, ['a', 'b']);
   assert.equal(one.paymentTermsDays, 45);
   assert.equal(String((await Client.findOne({ tenantId: workspace._id, nameKey: 'imp three' }).lean()).ownerId), accounts.Alice.id);
-  assert.equal(await Client.countDocuments({ tenantId: workspace._id }), before + 2);
+  assert.equal(await Client.countDocuments({ tenantId: workspace._id }), before + 3);
   assert.ok(await AuditLog.exists({ action: 'client.imported', tenantId: workspace._id }));
   // importing again only reports duplicates
   const again = await call('Alice', 'POST', '/clients/import', { rows: [{ name: 'Imp One' }, { name: 'Imp Four' }] });
@@ -614,4 +615,20 @@ test('merge: the source’s primary carries over when the target has none', asyn
   await call('Admin', 'POST', `/clients/${a._id}/merge`, { intoId: b._id });
   const kept = await ClientContact.find({ clientId: b._id }).lean();
   assert.deepEqual(kept.filter((c) => c.isPrimary).map((c) => String(c._id)), [only._id]);
+});
+
+test('import: CSV strings are coerced (numbers, dates, enum case, bare domains, extra columns)', async () => {
+  await call('Admin', 'PUT', '/clients/fields', { fields: [{ key: 'seats', label: 'Seats', type: 'number' }, { key: 'since', label: 'Since', type: 'date' }] });
+  const rows = [
+    { name: 'Csv Co', 'custom.seats': ' 12 ', 'custom.since': ' 2026-03-01 ', Notes: 'x', status: 'Active', tier: 'KEY', website: 'csvco.com' },
+    { name: 'Csv Www', website: 'www.csvwww.com/about' },
+    { name: 'Csv Bad Seats', 'custom.seats': 'many' },
+  ];
+  const result = await call('Alice', 'POST', '/clients/import', { rows });
+  assert.equal(result.created, 2);
+  assert.deepEqual(result.ignoredColumns, ['Notes']);
+  assert.deepEqual(result.errors.map((e) => e.row), [3]);
+  const c = await Client.findOne({ tenantId: workspace._id, nameKey: 'csv co' }).lean();
+  assert.deepEqual([c.custom.seats, c.custom.since, c.status, c.tier, c.website], [12, '2026-03-01', 'active', 'key', 'https://csvco.com']);
+  assert.equal((await Client.findOne({ tenantId: workspace._id, nameKey: 'csv www' }).lean()).website, 'https://www.csvwww.com/about');
 });

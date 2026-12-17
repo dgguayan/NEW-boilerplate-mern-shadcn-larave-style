@@ -43,14 +43,27 @@ export async function putFields({ req, user, data }) {
 // ---- Import ----
 const CSV_KEYS = new Set(['name', 'legalName', 'status', 'tier', 'industry', 'source', 'website', 'email', 'phone', 'address', 'color', 'logoUrl', 'tags', 'description', 'currency', 'paymentTermsDays', 'taxId', 'custom', 'sentiment', 'owner']);
 
-function normalizeRow(raw) {
+const ENUM_KEYS = ['status', 'tier', 'source', 'sentiment'];
+const BARE_DOMAIN = /^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#]\S*)?$/i;
+
+// CSV cells are all strings: trim them, match enums case-insensitively, give bare domains a scheme,
+// and turn numeric strings into numbers for number fields. Unknown columns are collected, not fatal.
+function normalizeRow(raw, defs, ignored) {
   const row = {};
   const custom = {};
-  for (const [key, value] of Object.entries(raw)) {
+  const typeOf = new Map(defs.map((d) => [d.key, d.type]));
+  for (const [key, original] of Object.entries(raw)) {
+    const value = typeof original === 'string' ? original.trim() : original;
     if (value === '' || value === null || value === undefined) continue;
-    if (key.startsWith('custom.')) custom[key.slice(7)] = value;
-    else row[key] = value;
+    if (key.startsWith('custom.')) {
+      const name = key.slice(7);
+      const numeric = typeOf.get(name) === 'number' && typeof value === 'string' && Number.isFinite(Number(value));
+      custom[name] = numeric ? Number(value) : value;
+    } else if (key === 'custom' || CSV_KEYS.has(key)) row[key] = value;
+    else ignored.add(key);
   }
+  for (const key of ENUM_KEYS) if (typeof row[key] === 'string') row[key] = row[key].toLowerCase();
+  if (typeof row.website === 'string' && BARE_DOMAIN.test(row.website)) row.website = `https://${row.website}`;
   if (Object.keys(custom).length) row.custom = { ...(typeof row.custom === 'object' ? row.custom : {}), ...custom };
   if (typeof row.tags === 'string') row.tags = row.tags.split(/[;,]/).map((t) => t.trim()).filter(Boolean);
   return row;
@@ -70,16 +83,16 @@ export async function importClients({ req, user, data }) {
     : [];
   const ownerOf = new Map(members.map((m) => [String(m.email).toLowerCase(), m._id]));
 
+  const ignoredColumns = new Set();
   const errors = [];
   const duplicates = [];
   const docs = [];
   const seen = new Map();
   for (const [index, raw] of rows.entries()) {
     const row = index + 1;
-    const input = normalizeRow(raw);
-    const unknown = Object.keys(input).filter((k) => !CSV_KEYS.has(k));
+    const input = normalizeRow(raw, defs, ignoredColumns);
     const { value, error } = importRowSchema.validate(input, { abortEarly: false, convert: true });
-    const messages = [...unknown.map((k) => `Unknown column '${k}'`), ...(error ? error.details.map((d) => d.message.replace(/"/g, "'")) : [])];
+    const messages = error ? error.details.map((d) => d.message.replace(/"/g, "'")) : [];
     if (!value?.name || messages.length) { errors.push({ row, messages: messages.length ? messages : ['Name is required'] }); continue; }
     const { owner, ...fields } = value;
     let ownerId = user.userId;
@@ -118,7 +131,7 @@ export async function importClients({ req, user, data }) {
     });
   }
   errors.sort((a, b) => a.row - b.row);
-  return { created, errors, duplicates, dryRun: !!dryRun };
+  return { created, errors, duplicates, ignoredColumns: [...ignoredColumns], dryRun: !!dryRun };
 }
 
 // ---- Merge ----
