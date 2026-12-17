@@ -11,6 +11,7 @@ import * as clientsApi from "@/api/clients.api"
 import { errorMessage } from "@/api/clients.api"
 import { fieldClass, PageHeader } from "@/components/admin/shared"
 import { ClientForm } from "@/components/clients/ClientForm"
+import { ClientProfile } from "@/components/clients/ClientProfile"
 import {
   canEditClient, filterByView, formatDate, formatMoney, label, options, seesMoney, STATUSES, TIERS, viewPath, viewQuery,
 } from "@/components/clients/format"
@@ -20,7 +21,6 @@ import { DataTable } from "@/components/data-table/data-table"
 import { SelectFilter } from "@/components/data-table/filters"
 import { ConfirmDialog } from "@/components/documents/dialogs"
 import { Badge } from "@/components/ui/badge"
-import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -605,34 +605,6 @@ function ClientDirectory() {
       {bulk && <BulkDialog bulk={bulk} members={members} onClose={() => setBulk(null)} onDone={() => { bulk.clear(); reload() }} />}
       {saving && <SaveViewDialog query={savedQuery} onClose={() => setSaving(false)} onSaved={(saved) => setViews((all) => [...all, saved])} />}
       <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
-    </div>
-  )
-}
-
-/** Header only until the profile tabs are built. */
-function ClientProfile({ id }) {
-  const [state, setState] = useState({})
-  useEffect(() => {
-    clientsApi.getClient(id).then((res) => setState({ value: res.data.data })).catch((err) => setState({ error: errorMessage(err) }))
-  }, [id])
-  const client = state.value?.client
-  return (
-    <div className="flex w-full min-w-0 flex-col p-4">
-      <Breadcrumb className="mb-3">
-        <BreadcrumbList>
-          <BreadcrumbItem><BreadcrumbLink asChild><Link to="/clients">Clients</Link></BreadcrumbLink></BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem><BreadcrumbPage>{client?.name || "Client"}</BreadcrumbPage></BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-      {state.error && <ErrorNotice message={state.error} />}
-      {!state.value && !state.error && <Loading />}
-      {client && (
-        <PageHeader
-          title={<span className="flex flex-wrap items-center gap-2"><ClientAvatar client={client} className="size-8" /><span className="wrap-break-word">{client.name}</span><StatusBadge value={client.status} /></span>}
-          description={[client.industry, client.ownerName && `Owner ${client.ownerName}`].filter(Boolean).join(" · ") || "Client profile"}
-        />
-      )}
     </div>
   )
 }

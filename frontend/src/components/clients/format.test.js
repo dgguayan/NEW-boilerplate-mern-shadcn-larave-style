@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { canEditClient, filterByView, formatMoney, parseTags, seesMoney, viewPath, viewQuery } from "./format.js"
+import {
+  canEditClient, dueState, fieldKey, filterByView, formatMoney, fromDateInput, insertMention, mentionedIds, parseTags, revenueByMonth, seesMoney,
+  toDateInput, toDateTimeInput, viewPath, viewQuery,
+} from "./format.js"
 
 describe("formatMoney", () => {
   it("formats in the given currency", () => {
@@ -57,5 +60,50 @@ describe("parseTags", () => {
   it("trims and removes duplicates and blanks", () => {
     expect(parseTags(" a, b ,a,, ")).toEqual(["a", "b"])
     expect(parseTags("")).toEqual([])
+  })
+})
+
+describe("profile helpers", () => {
+  it("round-trips date inputs in local time", () => {
+    expect(fromDateInput("")).toBeNull()
+    expect(toDateInput(fromDateInput("2026-12-20"))).toBe("2026-12-20")
+    expect(toDateTimeInput(fromDateInput("2026-12-20T09:30"))).toBe("2026-12-20T09:30")
+    expect(toDateInput("nonsense")).toBe("")
+  })
+
+  it("classifies due dates", () => {
+    const now = new Date(2026, 11, 18, 12)
+    const at = (d) => new Date(2026, 11, d, 8).toISOString()
+    expect(dueState({ dueAt: at(17) }, now)).toBe("overdue")
+    expect(dueState({ dueAt: at(18) }, now)).toBe("today")
+    expect(dueState({ dueAt: at(19) }, now)).toBe("upcoming")
+    expect(dueState({ dueAt: at(17), doneAt: at(17) }, now)).toBe("none")
+    expect(dueState({}, now)).toBe("none")
+  })
+
+  it("sums payments by month and fills empty months", () => {
+    const invoices = [
+      { payments: [{ amount: 100.1, paidAt: "2026-12-02T10:00:00Z" }, { amount: 50, paidAt: "2026-12-20T10:00:00Z" }] },
+      { payments: [{ amount: 75, paidAt: "2026-10-05T10:00:00Z" }, { amount: 5, paidAt: "2019-01-01T00:00:00Z" }] },
+    ]
+    const rows = revenueByMonth(invoices, new Date("2026-12-18T00:00:00Z"), 4)
+    expect(rows.map((r) => r.month)).toEqual(["2026-09", "2026-10", "2026-11", "2026-12"])
+    expect(rows.map((r) => r.revenue)).toEqual([0, 75, 0, 150.1])
+    expect(revenueByMonth(null, new Date("2026-12-18T00:00:00Z"), 2).every((r) => r.revenue === 0)).toBe(true)
+  })
+
+  it("inserts and tracks mentions", () => {
+    expect(insertMention("", "Ada Lee")).toBe("@Ada Lee ")
+    expect(insertMention("Call went well", "Ada Lee")).toBe("Call went well @Ada Lee ")
+    const picked = [{ id: "1", name: "Ada Lee" }, { id: "2", name: "Bo" }]
+    expect(mentionedIds("Thanks @Ada Lee !", picked)).toEqual(["1"])
+    expect(mentionedIds("nobody", picked)).toEqual([])
+  })
+
+  it("makes custom field keys the server accepts", () => {
+    expect(fieldKey("Contract renewal")).toBe("contract_renewal")
+    expect(fieldKey("  2nd office! ")).toBe("nd_office")
+    expect(fieldKey("***")).toBe("")
+    expect(fieldKey("a".repeat(60))).toHaveLength(40)
   })
 })

@@ -21,3 +21,22 @@ export const listFields = () => api.get(`${base}/fields`)
 export const listMembers = () => api.get("/documents/members")
 
 export { errorMessage } from "./calendar.api.js"
+
+export const putFields = (fields) => api.put(`${base}/fields`, { fields })
+
+export const listContacts = (id, { archived = false } = {}) => api.get(`${base}/${id}/contacts`, { params: archived ? { archived: true } : undefined })
+export const addContact = (id, data) => api.post(`${base}/${id}/contacts`, data)
+export const updateContact = (id, itemId, data) => api.patch(`${base}/${id}/contacts/${itemId}`, data)
+export const deleteContact = (id, itemId) => api.delete(`${base}/${id}/contacts/${itemId}`)
+
+export const listActivity = (id, params) => api.get(`${base}/${id}/activity`, { params })
+export const addActivity = (id, data) => api.post(`${base}/${id}/activity`, data)
+export const updateActivity = (id, itemId, data) => api.patch(`${base}/${id}/activity/${itemId}`, data)
+export const deleteActivity = (id, itemId) => api.delete(`${base}/${id}/activity/${itemId}`)
+
+export const listTasks = (id, status) => api.get(`${base}/${id}/tasks`, { params: status ? { status } : undefined })
+export const addTask = (id, data) => api.post(`${base}/${id}/tasks`, data)
+export const updateTask = (id, itemId, data) => api.patch(`${base}/${id}/tasks/${itemId}`, data)
+export const deleteTask = (id, itemId) => api.delete(`${base}/${id}/tasks/${itemId}`)
+
+export const listClientInvoices = (id) => api.get(`${base}/${id}/invoices`)
