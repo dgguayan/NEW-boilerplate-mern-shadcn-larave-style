@@ -1,6 +1,6 @@
 import Joi from 'joi';
 import {
-  ACTIVITY_KINDS, CLIENT_SOURCES, CLIENT_STATUSES, CLIENT_TIERS, CONTACT_ROLES, DEAL_STAGE_LIST, INVOICE_STATUSES, PAYMENT_METHODS, SENTIMENTS,
+  ACTIVITY_KINDS, CLIENT_SOURCES, CLIENT_STATUSES, CLIENT_TIERS, CONTACT_ROLES, DEAL_STAGE_LIST, FIELD_TYPES, INVOICE_STATUSES, PAYMENT_METHODS, SENTIMENTS,
 } from '../models/Client.model.js';
 
 const id = Joi.string().hex().length(24);
@@ -154,3 +154,24 @@ export const paymentSchema = Joi.object({
   method: Joi.string().valid(...PAYMENT_METHODS),
   reference: text(120),
 });
+
+// ---- Custom fields, import, merge ----
+const fieldDefinition = Joi.object({
+  key: Joi.string().pattern(/^[a-z][a-z0-9_]{0,39}$/).required().messages({ 'string.pattern.base': "'key' must be lowercase letters, digits and underscores, starting with a letter" }),
+  label: Joi.string().trim().min(1).max(60).required(),
+  type: Joi.string().valid(...FIELD_TYPES).default('text'),
+  options: Joi.array().items(Joi.string().trim().min(1).max(60)).max(50).unique().default([]),
+}).custom((value, helpers) => (value.type === 'select' && !value.options.length ? helpers.message('Choose at least one option for a select field') : value));
+export const fieldsSchema = Joi.object({ fields: Joi.array().items(fieldDefinition).max(30).unique('key').required() });
+
+// One CSV row: a client without the people ids, plus the owner's email.
+export const importRowSchema = Joi.object({
+  name: Joi.string().trim().min(1).max(120).required(),
+  ...fields,
+  owner: Joi.string().trim().max(160),
+}).fork(['ownerId', 'teamId', 'lastContactAt'], (s) => s.forbidden());
+export const importSchema = Joi.object({
+  rows: Joi.array().items(Joi.object().unknown(true)).min(1).max(1000).required(),
+  dryRun: Joi.boolean().default(false),
+});
+export const mergeSchema = Joi.object({ intoId: id.required() });

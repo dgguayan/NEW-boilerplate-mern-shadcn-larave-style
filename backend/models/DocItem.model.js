@@ -70,6 +70,7 @@ const docItemSchema = new mongoose.Schema(
     hasThumbnail: { type: Boolean, default: false },
     derivedVersion: { type: Number }, // the version the page count, preview and search text were read from
 
+    clientIds: { type: [ObjectId], ref: 'Client', default: [] },
     demo: { type: Boolean, default: false }, // sample content from the seed script
     updatedBy: { type: ObjectId, ref: 'User' },
 

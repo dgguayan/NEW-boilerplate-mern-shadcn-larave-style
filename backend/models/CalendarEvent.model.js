@@ -96,6 +96,7 @@ const eventSchema = new mongoose.Schema(
 
     tenantId: { type: ObjectId, ref: 'Tenant', required: true, index: true },
     teamId: { type: ObjectId, ref: 'Team', default: null },
+    clientId: { type: ObjectId, ref: 'Client', default: null },
     createdBy: { type: ObjectId, ref: 'User', required: true },
     updatedBy: { type: ObjectId, ref: 'User' },
     deleted: { type: Boolean, default: false, index: true },

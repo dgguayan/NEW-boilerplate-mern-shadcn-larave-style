@@ -1,5 +1,6 @@
 import * as directory from '../services/clients/directory.js';
 import * as people from '../services/clients/people.js';
+import * as admin from '../services/clients/admin.js';
 import * as sales from '../services/clients/sales.js';
 import { activityQuery, contactQuery, dealQuery, invoiceQuery, listQuery, taskQuery } from '../validators/clients.validators.js';
 import * as apiResponse from '../utils/apiResponse.js';
@@ -84,3 +85,8 @@ export const deleteInvoice = handle(async (req, res) => ok(res, await sales.dele
 export const sendInvoice = handle(async (req, res) => ok(res, await sales.sendInvoice({ ...sale(req), invoiceId: req.params.invoiceId })));
 export const voidInvoice = handle(async (req, res) => ok(res, await sales.voidInvoice({ ...sale(req), invoiceId: req.params.invoiceId })));
 export const addPayment = handle(async (req, res) => apiResponse.created(res, await sales.recordPayment({ ...sale(req), invoiceId: req.params.invoiceId, data: req.body })));
+
+export const fields = handle(async (req, res) => ok(res, await admin.listFields({ user: req.user })));
+export const putFields = handle(async (req, res) => ok(res, await admin.putFields({ req, user: req.user, data: req.body })));
+export const importClients = handle(async (req, res) => ok(res, await admin.importClients({ req, user: req.user, data: req.body })));
+export const merge = handle(async (req, res) => ok(res, await admin.mergeClients({ req, user: req.user, id: req.params.id, intoId: req.body.intoId })));

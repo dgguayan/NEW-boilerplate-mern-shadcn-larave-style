@@ -6,6 +6,7 @@ import { notify, quietly } from '../notification.service.js';
 import { audit } from '../../utils/audit.js';
 import { invoiceTotals } from './money.js';
 import { healthScore } from './health.js';
+import { checkCustom, definitions, visibleCustom } from './fields.js';
 import { canCreate, canEdit, loadClient, seesMoney, stripHealth, stripMoney } from './access.js';
 
 export const TRASH_DAYS = 30;
@@ -15,12 +16,12 @@ const fail = (message, status, details) => Object.assign(new Error(message), { s
 const oid = (value) => new mongoose.Types.ObjectId(String(value));
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const domainOf = (website) => {
+export const domainOf = (website) => {
   const host = String(website || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').split(/[/?#:]/)[0].replace(/^www\./, '');
   return host.includes('.') ? host : '';
 };
 // "Initech, Inc." and "initech" are the same company for duplicate detection.
-const looseKey = (name) => clientNameKey(name).replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+(inc|llc|ltd|corp|co|gmbh|plc|company|corporation)$/u, '').replace(/\s+/g, '');
+export const looseKey = (name) => clientNameKey(name).replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+(inc|llc|ltd|corp|co|gmbh|plc|company|corporation)$/u, '').replace(/\s+/g, '');
 
 const summary = (c) => ({ _id: c._id, name: c.name, website: c.website, status: c.status });
 
@@ -102,6 +103,7 @@ export async function listClients({ user, query = {} }) {
     names(Team, clients.map((c) => c.teamId), 'name'),
   ]);
   const prefOf = new Map(prefs.map((p) => [String(p.clientId), p]));
+  const defs = await definitions(user.tenantId);
   let outstanding = 0;
   const items = clients.map((c) => {
     const m = measured.get(String(c._id));
@@ -109,6 +111,7 @@ export async function listClients({ user, query = {} }) {
     const pref = prefOf.get(String(c._id));
     return stripMoney(user, {
       ...c,
+      custom: visibleCustom(defs, c.custom),
       ownerName: owners.get(String(c.ownerId)) || null,
       teamName: teams.get(String(c.teamId)) || null,
       health: stripHealth(user, m.health),
@@ -131,6 +134,7 @@ export async function listClients({ user, query = {} }) {
 export async function getClient({ user, id }) {
   const doc = await loadClient(user, id);
   const client = doc.toObject();
+  client.custom = visibleCustom(await definitions(user.tenantId), client.custom);
   const [measured, pref, contacts, owner, team] = await Promise.all([
     measure(user.tenantId, [client]),
     ClientPref.findOne({ tenantId: user.tenantId, userId: user.userId, clientId: client._id }).lean(),
@@ -173,6 +177,7 @@ const log = (req, verb, client, summaryText) => audit(req, {
 export async function createClient({ req, user, data }) {
   const { force, ...fields } = data;
   await checkPeople(user, fields);
+  if (fields.custom) fields.custom = checkCustom(await definitions(user.tenantId), fields.custom).set;
   const { exact, duplicates } = await findDuplicates(user.tenantId, fields);
   if (exact || (duplicates.length && !force)) {
     throw fail(exact ? `A client named “${fields.name}” already exists` : 'This looks like a client you already have', 409, { duplicates });
@@ -193,16 +198,25 @@ export async function updateClient({ req, user, id, data }) {
   if (!canEdit(user, client)) throw fail('Only the client’s owner or an administrator can edit it', 403);
   await checkPeople(user, data);
   const previousOwner = client.ownerId && String(client.ownerId);
-  const changes = { ...data, updatedBy: user.userId };
+  const { custom, ...rest } = data;
+  const changes = { ...rest, updatedBy: user.userId };
+  const defs = await definitions(user.tenantId);
+  const unset = {};
+  if (custom) {
+    const checked = checkCustom(defs, custom);
+    for (const [key, value] of Object.entries(checked.set)) changes[`custom.${key}`] = value;
+    for (const key of checked.unset) unset[`custom.${key}`] = '';
+  }
   if (data.name !== undefined) {
     const { exact } = await findDuplicates(user.tenantId, { name: data.name }, client._id);
     if (exact) throw fail(`A client named “${data.name}” already exists`, 409);
     changes.nameKey = clientNameKey(data.name);
   }
   try {
-    await Client.updateOne({ _id: client._id, tenantId: user.tenantId }, { $set: changes }, { runValidators: true });
+    await Client.updateOne({ _id: client._id, tenantId: user.tenantId }, { $set: changes, ...(Object.keys(unset).length && { $unset: unset }) }, { runValidators: true });
   } catch (err) { onDuplicateKey(err); }
   const fresh = await Client.findOne({ _id: client._id, tenantId: user.tenantId }).lean();
+  fresh.custom = visibleCustom(defs, fresh.custom);
   if (data.ownerId && String(data.ownerId) !== previousOwner) await notifyOwner(user, fresh, data.ownerId);
   log(req, 'updated', fresh, `Updated client “${fresh.name}” (${Object.keys(data).join(', ')})`);
   return { client: fresh };

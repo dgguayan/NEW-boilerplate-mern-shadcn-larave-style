@@ -6,7 +6,7 @@ import tenantMiddleware from '../middlewares/tenant.middleware.js';
 import requireRole from '../middlewares/role.middleware.js';
 import validate from '../middlewares/validate.middleware.js';
 import {
-  activitySchema, activityUpdateSchema, bulkSchema, contactSchema, contactUpdateSchema, createSchema, prefsSchema,
+  activitySchema, activityUpdateSchema, bulkSchema, contactSchema, contactUpdateSchema, createSchema, fieldsSchema, importSchema, mergeSchema, prefsSchema,
   dealSchema, dealUpdateSchema, invoiceSchema, invoiceUpdateSchema, paymentSchema, taskSchema, taskUpdateSchema, updateSchema, viewSchema,
 } from '../validators/clients.validators.js';
 
@@ -29,6 +29,10 @@ router.get('/', controller.list);
 router.post('/', requireRole('manager', 'admin', 'superadmin'), validate(createSchema), controller.create);
 router.post('/bulk', validate(bulkSchema), controller.bulk);
 
+router.get('/fields', controller.fields);
+router.put('/fields', requireRole('admin', 'superadmin'), validate(fieldsSchema), controller.putFields);
+router.post('/import', requireRole('manager', 'admin', 'superadmin'), validate(importSchema), controller.importClients);
+
 router.get('/views', controller.views);
 router.post('/views', validate(viewSchema), controller.createView);
 router.delete('/views/:viewId', controller.deleteView);
@@ -50,6 +54,7 @@ router.post('/invoices/:invoiceId/payments', validate(paymentSchema), controller
 router.get('/:id', controller.get);
 router.patch('/:id', validate(updateSchema), controller.update);
 router.delete('/:id', requireRole('admin', 'superadmin'), controller.purge);
+router.post('/:id/merge', requireRole('admin', 'superadmin'), validate(mergeSchema), controller.merge);
 router.post('/:id/trash', controller.trash);
 router.post('/:id/restore', controller.restore);
 router.patch('/:id/prefs', validate(prefsSchema), controller.prefs);

@@ -48,6 +48,8 @@ app.use('/api/documents', express.json({ limit: '600kb' }));
 app.use('/api/messaging', express.json({ limit: '64kb' }));
 // Team policy changes can include several custom roles and permission overrides.
 app.use('/api/teams', express.json({ limit: '48kb' }));
+// A CSV import sends up to 1,000 client rows in one request.
+app.use('/api/clients/import', express.json({ limit: '1mb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());

@@ -11,6 +11,7 @@ const projectSchema = new mongoose.Schema(
     },
     code: { type: String, trim: true, maxlength: 40 },
     client: { type: String, trim: true, maxlength: 120 },
+    clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', default: null },
     category: {
       type: String,
       enum: ['development', 'design', 'marketing', 'infrastructure', 'research'],

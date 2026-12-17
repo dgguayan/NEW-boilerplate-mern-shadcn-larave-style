@@ -10,9 +10,11 @@ const { default: app } = await import('../app.js');
 const { default: Tenant } = await import('../models/Tenant.model.js');
 const { default: User } = await import('../models/User.model.js');
 const { default: Project } = await import('../models/Project.model.js');
+const { default: DocItem } = await import('../models/DocItem.model.js');
+const { default: CalendarEvent } = await import('../models/CalendarEvent.model.js');
 const { default: Notification } = await import('../models/Notification.model.js');
 const { default: AuditLog } = await import('../models/AuditLog.model.js');
-const { clientModels, Client, ClientInvoice } = await import('../models/Client.model.js');
+const { clientModels, Client, ClientInvoice, ClientContact, ClientPref } = await import('../models/Client.model.js');
 const { signAccessToken } = await import('../utils/jwt.js');
 
 const accounts = {};
@@ -462,4 +464,154 @@ test('invoices: payments are stored verbatim and a partly paid invoice can’t b
   const deal = (await call('Alice', 'POST', `/clients/${client._id}/deals`, { title: 'Gone', stage: 'lost', lostReason: 'Budget' }, 201)).deal;
   await call('Alice', 'PATCH', `/clients/deals/${deal._id}`, { lostReason: '' }, 422);
   assert.equal((await call('Alice', 'PATCH', `/clients/deals/${deal._id}`, { lostReason: 'Timing' })).deal.lostReason, 'Timing');
+});
+
+test('custom fields: admins define them, values are validated by type on PATCH and unknown keys are refused', async () => {
+  await call('Alice', 'PUT', '/clients/fields', { fields: [] }, 403);
+  await call('Admin', 'PUT', '/clients/fields', { fields: [{ key: 'bad key', label: 'Bad' }] }, 422);
+  await call('Admin', 'PUT', '/clients/fields', { fields: [{ key: 'tier_x', label: 'Tier', type: 'select' }] }, 422);
+  await call('Admin', 'PUT', '/clients/fields', { fields: [{ key: 'a', label: 'A' }, { key: 'a', label: 'B' }] }, 422);
+  await call('Admin', 'PUT', '/clients/fields', { fields: Array.from({ length: 31 }, (_, i) => ({ key: `f${i}`, label: `F${i}` })) }, 422);
+  const set = await call('Admin', 'PUT', '/clients/fields', { fields: [
+    { key: 'region', label: 'Region', type: 'select', options: ['emea', 'apac'] },
+    { key: 'seats', label: 'Seats', type: 'number' },
+    { key: 'renewal', label: 'Renewal', type: 'date' },
+    { key: 'portal', label: 'Portal', type: 'url' },
+    { key: 'notes', label: 'Notes' },
+  ] });
+  assert.deepEqual(set.fields.map((f) => f.key), ['region', 'seats', 'renewal', 'portal', 'notes']);
+  assert.equal((await get('Bob', '/clients/fields')).fields.length, 5);
+  await get('Outsider', '/clients/fields').then((d) => assert.equal(d.fields.length, 0));
+  const client = await make('Alice', { name: 'Customised' });
+  const patch = (custom, status = 200) => call('Alice', 'PATCH', `/clients/${client._id}`, { custom }, status);
+  await patch({ region: 'mars' }, 422);
+  await patch({ seats: '12' }, 422);
+  await patch({ seats: true }, 422);
+  await patch({ renewal: 'tomorrow' }, 422);
+  await patch({ portal: 'javascript:alert(1)' }, 422);
+  await patch({ notes: 'x'.repeat(501) }, 422);
+  await patch({ nope: 'x' }, 422);
+  const ok = await patch({ region: 'emea', seats: 12, renewal: '2027-01-31', portal: 'https://portal.example.com', notes: 'Hi' });
+  assert.deepEqual(ok.client.custom, { region: 'emea', seats: 12, renewal: '2027-01-31', portal: 'https://portal.example.com', notes: 'Hi' });
+  assert.equal((await patch({ notes: '' })).client.custom.notes, undefined);
+  assert.equal((await patch({ seats: 13 })).client.custom.region, 'emea');
+  // removing a definition hides, but keeps, stored values
+  await call('Admin', 'PUT', '/clients/fields', { fields: [{ key: 'seats', label: 'Seats', type: 'number' }] });
+  assert.deepEqual((await get('Alice', `/clients/${client._id}`)).client.custom, { seats: 13 });
+  assert.equal((await Client.findById(client._id).lean()).custom.region, 'emea');
+  await patch({ region: 'emea' }, 422);
+});
+
+test('import: dry run writes nothing, the real run imports valid rows only, duplicates are skipped, 1,000 rows work', async () => {
+  await call('Bob', 'POST', '/clients/import', { rows: [{ name: 'X' }] }, 403);
+  await call('Alice', 'POST', '/clients/import', { rows: [] }, 422);
+  await call('Alice', 'POST', '/clients/import', { rows: Array.from({ length: 1001 }, (_, i) => ({ name: `N${i}` })) }, 422);
+  const existing = await make('Alice', { name: 'Already Here', website: 'https://already.example.org' });
+  const rows = [
+    { name: 'Imp One', email: 'one@imp.example.com', tags: 'a;b', owner: 'mia@clients.test', status: 'active', paymentTermsDays: '45' },
+    { name: '', email: 'blank@imp.example.com' },
+    { name: 'Imp Bad Status', status: 'bogus' },
+    { name: 'Imp Bad Owner', owner: 'nobody@clients.test' },
+    { name: 'already here, inc.' },
+    { name: 'Other Name', website: 'https://www.already.example.org/x' },
+    { name: 'Imp One' },
+    { name: 'Imp Two', unknownColumn: 'x' },
+    { name: 'Imp Three', website: 'https://three.imp.test' },
+  ];
+  const before = await Client.countDocuments({ tenantId: workspace._id });
+  const dry = await call('Alice', 'POST', '/clients/import', { rows, dryRun: true });
+  assert.equal(dry.created, 2);
+  assert.equal(await Client.countDocuments({ tenantId: workspace._id }), before);
+  assert.deepEqual(dry.errors.map((e) => e.row), [2, 3, 4, 7, 8]);
+  assert.ok(dry.errors.every((e) => e.messages.length && e.messages.every((m) => !m.includes('"'))));
+  assert.deepEqual(dry.duplicates, [{ row: 5, clientId: existing._id }, { row: 6, clientId: existing._id }]);
+  const real = await call('Alice', 'POST', '/clients/import', { rows });
+  assert.equal(real.created, 2);
+  assert.deepEqual(real.errors, dry.errors);
+  const one = await Client.findOne({ tenantId: workspace._id, nameKey: 'imp one' }).lean();
+  assert.equal(String(one.ownerId), accounts.Mia.id);
+  assert.deepEqual(one.tags, ['a', 'b']);
+  assert.equal(one.paymentTermsDays, 45);
+  assert.equal(String((await Client.findOne({ tenantId: workspace._id, nameKey: 'imp three' }).lean()).ownerId), accounts.Alice.id);
+  assert.equal(await Client.countDocuments({ tenantId: workspace._id }), before + 2);
+  assert.ok(await AuditLog.exists({ action: 'client.imported', tenantId: workspace._id }));
+  // importing again only reports duplicates
+  const again = await call('Alice', 'POST', '/clients/import', { rows: [{ name: 'Imp One' }, { name: 'Imp Four' }] });
+  assert.equal(again.created, 1);
+  assert.equal(again.duplicates.length, 1);
+  // 1,000 rows, some invalid
+  const big = Array.from({ length: 1000 }, (_, i) => (i % 100 === 0 ? { name: `Bulk ${i}`, email: 'not-an-email' } : { name: `Bulk ${i}`, 'custom.seats': '' }));
+  const beforeBig = await Client.countDocuments({ tenantId: workspace._id });
+  const result = await call('Alice', 'POST', '/clients/import', { rows: big });
+  assert.equal(result.created, 990);
+  assert.equal(result.errors.length, 10);
+  assert.equal(result.errors[0].row, 1);
+  assert.equal(await Client.countDocuments({ tenantId: workspace._id }), beforeBig + 990);
+});
+
+test('merge: one primary (the target’s), tags unioned, children and links relinked, source gone', async () => {
+  const a = await make('Admin', { name: 'Merge A', tags: ['x', 'shared'], industry: 'Retail', phone: '555', website: 'https://merge-a.test', address: { city: 'Oslo' } });
+  const b = await make('Admin', { name: 'Merge B', tags: ['shared', 'y'], address: { country: 'Norway' } });
+  await call('Admin', 'PUT', '/clients/fields', { fields: [{ key: 'seats', label: 'Seats', type: 'number' }] });
+  await call('Admin', 'PATCH', `/clients/${a._id}`, { custom: { seats: 5 } });
+  const contact = async (client, name, isPrimary) => (await call('Admin', 'POST', `/clients/${client._id}/contacts`, { name, isPrimary }, 201)).contact;
+  const aPrimary = await contact(a, 'A Primary', true);
+  const aOther = await contact(a, 'A Other');
+  const bPrimary = await contact(b, 'B Primary', true);
+  await call('Admin', 'POST', `/clients/${a._id}/deals`, { title: 'A deal', value: 10 }, 201);
+  const invoice = (await call('Admin', 'POST', `/clients/${a._id}/invoices`, { items: [{ description: 'W', quantity: 1, unitPrice: 5 }] }, 201)).invoice;
+  await call('Admin', 'POST', `/clients/${a._id}/activity`, { body: 'Called' }, 201);
+  await call('Admin', 'POST', `/clients/${a._id}/tasks`, { title: 'Follow up' }, 201);
+  await call('Admin', 'PATCH', `/clients/${a._id}/prefs`, { starred: true });
+  await call('Admin', 'PATCH', `/clients/${b._id}/prefs`, { pinned: true });
+  const project = await Project.create({ title: 'P', tenantId: workspace._id, client: 'Merge A', clientId: a._id, createdBy: accounts.Admin.id, owner: accounts.Admin.id });
+  const event = await CalendarEvent.create({ title: 'E', slug: 'e-merge', start: new Date(), end: new Date(), tenantId: workspace._id, createdBy: accounts.Admin.id, clientId: a._id });
+  const doc = await DocItem.create({ tenantId: workspace._id, kind: 'folder', name: 'D', clientIds: [a._id, b._id] });
+  const doc2 = await DocItem.create({ tenantId: workspace._id, kind: 'folder', name: 'D2', clientIds: [a._id] });
+
+  await call('Alice', 'POST', `/clients/${a._id}/merge`, { intoId: b._id }, 403);
+  await call('Admin', 'POST', `/clients/${a._id}/merge`, { intoId: a._id }, 422);
+  await call('Admin', 'POST', `/clients/${a._id}/merge`, { intoId: 'nope' }, 422);
+  await call('Admin', 'POST', `/clients/${a._id}/merge`, { intoId: accounts.Admin.id }, 404);
+  await call('Outsider', 'POST', `/clients/${a._id}/merge`, { intoId: b._id }, 404);
+
+  const merged = await call('Admin', 'POST', `/clients/${a._id}/merge`, { intoId: b._id });
+  assert.equal(merged.client._id, b._id);
+  await get('Admin', `/clients/${a._id}`, 404);
+  assert.equal(await Client.countDocuments({ _id: a._id }), 0);
+  const target = (await get('Admin', `/clients/${b._id}`)).client;
+  assert.deepEqual([...target.tags].sort(), ['shared', 'x', 'y']);
+  assert.equal(target.industry, 'Retail');
+  assert.equal(target.website, 'https://merge-a.test');
+  assert.deepEqual(target.address, { city: 'Oslo', country: 'Norway' });
+  assert.equal(target.custom.seats, 5);
+  const contacts = (await get('Admin', `/clients/${b._id}/contacts`)).items;
+  assert.equal(contacts.length, 3);
+  assert.deepEqual(contacts.filter((c) => c.isPrimary).map((c) => c._id), [bPrimary._id]);
+  assert.ok([aPrimary, aOther].every((c) => contacts.some((m) => m._id === c._id)));
+  assert.equal((await get('Admin', `/clients/${b._id}/deals`)).items.length, 1);
+  assert.equal((await get('Admin', `/clients/${b._id}/invoices`)).items.find((i) => i._id === invoice._id).clientId, b._id);
+  const timeline = (await get('Admin', `/clients/${b._id}/activity`)).items;
+  assert.ok(timeline.some((e) => e.body === 'Called'));
+  assert.ok(timeline.some((e) => e.kind === 'system' && e.body.includes('Merge A')));
+  assert.equal((await get('Admin', `/clients/${b._id}/tasks`)).items.length, 1);
+  const pref = await ClientPref.findOne({ clientId: b._id, userId: accounts.Admin.id }).lean();
+  assert.deepEqual([pref.starred, pref.pinned], [true, true]);
+  assert.equal(await ClientPref.countDocuments({ clientId: a._id }), 0);
+  const p = await Project.findById(project._id).lean();
+  assert.equal(String(p.clientId), b._id);
+  assert.equal(p.client, 'Merge B');
+  assert.equal(String((await CalendarEvent.findById(event._id).lean()).clientId), b._id);
+  assert.deepEqual((await DocItem.findById(doc._id).lean()).clientIds.map(String), [b._id]);
+  assert.deepEqual((await DocItem.findById(doc2._id).lean()).clientIds.map(String), [b._id]);
+  assert.ok(await AuditLog.exists({ action: 'client.merged', tenantId: workspace._id }));
+});
+
+test('merge: the source’s primary carries over when the target has none', async () => {
+  const a = await make('Admin', { name: 'Primary From A' });
+  const b = await make('Admin', { name: 'No Contacts B' });
+  const only = (await call('Admin', 'POST', `/clients/${a._id}/contacts`, { name: 'Solo' }, 201)).contact;
+  await call('Admin', 'POST', `/clients/${a._id}/merge`, { intoId: b._id });
+  const kept = await ClientContact.find({ clientId: b._id }).lean();
+  assert.deepEqual(kept.filter((c) => c.isPrimary).map((c) => String(c._id)), [only._id]);
 });
