@@ -51,6 +51,8 @@ export const revokeLink = (id, linkId) => api.delete(`${base}/${id}/links/${link
 export const usedIn = (id) => api.get(`${base}/${id}/used-in`);
 export const linkProject = (id, projectId) => api.put(`${base}/${id}/projects/${projectId}`);
 export const unlinkProject = (id, projectId) => api.delete(`${base}/${id}/projects/${projectId}`);
+export const linkClient = (id, clientId) => api.put(`${base}/${id}/clients/${clientId}`);
+export const unlinkClient = (id, clientId) => api.delete(`${base}/${id}/clients/${clientId}`);
 export const forProject = (projectId) => api.get(`${base}/for-project/${projectId}`);
 
 // A link for anyone: no sign-in, so not through the app's client (which sends a 401 to the login page).

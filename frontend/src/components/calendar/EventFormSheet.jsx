@@ -4,6 +4,7 @@ import { FileText, LoaderCircle, Plus, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
 
 import * as calendarApi from "@/api/calendar.api"
+import { listClients } from "@/api/clients.api"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -64,6 +65,7 @@ function initialValues({ mode, prefill = {}, event, occurrence, prefs }) {
     recurrence: occurrence?.isOverride ? null : e.recurrence || null,
     exdates: e.exdates || [],
     categoryId: e.categoryId ? String(e.categoryId) : prefill.categoryId || "",
+    clientId: e.clientId ? String(e.clientId) : "",
     useCustomColor: Boolean(e.color),
     color: e.color || CATEGORY_COLORS[0],
     status: e.status || "published",
@@ -132,6 +134,7 @@ function toPayload(values) {
     recurrence: values.recurrence,
     exdates: values.recurrence ? values.exdates : [],
     categoryId: values.categoryId || null,
+    clientId: values.clientId || null,
     color: values.useCustomColor ? values.color : null,
     status: values.status,
     visibility: values.visibility,
@@ -188,6 +191,7 @@ export function EventFormSheet() {
   const [loadError, setLoadError] = useState(null)
   const [conflicts, setConflicts] = useState([])
   const [pickingDocs, setPickingDocs] = useState(false)
+  const [clients, setClients] = useState(null)
   const titleRef = useRef(null)
 
   useEffect(() => {
@@ -217,6 +221,18 @@ export function EventFormSheet() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form])
+
+  // The optional client link: the list is read once per opening; if it can't be read, the select shows only the current client.
+  useEffect(() => {
+    if (!open) return undefined
+    let live = true
+    listClients()
+      .then((res) => live && setClients(res.data.data.items))
+      .catch(() => live && setClients([]))
+    return () => {
+      live = false
+    }
+  }, [open])
 
   const set = (patch) => setValues((v) => ({ ...v, ...patch }))
   const setNested = (key, patch) => setValues((v) => ({ ...v, [key]: { ...v[key], ...patch } }))
@@ -403,6 +419,17 @@ export function EventFormSheet() {
                   )}
                 </div>
               </div>
+              <Field id="clientId" label="Client" hint="Shows on the client’s profile under Events.">
+                <select id="clientId" className={fieldClass} value={values.clientId} onChange={(e) => set({ clientId: e.target.value })}>
+                  <option value="">{clients ? "No client" : "Loading clients…"}</option>
+                  {values.clientId && !(clients || []).some((c) => c._id === values.clientId) && <option value={values.clientId}>Linked client</option>}
+                  {(clients || []).map((c) => (
+                    <option key={c._id} value={c._id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
             </Section>
 
             <Section title="When">

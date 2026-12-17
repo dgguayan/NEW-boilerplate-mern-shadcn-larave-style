@@ -3,7 +3,7 @@ import { createColumnHelper } from "@tanstack/react-table"
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   ArchiveRestore, Bookmark, BookmarkPlus, Briefcase, HeartPulse, LayoutGrid, List, LoaderCircle, MoreHorizontal, Pencil, Pin, PinOff,
-  Plus, Receipt, Star, StarOff, Tag, Trash2, UserPlus, Users, UsersRound,
+  Plus, Receipt, Star, StarOff, Tag, Trash2, Upload, UserPlus, Users, UsersRound,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -12,6 +12,7 @@ import { errorMessage } from "@/api/clients.api"
 import { fieldClass, PageHeader } from "@/components/admin/shared"
 import { ClientForm } from "@/components/clients/ClientForm"
 import { ClientProfile } from "@/components/clients/ClientProfile"
+import { ImportDialog } from "@/components/clients/ImportDialog"
 import {
   canEditClient, filterByView, formatDate, formatMoney, label, options, seesMoney, STATUSES, TIERS, viewPath, viewQuery,
 } from "@/components/clients/format"
@@ -394,6 +395,7 @@ function ClientDirectory() {
   const [error, setError] = useState(null)
   const [form, setForm] = useState(null)
   const [bulk, setBulk] = useState(null)
+  const [importing, setImporting] = useState(false)
   const [confirm, setConfirm] = useState(null)
   const [saving, setSaving] = useState(false)
   const [views, setViews] = useState([])
@@ -543,6 +545,7 @@ function ClientDirectory() {
       <PageHeader title="Clients" description="Keep every client, contact, deal, and invoice in one place.">
         {money && linkButton("/clients/pipeline", <><Briefcase data-icon="inline-start" /> Pipeline</>)}
         {money && linkButton("/clients/invoices", <><Receipt data-icon="inline-start" /> Invoices</>)}
+        {totals?.canCreate && <Button variant="outline" onClick={() => setImporting(true)}><Upload data-icon="inline-start" /> Import</Button>}
         {totals?.canCreate && <Button onClick={() => setForm(true)}><Plus data-icon="inline-start" /> New client</Button>}
       </PageHeader>
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -602,6 +605,7 @@ function ClientDirectory() {
         <ClientForm client={form === true ? null : form} fields={fieldDefs} members={members} onClose={() => setForm(null)}
           onSaved={(saved) => (form === true ? navigate(`/clients/${saved._id}`) : reload())} />
       )}
+      {importing && <ImportDialog fields={fieldDefs} onClose={() => setImporting(false)} onDone={reload} />}
       {bulk && <BulkDialog bulk={bulk} members={members} onClose={() => setBulk(null)} onDone={() => { bulk.clear(); reload() }} />}
       {saving && <SaveViewDialog query={savedQuery} onClose={() => setSaving(false)} onSaved={(saved) => setViews((all) => [...all, saved])} />}
       <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />

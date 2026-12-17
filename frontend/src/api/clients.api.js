@@ -54,3 +54,10 @@ export const deleteInvoice = (invoiceId) => api.delete(`${base}/invoices/${invoi
 export const sendInvoice = (invoiceId) => api.post(`${base}/invoices/${invoiceId}/send`)
 export const voidInvoice = (invoiceId) => api.post(`${base}/invoices/${invoiceId}/void`)
 export const addPayment = (invoiceId, data) => api.post(`${base}/invoices/${invoiceId}/payments`, data)
+
+export const listClientProjects = (id) => api.get(`${base}/${id}/projects`)
+export const listClientDocuments = (id) => api.get(`${base}/${id}/documents`)
+export const listClientEvents = (id) => api.get(`${base}/${id}/events`)
+
+export const importClients = (rows, dryRun) => api.post(`${base}/import`, { rows, dryRun }, { timeout: 120000 })
+export const mergeClient = (id, intoId) => api.post(`${base}/${id}/merge`, { intoId })
