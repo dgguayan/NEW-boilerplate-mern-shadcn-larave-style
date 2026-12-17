@@ -40,3 +40,17 @@ export const updateTask = (id, itemId, data) => api.patch(`${base}/${id}/tasks/$
 export const deleteTask = (id, itemId) => api.delete(`${base}/${id}/tasks/${itemId}`)
 
 export const listClientInvoices = (id) => api.get(`${base}/${id}/invoices`)
+
+export const dealBoard = (params, signal) => api.get(`${base}/deals`, { params, signal })
+export const listClientDeals = (id) => api.get(`${base}/${id}/deals`)
+export const addDeal = (id, data) => api.post(`${base}/${id}/deals`, data)
+export const updateDeal = (dealId, data) => api.patch(`${base}/deals/${dealId}`, data)
+export const deleteDeal = (dealId) => api.delete(`${base}/deals/${dealId}`)
+
+export const listInvoices = (params, signal) => api.get(`${base}/invoices`, { params, signal })
+export const addInvoice = (id, data) => api.post(`${base}/${id}/invoices`, data)
+export const updateInvoice = (invoiceId, data) => api.patch(`${base}/invoices/${invoiceId}`, data)
+export const deleteInvoice = (invoiceId) => api.delete(`${base}/invoices/${invoiceId}`)
+export const sendInvoice = (invoiceId) => api.post(`${base}/invoices/${invoiceId}/send`)
+export const voidInvoice = (invoiceId) => api.post(`${base}/invoices/${invoiceId}/void`)
+export const addPayment = (invoiceId, data) => api.post(`${base}/invoices/${invoiceId}/payments`, data)

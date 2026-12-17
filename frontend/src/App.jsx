@@ -51,6 +51,8 @@ const UserManagementPage = lazy(() => import("./pages/UserManagement.jsx"))
 const RolesPermissionsPage = lazy(() => import("./pages/RolesPermissions.jsx"))
 const LogsPage = lazy(() => import("./pages/Logs.jsx"))
 const ClientsPage = lazy(() => import("./pages/Clients.jsx"))
+const ClientPipelinePage = lazy(() => import("./pages/ClientPipeline.jsx"))
+const ClientInvoicesPage = lazy(() => import("./pages/ClientInvoices.jsx"))
 const TeamsPage = lazy(() => import("./pages/Teams.jsx"))
 const TeamInboxPage = lazy(() => import("./pages/Teams.jsx").then(({ TeamInbox }) => ({ default: TeamInbox })))
 
@@ -108,8 +110,8 @@ export default function App() {
                 <Route path="/teams/invitations" element={<Suspense fallback={null}><TeamInboxPage /></Suspense>} />
                 <Route path="/teams/:teamId" element={<Suspense fallback={null}><TeamsPage /></Suspense>} />
                 <Route path="/clients" element={<Suspense fallback={null}><ClientsPage /></Suspense>} />
-                <Route path="/clients/pipeline" element={<ProtectedRoute requiredRole="manager"><TemporaryPage title="Pipeline" description="The deals pipeline across all clients is coming next." /></ProtectedRoute>} />
-                <Route path="/clients/invoices" element={<ProtectedRoute requiredRole="manager"><TemporaryPage title="Invoices" description="All client invoices will be listed here." /></ProtectedRoute>} />
+                <Route path="/clients/pipeline" element={<ProtectedRoute requiredRole="manager"><Suspense fallback={null}><ClientPipelinePage /></Suspense></ProtectedRoute>} />
+                <Route path="/clients/invoices" element={<ProtectedRoute requiredRole="manager"><Suspense fallback={null}><ClientInvoicesPage /></Suspense></ProtectedRoute>} />
                 <Route path="/clients/:clientId" element={<Suspense fallback={null}><ClientsPage /></Suspense>} />
                 <Route path="/documents" element={<Documents />} />
                 <Route path="/calendar" element={<Suspense fallback={null}><CalendarPage /></Suspense>} />

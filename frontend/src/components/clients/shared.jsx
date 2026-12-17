@@ -60,6 +60,26 @@ export function HealthBadge({ health }) {
   )
 }
 
+const stageTone = {
+  lead: "border-transparent bg-sky-500/10 text-sky-700 dark:text-sky-400",
+  qualified: "border-transparent bg-indigo-500/10 text-indigo-700 dark:text-indigo-400",
+  proposal: "border-transparent bg-violet-500/10 text-violet-700 dark:text-violet-400",
+  negotiation: "border-transparent bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  won: "border-transparent bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+  lost: "border-transparent bg-muted text-muted-foreground",
+}
+export const StageBadge = ({ value }) => <Badge variant="outline" className={stageTone[value]}>{label(value)}</Badge>
+
+const invoiceTone = {
+  draft: "border-transparent bg-muted text-muted-foreground",
+  sent: "border-transparent bg-sky-500/10 text-sky-700 dark:text-sky-400",
+  partly_paid: "border-transparent bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  paid: "border-transparent bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+  overdue: "border-transparent bg-destructive/10 text-destructive",
+  void: "border-transparent bg-muted text-muted-foreground line-through",
+}
+export const InvoiceBadge = ({ value }) => <Badge variant="outline" className={invoiceTone[value]}>{label(value)}</Badge>
+
 /** Count card, the Teams directory style. */
 export function Metric({ title, value, icon: Icon }) {
   return (

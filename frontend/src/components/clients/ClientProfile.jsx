@@ -15,6 +15,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAuth } from "@/hooks/useAuth"
 import { ClientActivity } from "./ClientActivity.jsx"
 import { ClientContacts } from "./ClientContacts.jsx"
+import { ClientDeals } from "./ClientDeals.jsx"
+import { ClientInvoices } from "./ClientInvoices.jsx"
 import { ClientForm } from "./ClientForm.jsx"
 import { ClientOverview } from "./ClientOverview.jsx"
 import { ClientSettings } from "./ClientSettings.jsx"
@@ -54,7 +56,10 @@ export function ClientProfile({ id }) {
 
   const profile = state.value
   const client = profile?.client
-  const tabs = ["overview", "contacts", "activity", "tasks", "settings"]
+  // Deals and invoices carry money, which the user role never sees (the server strips it too).
+  const tabs = profile?.seesMoney
+    ? ["overview", "contacts", "deals", "invoices", "activity", "tasks", "settings"]
+    : ["overview", "contacts", "activity", "tasks", "settings"]
   const tab = tabs.includes(params.get("tab")) ? params.get("tab") : "overview"
   const chooseTab = (next) => setParams({ tab: next }, { replace: true })
 
@@ -137,6 +142,8 @@ export function ClientProfile({ id }) {
             </div>
             <TabsContent value="overview"><ClientOverview client={client} profile={profile} onOpenTab={chooseTab} /></TabsContent>
             <TabsContent value="contacts"><ClientContacts {...common} /></TabsContent>
+            {profile.seesMoney && <TabsContent value="deals"><ClientDeals {...common} /></TabsContent>}
+            {profile.seesMoney && <TabsContent value="invoices"><ClientInvoices {...common} /></TabsContent>}
             <TabsContent value="activity"><ClientActivity {...common} /></TabsContent>
             <TabsContent value="tasks"><ClientTasks {...common} /></TabsContent>
             <TabsContent value="settings">
