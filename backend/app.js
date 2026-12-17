@@ -17,6 +17,7 @@ import mapRoutes from './routes/map.routes.js';
 import documentRoutes from './routes/documents.routes.js';
 import sharedFileRoutes from './routes/shared-files.routes.js';
 import messagingRoutes from './routes/messages.routes.js';
+import clientRoutes from './routes/clients.routes.js';
 import errorMiddleware from './middlewares/error.middleware.js';
 
 const app = express();
@@ -71,6 +72,7 @@ app.use('/api/map', mapRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/share', sharedFileRoutes);
 app.use('/api/messaging', messagingRoutes);
+app.use('/api/clients', clientRoutes);
 
 // ── 404 ───────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ success: false, message: 'Route not found' }));

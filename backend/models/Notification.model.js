@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 
 export const NOTIFICATION_TYPES = [
+  'client_owner', // you became a client's owner
   'team_invitation', 'team_membership', 'team_assignment', 'team_announcement', 'team_mention', 'team_reminder', 'team_meeting',
   'event_reminder', // an event you're going to starts soon
   'event_changed', // its time or place changed

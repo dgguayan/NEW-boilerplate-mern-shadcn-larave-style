@@ -1,0 +1,203 @@
+import 'dotenv/config';
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+
+const uri = new URL(process.env.MONGO_URI);
+uri.pathname = `/${(uri.pathname.slice(1) || 'app')}_clients_test`;
+process.env.NODE_ENV = 'test';
+const { default: app } = await import('../app.js');
+const { default: Tenant } = await import('../models/Tenant.model.js');
+const { default: User } = await import('../models/User.model.js');
+const { default: Project } = await import('../models/Project.model.js');
+const { default: Notification } = await import('../models/Notification.model.js');
+const { default: AuditLog } = await import('../models/AuditLog.model.js');
+const { clientModels, Client, ClientInvoice } = await import('../models/Client.model.js');
+const { signAccessToken } = await import('../utils/jwt.js');
+
+const accounts = {};
+let workspace;
+let server;
+let base;
+
+before(async () => {
+  await mongoose.connect(uri.toString());
+  await mongoose.connection.db.dropDatabase();
+  await Promise.all([...clientModels, Tenant, User, Project, Notification, AuditLog].map((model) => model.createIndexes()));
+  workspace = await Tenant.create({ name: 'Acme', slug: 'acme-clients-test' });
+  const external = await Tenant.create({ name: 'Other', slug: 'other-clients-test' });
+  for (const [name, role, tenant] of [['Alice', 'manager', workspace], ['Bob', 'user', workspace], ['Mia', 'manager', workspace],
+    ['Admin', 'admin', workspace], ['Outsider', 'admin', external]]) {
+    const account = await User.create({ name, role, tenantId: tenant._id, email: `${name.toLowerCase()}@clients.test`, passwordHash: 'unused' });
+    accounts[name] = { id: String(account._id), token: signAccessToken({ userId: account._id, role, tenantId: tenant._id, name }) };
+  }
+  server = app.listen(0);
+  base = `http://127.0.0.1:${server.address().port}/api`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server ? server.close(resolve) : resolve());
+  if (mongoose.connection.readyState === 1) await mongoose.connection.db.dropDatabase();
+  await mongoose.disconnect();
+});
+
+async function raw(actor, method, path, body) {
+  const response = await fetch(`${base}${path}`, {
+    method,
+    headers: { ...(actor && { Authorization: `Bearer ${accounts[actor].token}` }), ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.json() };
+}
+async function call(actor, method, path, body, status = 200) {
+  const { status: got, body: payload } = await raw(actor, method, path, body);
+  assert.equal(got, status, `${method} ${path} as ${actor}: ${JSON.stringify(payload)}`);
+  return payload.data;
+}
+const get = (actor, path, status = 200) => call(actor, 'GET', path, undefined, status);
+const make = async (actor, body) => (await call(actor, 'POST', '/clients', body, 201)).client;
+
+test('malformed ids are not found; validation failures use the shared shape; access is by workspace', async () => {
+  await get(null, '/clients', 401);
+  await get('Alice', '/clients/not-an-id', 404);
+  const invalid = await raw('Alice', 'POST', '/clients', { name: '' });
+  assert.equal(invalid.status, 422);
+  assert.equal(invalid.body.message, 'Validation failed');
+  await call('Alice', 'POST', '/clients', { name: 'Unsafe', website: 'javascript:alert(1)' }, 422);
+  await call('Bob', 'POST', '/clients', { name: 'Denied' }, 403);
+  const client = await make('Alice', { name: 'Globex' });
+  await get('Outsider', `/clients/${client._id}`, 404);
+  await call('Outsider', 'PATCH', `/clients/${client._id}`, { status: 'active' }, 404);
+});
+
+test('create defaults the owner, detects duplicates, and forces past soft matches only', async () => {
+  const first = await make('Alice', { name: 'Initech', website: 'https://www.initech.com/about' });
+  assert.equal(first.ownerId, accounts.Alice.id);
+  assert.equal(first.status, 'lead');
+  const exact = await raw('Alice', 'POST', '/clients', { name: '  INITECH ', force: true });
+  assert.equal(exact.status, 409);
+  assert.equal(exact.body.details.duplicates[0]._id, first._id);
+  const byDomain = await raw('Alice', 'POST', '/clients', { name: 'Initech Holdings', website: 'http://initech.com' });
+  assert.equal(byDomain.status, 409);
+  assert.equal(byDomain.body.details.duplicates[0]._id, first._id);
+  const forced = await call('Alice', 'POST', '/clients', { name: 'Initech Holdings', website: 'http://initech.com', force: true }, 201);
+  assert.equal(forced.duplicates.length, 1);
+  const loose = await raw('Alice', 'POST', '/clients', { name: 'Initech, Inc.' });
+  assert.equal(loose.status, 409);
+});
+
+test('profile and list: money is stripped for the user role and present for managers', async () => {
+  const client = await make('Alice', { name: 'Hooli', status: 'active' });
+  await ClientInvoice.create({
+    tenantId: workspace._id, clientId: client._id, number: 'INV-2026-0001', issueDate: new Date('2026-01-01'), dueDate: new Date('2026-02-01'),
+    items: [{ description: 'Work', quantity: 2, unitPrice: 100 }], status: 'sent', payments: [{ amount: 50, paidAt: new Date('2026-01-10') }],
+  });
+  const asAlice = await get('Alice', '/clients');
+  const row = asAlice.items.find((c) => c._id === client._id);
+  assert.equal(row.lifetimeValue, 50);
+  assert.equal(row.outstanding, 150);
+  assert.equal(row.ownerName, 'Alice');
+  assert.ok(row.health && typeof row.health.score === 'number');
+  assert.equal(asAlice.canCreate, true);
+  assert.ok(asAlice.outstanding >= 150);
+  const asBob = await get('Bob', '/clients');
+  const bobRow = asBob.items.find((c) => c._id === client._id);
+  assert.ok(bobRow);
+  assert.ok(!('lifetimeValue' in bobRow) && !('outstanding' in bobRow));
+  assert.ok(!('outstanding' in asBob));
+  assert.equal(asBob.canCreate, false);
+  const profileBob = await get('Bob', `/clients/${client._id}`);
+  assert.equal(profileBob.seesMoney, false);
+  assert.equal(profileBob.canEdit, false);
+  assert.ok(!('lifetimeValue' in profileBob.metrics) && !('outstanding' in profileBob.metrics));
+  const profileAlice = await get('Alice', `/clients/${client._id}`);
+  assert.equal(profileAlice.seesMoney, true);
+  assert.equal(profileAlice.canEdit, true);
+  assert.equal(profileAlice.metrics.outstanding, 150);
+  assert.ok(asAlice.counts.total >= 1 && asAlice.counts.active >= 1);
+});
+
+test('editing: owner or admin only; renames keep the unique name key; owner change notifies', async () => {
+  const client = await make('Alice', { name: 'Umbrella' });
+  const other = await make('Alice', { name: 'Wayne' });
+  await call('Bob', 'PATCH', `/clients/${client._id}`, { status: 'active' }, 403);
+  await call('Mia', 'PATCH', `/clients/${client._id}`, { status: 'active' }, 403);
+  const updated = await call('Alice', 'PATCH', `/clients/${client._id}`, { status: 'active', tags: ['vip'], ownerId: accounts.Mia.id });
+  assert.equal(updated.client.status, 'active');
+  assert.equal(updated.client.ownerId, accounts.Mia.id);
+  const note = await Notification.findOne({ userId: accounts.Mia.id, type: 'client_owner' }).lean();
+  assert.equal(note.link, `/clients/${client._id}`);
+  await call('Alice', 'PATCH', `/clients/${client._id}`, { status: 'inactive' }, 403);
+  await call('Admin', 'PATCH', `/clients/${client._id}`, { ownerId: '0123456789abcdef01234567' }, 422);
+  // Renaming onto an existing name is refused, then renaming away frees the old name.
+  await call('Alice', 'PATCH', `/clients/${other._id}`, { name: 'umbrella' }, 409);
+  await call('Alice', 'PATCH', `/clients/${other._id}`, { name: 'Wayne Enterprises' });
+  assert.equal((await Client.findById(other._id).lean()).nameKey, 'wayne enterprises');
+  await make('Alice', { name: 'Wayne' });
+  await call('Alice', 'PATCH', `/clients/${other._id}`, { name: 'wayne' }, 409);
+  assert.ok(await AuditLog.findOne({ action: 'client.updated', 'target.id': client._id }));
+});
+
+test('trash hides from the list, keeps projects and invoices, restores, and purges (admin)', async () => {
+  const client = await make('Alice', { name: 'Stark' });
+  await Project.create({ tenantId: workspace._id, name: 'Armor', client: 'Stark', ownerId: accounts.Alice.id, createdBy: accounts.Alice.id }).catch(async () =>
+    Project.collection.insertOne({ tenantId: workspace._id, name: 'Armor', client: 'Stark', createdAt: new Date() }));
+  await ClientInvoice.create({
+    tenantId: workspace._id, clientId: client._id, number: 'INV-2026-0002', issueDate: new Date(), dueDate: new Date(),
+    items: [{ description: 'x', quantity: 1, unitPrice: 10 }], status: 'sent',
+  });
+  await call('Bob', 'POST', `/clients/${client._id}/trash`, undefined, 403);
+  await call('Alice', 'POST', `/clients/${client._id}/trash`);
+  assert.ok(!(await get('Alice', '/clients')).items.some((c) => c._id === client._id));
+  const trash = await get('Alice', '/clients?trash=true');
+  const row = trash.items.find((c) => c._id === client._id);
+  assert.ok(row.deletedAt && row.purgeAt);
+  await get('Alice', `/clients/${client._id}`, 404);
+  assert.equal((await Project.collection.findOne({ name: 'Armor' })).client, 'Stark');
+  assert.equal(await ClientInvoice.countDocuments({ clientId: client._id }), 1);
+  // The name is free while trashed; restoring over a live duplicate is refused.
+  const again = await make('Alice', { name: 'Stark' });
+  await call('Alice', 'POST', `/clients/${client._id}/restore`, undefined, 409);
+  await call('Alice', 'POST', `/clients/${again._id}/trash`);
+  await call('Alice', 'POST', `/clients/${client._id}/restore`);
+  await get('Alice', `/clients/${client._id}`);
+  await call('Admin', 'DELETE', `/clients/${client._id}`, undefined, 404); // not trashed: purge refused
+  await call('Alice', 'POST', `/clients/${client._id}/trash`);
+  await call('Alice', 'DELETE', `/clients/${client._id}`, undefined, 403);
+  await call('Admin', 'DELETE', `/clients/${client._id}`);
+  assert.equal(await Client.countDocuments({ _id: client._id }), 0);
+});
+
+test('prefs round-trip per person; saved views are private and removable', async () => {
+  const client = await make('Alice', { name: 'Pied Piper' });
+  await call('Bob', 'PATCH', `/clients/${client._id}/prefs`, { starred: true });
+  const prefs = await call('Alice', 'PATCH', `/clients/${client._id}/prefs`, { pinned: true });
+  assert.deepEqual([prefs.starred, prefs.pinned], [false, true]);
+  const rowOf = async (actor) => (await get(actor, '/clients')).items.find((c) => c._id === client._id);
+  assert.deepEqual([(await rowOf('Alice')).starred, (await rowOf('Alice')).pinned], [false, true]);
+  assert.deepEqual([(await rowOf('Bob')).starred, (await rowOf('Bob')).pinned], [true, false]);
+  await call('Alice', 'PATCH', `/clients/${client._id}/prefs`, {}, 422);
+
+  const view = (await call('Alice', 'POST', '/clients/views', { name: 'Active', query: 'status=active' }, 201)).view;
+  assert.equal((await get('Alice', '/clients/views')).views.length, 1);
+  assert.equal((await get('Bob', '/clients/views')).views.length, 0);
+  await call('Bob', 'DELETE', `/clients/views/${view._id}`, undefined, 404);
+  await call('Alice', 'DELETE', `/clients/views/${view._id}`);
+  assert.equal((await get('Alice', '/clients/views')).views.length, 0);
+});
+
+test('bulk updates skip what the caller can’t edit', async () => {
+  const mine = await make('Alice', { name: 'Bulk A' });
+  const theirs = await make('Mia', { name: 'Bulk B' });
+  const ids = [mine._id, theirs._id, '0123456789abcdef01234567'];
+  assert.deepEqual(await call('Bob', 'POST', '/clients/bulk', { ids, status: 'active' }), { updated: 0, skipped: 3 });
+  assert.deepEqual(await call('Alice', 'POST', '/clients/bulk', { ids, status: 'active', addTag: 'q4' }), { updated: 1, skipped: 2 });
+  const fresh = await Client.find({ _id: { $in: [mine._id, theirs._id] } }).lean();
+  assert.equal(fresh.find((c) => String(c._id) === mine._id).status, 'active');
+  assert.deepEqual(fresh.find((c) => String(c._id) === mine._id).tags, ['q4']);
+  assert.equal(fresh.find((c) => String(c._id) === theirs._id).status, 'lead');
+  await call('Alice', 'POST', '/clients/bulk', { ids }, 422);
+  assert.deepEqual(await call('Admin', 'POST', '/clients/bulk', { ids: [mine._id, theirs._id], ownerId: accounts.Bob.id }), { updated: 2, skipped: 0 });
+  assert.deepEqual(await call('Admin', 'POST', '/clients/bulk', { ids: [mine._id], trash: true }), { updated: 1, skipped: 0 });
+  assert.ok(!(await get('Alice', '/clients')).items.some((c) => c._id === mine._id));
+});
