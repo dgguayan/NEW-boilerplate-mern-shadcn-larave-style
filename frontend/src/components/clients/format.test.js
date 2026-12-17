@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   commonCurrency, defaultDueDate, invoiceTotals, moveDeal, openForecast, quarterSummary, withTotals, DEAL_STAGES, STAGE_PROBABILITY,
-  canEditClient, dueState, fieldKey, filterByView, formatMoney, fromDateInput, insertMention, mentionedIds, parseTags, revenueByMonth, seesMoney,
+  canEditClient, dueState, isOverdue, fieldKey, filterByView, formatMoney, fromDateInput, insertMention, mentionedIds, parseTags, revenueByMonth, seesMoney,
   toDateInput, toDateTimeInput, viewPath, viewQuery,
 } from "./format.js"
 
@@ -223,5 +223,23 @@ describe("revenueByMonth", () => {
       { status: "void", payments: [{ amount: 50, paidAt: "2026-05-04T00:00:00Z" }] },
     ], new Date("2026-05-20T00:00:00Z"), 2)
     expect(rows.at(-1).revenue).toBe(100)
+  })
+})
+
+describe("overdue only after the due day ends (same cases as the server)", () => {
+  const inv = { status: "sent", items: [{ quantity: 1, unitPrice: 100 }], dueDate: new Date("2026-06-15T00:00:00Z") }
+  it("is not overdue during the due day and is overdue once it is over", () => {
+    expect(invoiceTotals(inv, new Date("2026-06-15T00:00:00Z")).state).toBe("sent")
+    expect(invoiceTotals(inv, new Date("2026-06-15T23:59:59Z")).state).toBe("sent")
+    expect(invoiceTotals(inv, new Date("2026-06-16T00:00:00Z")).state).toBe("overdue")
+    expect(invoiceTotals({ ...inv, payments: [{ amount: 10 }] }, new Date("2026-06-15T12:00:00Z")).state).toBe("partly_paid")
+    expect(isOverdue(null, new Date())).toBe(false)
+  })
+})
+
+describe("withTotals rounds the weighted value per deal like the server", () => {
+  it("sums rounded deal weights", () => {
+    const deals = [1, 2, 3].map((n) => ({ _id: String(n), value: 0.01, probability: 50, stage: "negotiation" }))
+    expect(withTotals("negotiation", deals).weighted).toBe(0.03)
   })
 })

@@ -19,10 +19,6 @@ export function stripMoney(user, obj) {
   return copy;
 }
 
-// The invoices factor (0, 12 or 25) would reveal whether invoices are overdue.
-export const stripHealth = (user, health) =>
-  seesMoney(user) || !health ? health : { ...health, factors: health.factors.filter((f) => f.key !== 'invoices') };
-
 // A client other modules may link to: in this workspace and not in the trash. 422 otherwise.
 export async function resolveClient(tenantId, clientId) {
   const client = clientId && mongoose.isValidObjectId(clientId)

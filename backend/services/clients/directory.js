@@ -11,7 +11,8 @@ import Project from '../../models/Project.model.js';
 import DocItem from '../../models/DocItem.model.js';
 import CalendarEvent from '../../models/CalendarEvent.model.js';
 import { projectCounts } from './links.js';
-import { canCreate, canEdit, loadClient, seesMoney, stripHealth, stripMoney } from './access.js';
+import { canCreate, canEdit, loadClient, seesMoney, stripMoney } from './access.js';
+import { addSystemActivity } from './people.js';
 
 export const TRASH_DAYS = 30;
 const DAY = 86_400_000;
@@ -49,7 +50,7 @@ export async function findDuplicates(tenantId, { name, website }, excludeId) {
 }
 
 /* Money and health, computed from invoices, deals and linked projects. */
-async function measure(tenantId, clients, now = new Date()) {
+async function measure(tenantId, clients, { now = new Date(), money = true } = {}) {
   const ids = clients.map((c) => c._id);
   const [invoices, deals, projects] = await Promise.all([
     ClientInvoice.find({ tenantId, clientId: { $in: ids }, status: { $in: ['sent', 'paid'] } }).lean(),
@@ -78,15 +79,15 @@ async function measure(tenantId, clients, now = new Date()) {
     const health = healthScore({
       daysSinceContact: c.lastContactAt ? Math.floor((now - new Date(c.lastContactAt)) / DAY) : null,
       projectsOnTrack: projects.get(String(c._id)).onTrack, projectsLate: projects.get(String(c._id)).late,
-      overdueAmount: m.overdue, outstandingAmount: m.outstanding, openDeals: m.openDeals, sentiment: c.sentiment,
+      overdueAmount: m.overdue, outstandingAmount: m.outstanding, openDeals: m.openDeals, sentiment: c.sentiment, money,
     });
     out.set(String(c._id), { ...m, health });
   }
   return out;
 }
 
-const names = async (model, ids, field) => {
-  const rows = await model.find({ _id: { $in: ids.filter(Boolean) } }).select(field).lean();
+const names = async (model, tenantId, ids, field) => {
+  const rows = await model.find({ _id: { $in: ids.filter(Boolean) }, tenantId }).select(field).lean();
   return new Map(rows.map((r) => [String(r._id), r[field]]));
 };
 
@@ -103,10 +104,10 @@ export async function listClients({ user, query = {} }) {
   }
   const clients = await Client.find(filter).sort({ nameKey: 1 }).lean();
   const [measured, prefs, owners, teams] = await Promise.all([
-    measure(user.tenantId, clients),
+    measure(user.tenantId, clients, { money: seesMoney(user) }),
     ClientPref.find({ tenantId: user.tenantId, userId: user.userId, clientId: { $in: clients.map((c) => c._id) } }).lean(),
-    names(User, clients.map((c) => c.ownerId), 'name'),
-    names(Team, clients.map((c) => c.teamId), 'name'),
+    names(User, user.tenantId, clients.map((c) => c.ownerId), 'name'),
+    names(Team, user.tenantId, clients.map((c) => c.teamId), 'name'),
   ]);
   const prefOf = new Map(prefs.map((p) => [String(p.clientId), p]));
   const defs = await definitions(user.tenantId);
@@ -120,7 +121,7 @@ export async function listClients({ user, query = {} }) {
       custom: visibleCustom(defs, c.custom),
       ownerName: owners.get(String(c.ownerId)) || null,
       teamName: teams.get(String(c.teamId)) || null,
-      health: stripHealth(user, m.health),
+      health: m.health,
       lifetimeValue: m.lifetimeValue,
       outstanding: m.outstanding,
       starred: !!pref?.starred,
@@ -142,7 +143,7 @@ export async function getClient({ user, id }) {
   const client = doc.toObject();
   client.custom = visibleCustom(await definitions(user.tenantId), client.custom);
   const [measured, pref, contacts, owner, team] = await Promise.all([
-    measure(user.tenantId, [client]),
+    measure(user.tenantId, [client], { money: seesMoney(user) }),
     ClientPref.findOne({ tenantId: user.tenantId, userId: user.userId, clientId: client._id }).lean(),
     ClientContact.countDocuments({ tenantId: user.tenantId, clientId: client._id, archivedAt: null }),
     client.ownerId ? User.findOne({ _id: client.ownerId, tenantId: user.tenantId }).select('name').lean() : null,
@@ -152,7 +153,7 @@ export async function getClient({ user, id }) {
   return {
     client: { ...client, ownerName: owner?.name || null, teamName: team?.name || null, starred: !!pref?.starred, pinned: !!pref?.pinned },
     metrics: stripMoney(user, { contacts, openDeals: m.openDeals, openDealValue: m.openDealValue, lifetimeValue: m.lifetimeValue, outstanding: m.outstanding, overdue: m.overdue }),
-    health: stripHealth(user, m.health),
+    health: m.health,
     canEdit: canEdit(user, client),
     seesMoney: seesMoney(user),
   };
@@ -170,10 +171,25 @@ const onDuplicateKey = (err) => {
 
 async function notifyOwner(user, client, ownerId) {
   if (!ownerId || String(ownerId) === String(user.userId)) return;
-  await quietly('client owner', () => notify(user.tenantId, [{
-    userId: ownerId, type: 'client_owner', title: `${user.name || 'Someone'} made you the owner of “${client.name}”`,
-    body: 'You can now edit this client and manage its deals and invoices.', link: `/clients/${client._id}`,
-  }]));
+  await quietly('client owner', async () => {
+    const owner = await User.findOne({ _id: ownerId, tenantId: user.tenantId }).select('role').lean();
+    // Role user never works with deals or invoices, so the note doesn't mention them.
+    const body = owner && seesMoney(owner) ? 'You can now edit this client and manage its deals and invoices.' : 'You can now edit this client and manage its contacts, timeline and tasks.';
+    await notify(user.tenantId, [{
+      userId: ownerId, type: 'client_owner', title: `${user.name || 'Someone'} made you the owner of “${client.name}”`,
+      body, link: `/clients/${client._id}`,
+    }]);
+  });
+}
+
+const statusLabel = (value) => String(value).replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+// Status and owner changes go on the timeline as system entries.
+async function logChanges(user, client, { status, ownerId }) {
+  if (status && status !== client.status) await addSystemActivity(client, user, `Status changed from ${statusLabel(client.status)} to ${statusLabel(status)}`);
+  if (ownerId && String(ownerId) !== String(client.ownerId)) {
+    const owner = await User.findOne({ _id: ownerId, tenantId: user.tenantId }).select('name').lean();
+    await addSystemActivity(client, user, `Owner changed to ${owner?.name || 'a team member'}`);
+  }
 }
 
 const log = (req, verb, client, summaryText) => audit(req, {
@@ -226,6 +242,7 @@ export async function updateClient({ req, user, id, data }) {
     await Project.updateMany({ tenantId: user.tenantId, clientId: client._id }, { $set: { client: fresh.name } });
   }
   fresh.custom = visibleCustom(defs, fresh.custom);
+  await logChanges(user, client, data);
   if (data.ownerId && String(data.ownerId) !== previousOwner) await notifyOwner(user, fresh, data.ownerId);
   log(req, 'updated', fresh, `Updated client “${fresh.name}” (${Object.keys(data).join(', ')})`);
   return { client: fresh };
@@ -265,9 +282,13 @@ export async function removeClientData(tenantId, clientId) {
   await Client.deleteOne({ _id: clientId, tenantId });
 }
 
+// Anything beyond a draft is a record of money owed or received, so that client is never purged.
+export const hasIssuedInvoices = (tenantId, clientId) => ClientInvoice.exists({ tenantId, clientId, status: { $ne: 'draft' } });
+
 // Admin only (route guard).
 export async function purgeClient({ req, user, id }) {
   const client = await loadClient(user, id, { trashed: true });
+  if (await hasIssuedInvoices(user.tenantId, client._id)) throw fail('This client has invoices, so it stays in the trash. Restore it instead.', 409);
   await removeClientData(user.tenantId, client._id);
   log(req, 'purged', client, `Permanently deleted client “${client.name}”`);
   return { id: String(client._id) };
@@ -311,6 +332,7 @@ export async function bulkUpdate({ req, user, data }) {
     if (trash) Object.assign($set, { deletedAt: new Date(), deletedBy: user.userId });
     const update = { $set, ...(addTag && { $addToSet: { tags: addTag } }) };
     await Client.updateMany({ _id: { $in: editable.map((c) => c._id) }, tenantId: user.tenantId }, update);
+    for (const c of editable) await logChanges(user, c, { status, ownerId });
     if (ownerId) for (const c of editable) if (String(c.ownerId) !== String(ownerId)) await notifyOwner(user, c, ownerId);
     audit(req, {
       action: 'client.bulk_updated', category: 'client', target: { type: 'client', label: `${editable.length} clients` },

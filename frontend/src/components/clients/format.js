@@ -138,6 +138,11 @@ export const INVOICE_STATES = ["draft", "sent", "partly_paid", "paid", "overdue"
 /** Rounds to cents exactly like the server. */
 export const cents = (x) => Math.round((Number(x || 0) + Number.EPSILON) * 100) / 100
 
+const DAY = 86_400_000
+
+/** Overdue only once the due day is over (the due date is the start of that day). Identical to isOverdue in the server's money.js. */
+export const isOverdue = (dueDate, now = new Date()) => Boolean(dueDate) && new Date(dueDate).getTime() + DAY <= new Date(now).getTime()
+
 /** Invoice totals, line by line rounded to cents; identical to the server's invoiceTotals. */
 export function invoiceTotals(invoice, now = new Date()) {
   let subtotal = 0
@@ -155,7 +160,7 @@ export function invoiceTotals(invoice, now = new Date()) {
   if (invoice.status === "void") state = "void"
   else if (invoice.status === "draft") state = "draft"
   else if (invoice.status === "paid" || balance <= 0) state = "paid"
-  else if (invoice.dueDate && new Date(invoice.dueDate) < now) state = "overdue"
+  else if (isOverdue(invoice.dueDate, now)) state = "overdue"
   else if (paid > 0) state = "partly_paid"
   else state = "sent"
   return { subtotal, tax, discount, total, paid, balance, state }
@@ -171,7 +176,7 @@ const sumValues = (list) => cents(list.reduce((n, d) => n + (Number(d.value) || 
 const weightOf = (deal) => ((Number(deal.value) || 0) * (deal.probability ?? STAGE_PROBABILITY[deal.stage] ?? 0)) / 100
 
 /** A board column with its totals recomputed from its deals. */
-export const withTotals = (stage, deals) => ({ stage, deals, total: sumValues(deals), weighted: cents(deals.reduce((n, d) => n + weightOf(d), 0)) })
+export const withTotals = (stage, deals) => ({ stage, deals, total: sumValues(deals), weighted: cents(deals.reduce((n, d) => n + cents(weightOf(d)), 0)) })
 
 /**
  * Moves a deal to `index` of `stage`. Returns { stages, order, renumbered }: the new columns (totals recomputed),

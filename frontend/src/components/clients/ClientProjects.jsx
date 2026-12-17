@@ -114,7 +114,7 @@ export function ClientProjects({ client, canEdit, onChanged }) {
   async function unlink(project) {
     setBusyId(project._id)
     try {
-      await updateProject(project._id, { clientId: null })
+      await updateProject(project._id, { clientId: null, client: "" })
       toast.success(`“${project.title}” unlinked`)
       changed()
     } catch (err) {

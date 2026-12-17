@@ -173,6 +173,8 @@ test('trash hides from the list, keeps projects and invoices, restores, and purg
   await call('Admin', 'DELETE', `/clients/${client._id}`, undefined, 404); // not trashed: purge refused
   await call('Alice', 'POST', `/clients/${client._id}/trash`);
   await call('Alice', 'DELETE', `/clients/${client._id}`, undefined, 403);
+  await call('Admin', 'DELETE', `/clients/${client._id}`, undefined, 409); // it has a sent invoice
+  await ClientInvoice.deleteMany({ clientId: client._id });
   await call('Admin', 'DELETE', `/clients/${client._id}`);
   assert.equal(await Client.countDocuments({ _id: client._id }), 0);
 });

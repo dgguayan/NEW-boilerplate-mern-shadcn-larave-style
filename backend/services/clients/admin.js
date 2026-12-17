@@ -153,7 +153,7 @@ export async function mergeClients({ req, user, id, intoId }) {
   moved.contacts = (await ClientContact.updateMany(scope(from), { $set: { clientId: to } })).modifiedCount;
   if (!(await ClientContact.exists({ ...scope(to), archivedAt: null, isPrimary: true }))) {
     const first = await ClientContact.findOne({ ...scope(to), archivedAt: null }).sort({ createdAt: 1 });
-    if (first) await ClientContact.updateOne({ _id: first._id }, { $set: { isPrimary: true } });
+    if (first) await ClientContact.updateOne({ _id: first._id, tenantId: user.tenantId }, { $set: { isPrimary: true } });
   }
 
   // 2. Everything else that hangs off the client.
@@ -163,10 +163,10 @@ export async function mergeClients({ req, user, id, intoId }) {
   for (const pref of await ClientPref.find(scope(from))) {
     const mine = await ClientPref.findOne({ ...scope(to), userId: pref.userId });
     if (mine) {
-      await ClientPref.updateOne({ _id: mine._id }, { $set: { starred: mine.starred || pref.starred, pinned: mine.pinned || pref.pinned } });
-      await ClientPref.deleteOne({ _id: pref._id });
+      await ClientPref.updateOne({ _id: mine._id, tenantId: user.tenantId }, { $set: { starred: mine.starred || pref.starred, pinned: mine.pinned || pref.pinned } });
+      await ClientPref.deleteOne({ _id: pref._id, tenantId: user.tenantId });
     } else {
-      await ClientPref.updateOne({ _id: pref._id }, { $set: { clientId: to } });
+      await ClientPref.updateOne({ _id: pref._id, tenantId: user.tenantId }, { $set: { clientId: to } });
     }
   }
 

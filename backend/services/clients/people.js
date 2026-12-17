@@ -1,11 +1,13 @@
 import { Client, ClientActivity, ClientContact, ClientTask } from '../../models/Client.model.js';
 import User from '../../models/User.model.js';
 import { audit } from '../../utils/audit.js';
-import { canEdit, loadClient } from './access.js';
+import { canEdit, loadClient, seesMoney } from './access.js';
 import { notify, quietly } from '../notification.service.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const PAGE_SIZE = 20;
+// " (50,000 USD)" as older system entries wrote it.
+const AMOUNT = /\s*\(\s*[\d.,]+\s+[A-Z]{3}\s*\)/g;
 const CONTACT_KINDS = ['call', 'email', 'meeting'];
 
 const log = (req, verb, client, summary) => audit(req, {
@@ -40,7 +42,7 @@ async function ensurePrimary(user, client, preferId) {
   const next = preferId
     ? await ClientContact.findOne({ ...live, _id: preferId })
     : await ClientContact.findOne(live).sort({ createdAt: 1 });
-  if (next) await ClientContact.updateOne({ _id: next._id }, { $set: { isPrimary: true } });
+  if (next) await ClientContact.updateOne({ _id: next._id, tenantId: user.tenantId }, { $set: { isPrimary: true } });
 }
 
 async function requireEditor(user, client) {
@@ -68,12 +70,13 @@ export async function updateContact({ req, user, id, itemId, data }) {
     changes.archivedAt = archived ? new Date() : null;
     if (archived) changes.isPrimary = false;
   }
-  if (changes.isPrimary && !contact.archivedAt && changes.archivedAt === undefined) {
+  const staysLive = changes.archivedAt === undefined ? !contact.archivedAt : changes.archivedAt === null;
+  if (changes.isPrimary && staysLive) {
     await ClientContact.updateMany({ ...scope(user, client), _id: { $ne: contact._id }, isPrimary: true }, { $set: { isPrimary: false } });
   }
   await ClientContact.updateOne({ _id: contact._id, ...scope(user, client) }, { $set: changes });
   await ensurePrimary(user, client);
-  const fresh = await ClientContact.findOne({ _id: contact._id }).lean();
+  const fresh = await ClientContact.findOne({ _id: contact._id, ...scope(user, client) }).lean();
   log(req, 'contact_updated', client, `Updated contact “${fresh.name}” of “${client.name}”`);
   return { contact: fresh };
 }
@@ -93,10 +96,13 @@ export async function deleteContact({ req, user, id, itemId }) {
 export async function listActivity({ user, id, query }) {
   const client = await loadClient(user, id);
   const filter = { ...scope(user, client), ...(query.kind && { kind: query.kind }) };
-  const [items, total] = await Promise.all([
+  // Role user never sees money: invoice entries are left out and amounts in older entries are cut.
+  if (!seesMoney(user)) filter.$nor = [{ kind: 'system', body: /^Invoice\b/ }];
+  const [rows, total] = await Promise.all([
     ClientActivity.find(filter).sort({ pinned: -1, occurredAt: -1, _id: -1 }).skip((query.page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
     ClientActivity.countDocuments(filter),
   ]);
+  const items = seesMoney(user) ? rows : rows.map((e) => (e.kind === 'system' ? { ...e, body: e.body.replace(AMOUNT, '') } : e));
   return { items, total, page: query.page, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)) };
 }
 
@@ -149,7 +155,7 @@ export async function updateActivity({ req, user, id, itemId, data }) {
   }
   if (data.contactIds) changes.contactIds = await validContactIds(user, client, data.contactIds);
   await ClientActivity.updateOne({ _id: entry._id, ...scope(user, client) }, { $set: changes });
-  const fresh = await ClientActivity.findOne({ _id: entry._id }).lean();
+  const fresh = await ClientActivity.findOne({ _id: entry._id, ...scope(user, client) }).lean();
   if (CONTACT_KINDS.includes(fresh.kind)) {
     await Client.updateOne(
       { _id: client._id, tenantId: user.tenantId, $or: [{ lastContactAt: null }, { lastContactAt: { $lt: fresh.occurredAt } }] },
@@ -230,7 +236,7 @@ export async function updateTask({ req, user, id, itemId, data }) {
   if (done === true && !task.doneAt) Object.assign(changes, { doneAt: new Date(), doneBy: user.userId });
   if (done === false) Object.assign(changes, { doneAt: null, doneBy: null });
   await ClientTask.updateOne({ _id: task._id, ...scope(user, client) }, { $set: changes });
-  const fresh = await ClientTask.findOne({ _id: task._id }).lean();
+  const fresh = await ClientTask.findOne({ _id: task._id, ...scope(user, client) }).lean();
   if (fields.assigneeId && String(fields.assigneeId) !== String(task.assigneeId)) await notifyAssignee(user, client, fresh);
   log(req, 'task_updated', client, `${done === true ? 'Completed' : 'Updated'} task “${fresh.title}” on “${client.name}”`);
   return { task: fresh };

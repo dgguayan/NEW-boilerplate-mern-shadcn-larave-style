@@ -2,7 +2,9 @@ import { Client, ClientInvoice, ClientTask } from '../../models/Client.model.js'
 import { notify } from '../notification.service.js';
 import { audit } from '../../utils/audit.js';
 import { invoiceTotals } from './money.js';
-import { removeClientData, TRASH_DAYS } from './directory.js';
+import User from '../../models/User.model.js';
+import { hasIssuedInvoices, removeClientData, TRASH_DAYS } from './directory.js';
+import { seesMoney } from './access.js';
 
 const DAY = 86_400_000;
 
@@ -45,13 +47,16 @@ async function taskReminders(now) {
 }
 
 async function overdueInvoices(now) {
-  const invoices = await ClientInvoice.find({ status: 'sent', overdueNotifiedAt: null, dueDate: { $lt: now } }).lean();
+  const invoices = await ClientInvoice.find({ status: 'sent', overdueNotifiedAt: null, dueDate: { $lte: new Date(+now - DAY) } }).lean();
   let sent = 0;
   for (const invoice of invoices) {
     if (invoiceTotals(invoice, now).state !== 'overdue') continue;
     const client = await Client.findOne({ _id: invoice.clientId, tenantId: invoice.tenantId, deletedAt: null }).select('name ownerId').lean();
-    const userId = client?.ownerId || invoice.createdBy;
-    if (!client || !userId) continue;
+    if (!client) continue;
+    // The owner may be role user, who never sees invoices: tell whoever created the invoice instead.
+    const owner = client.ownerId ? await User.findOne({ _id: client.ownerId, tenantId: invoice.tenantId, isActive: true }).select('role').lean() : null;
+    const userId = owner && seesMoney(owner) ? owner._id : invoice.createdBy;
+    if (!userId) continue;
     sent += await remind(ClientInvoice, invoice, 'overdueNotifiedAt', {
       where: { status: 'sent' },
       note: {
@@ -65,14 +70,17 @@ async function overdueInvoices(now) {
 
 async function purgeTrash(now) {
   const old = await Client.find({ deletedAt: { $ne: null, $lt: new Date(+now - TRASH_DAYS * DAY) } }).select('tenantId name').lean();
+  let purged = 0;
   for (const client of old) {
+    if (await hasIssuedInvoices(client.tenantId, client._id)) continue;
     await removeClientData(client.tenantId, client._id);
     audit({}, {
       action: 'client.purged', category: 'client', tenantId: client.tenantId, actor: { name: 'System' },
       target: { type: 'client', id: client._id, label: client.name }, summary: `Permanently deleted client “${client.name}” after ${TRASH_DAYS} days in the trash`,
     });
+    purged += 1;
   }
-  return old.length;
+  return purged;
 }
 
 export async function sendClientReminders({ now = new Date() } = {}) {

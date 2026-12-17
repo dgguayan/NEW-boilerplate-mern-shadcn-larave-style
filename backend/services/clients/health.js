@@ -1,11 +1,12 @@
 export const HEALTH_BANDS = { healthy: 70, attention: 40 };
 
+const bandOf = (score) => (score >= HEALTH_BANDS.healthy ? 'healthy' : score >= HEALTH_BANDS.attention ? 'attention' : 'at_risk');
 const SENTIMENT_POINTS = { happy: 15, neutral: 8, at_risk: 0 };
 
 // Pure: the caller supplies the measured inputs. Points are whole numbers that sum to the score.
 export function healthScore({
   daysSinceContact, overdueAmount = 0, outstandingAmount = 0,
-  projectsOnTrack = 0, projectsLate = 0, openDeals = 0, sentiment = 'neutral',
+  projectsOnTrack = 0, projectsLate = 0, openDeals = 0, sentiment = 'neutral', money = true,
 }) {
   let contact = 0;
   if (daysSinceContact != null) {
@@ -25,7 +26,13 @@ export function healthScore({
     { key: 'pipeline', label: 'Open deals', points: pipeline, max: 10 },
     { key: 'sentiment', label: 'Sentiment', points: mood, max: 15 },
   ];
+  // Without money (role user) the invoices factor is left out and the rest is rescaled to 0-100,
+  // so neither the score nor the band can reveal whether an invoice is overdue.
+  if (!money) {
+    const shown = factors.filter((f) => f.key !== 'invoices');
+    const score = Math.round((shown.reduce((n, f) => n + f.points, 0) / 75) * 100);
+    return { score, band: bandOf(score), factors: shown };
+  }
   const score = factors.reduce((n, f) => n + f.points, 0);
-  const band = score >= HEALTH_BANDS.healthy ? 'healthy' : score >= HEALTH_BANDS.attention ? 'attention' : 'at_risk';
-  return { score, band, factors };
+  return { score, band: bandOf(score), factors };
 }

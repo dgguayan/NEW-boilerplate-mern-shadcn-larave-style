@@ -3,7 +3,7 @@ import { Client, ClientCounter, ClientDeal, ClientInvoice } from '../../models/C
 import User from '../../models/User.model.js';
 import Project from '../../models/Project.model.js';
 import { audit } from '../../utils/audit.js';
-import { cents, DEAL_STAGES, invoiceTotals, STAGE_PROBABILITY } from './money.js';
+import { cents, DEAL_STAGES, invoiceTotals, isOverdue, STAGE_PROBABILITY } from './money.js';
 import { canEdit, loadClient } from './access.js';
 import { addSystemActivity } from './people.js';
 
@@ -55,7 +55,7 @@ export async function dealBoard({ user, query = {} }) {
     const probability = deal.probability ?? STAGE_PROBABILITY[deal.stage];
     column.deals.push({ ...deal, probability, clientName: client.name, clientColor: client.color || null, ownerName: ownerName.get(String(deal.ownerId)) || null });
     column.total = cents(column.total + deal.value);
-    column.weighted = cents(column.weighted + (deal.value * probability) / 100);
+    column.weighted = cents(column.weighted + cents((deal.value * probability) / 100));
   }
   return { stages };
 }
@@ -108,7 +108,7 @@ export async function updateDeal({ req, user, dealId, data }) {
   log(req, 'deal_updated', client, `Updated deal “${fresh.title}” of “${client.name}” (${Object.keys(data).join(', ')})`);
   if (moved && CLOSED.includes(stage)) {
     await addSystemActivity(client, user, stage === 'won'
-      ? `Deal “${fresh.title}” won (${money(fresh.value, fresh.currency)})`
+      ? `Deal “${fresh.title}” won`
       : `Deal “${fresh.title}” lost: ${fresh.lostReason}`);
   }
   return { deal: fresh };
@@ -165,7 +165,7 @@ export async function listInvoices({ user, query = {}, now = new Date() }) {
     const t = row.totals;
     if (row.status === 'sent') {
       totals.outstanding = cents(totals.outstanding + t.balance);
-      if (new Date(row.dueDate) < now) totals.overdue = cents(totals.overdue + t.balance);
+      if (isOverdue(row.dueDate, now)) totals.overdue = cents(totals.overdue + t.balance);
     }
     for (const p of row.payments || []) if (new Date(p.paidAt).getFullYear() === now.getFullYear()) totals.paidThisYear = cents(totals.paidThisYear + p.amount);
   }
@@ -258,6 +258,7 @@ export async function recordPayment({ req, user, invoiceId, data }) {
   const settled = () => fail(`Invoice ${invoice.number} is ${invoice.status === 'sent' ? 'not open' : invoice.status}, so it can’t take payments`, 409);
   if (invoice.status !== 'sent') throw settled();
   const amount = cents(data.amount);
+  if (!(amount > 0)) throw fail('The payment must be at least 0.01', 422);
   if (amount > balance) throw fail(`The payment is more than the balance of ${money(balance, invoice.currency)}`, 422);
   const payment = {
     _id: new mongoose.Types.ObjectId(), amount, paidAt: new Date(data.paidAt || Date.now()), method: data.method || 'bank_transfer',

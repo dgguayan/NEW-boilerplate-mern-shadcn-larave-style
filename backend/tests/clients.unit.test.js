@@ -65,3 +65,22 @@ test('healthScore scales contact linearly and bands the middle', () => {
   assert.equal(h.band, 'attention');
   assert.equal(sum(h), h.score);
 });
+
+test('invoiceTotals: overdue only after the due day has ended', () => {
+  const inv = { status: 'sent', items: [{ quantity: 1, unitPrice: 100 }], dueDate: new Date('2026-06-15T00:00:00Z') };
+  assert.equal(invoiceTotals(inv, new Date('2026-06-15T00:00:00Z')).state, 'sent');
+  assert.equal(invoiceTotals(inv, new Date('2026-06-15T23:59:59Z')).state, 'sent');
+  assert.equal(invoiceTotals(inv, new Date('2026-06-16T00:00:00Z')).state, 'overdue');
+  assert.equal(invoiceTotals({ ...inv, payments: [{ amount: 10 }] }, new Date('2026-06-15T12:00:00Z')).state, 'partly_paid');
+});
+
+test('healthScore without money ignores invoices and rescales to 0-100', () => {
+  const base = { daysSinceContact: 3, projectsOnTrack: 1, openDeals: 1, sentiment: 'happy', outstandingAmount: 100 };
+  const clean = healthScore({ ...base, overdueAmount: 0, money: false });
+  const late = healthScore({ ...base, overdueAmount: 100, money: false });
+  assert.ok(!clean.factors.some((f) => f.key === 'invoices'));
+  assert.equal(clean.score, 100);
+  assert.deepEqual(late, clean);
+  const mid = healthScore({ daysSinceContact: 200, projectsOnTrack: 0, projectsLate: 1, openDeals: 0, sentiment: 'neutral', money: false });
+  assert.equal(mid.score, Math.round((mid.factors.reduce((n, f) => n + f.points, 0) / 75) * 100));
+});
