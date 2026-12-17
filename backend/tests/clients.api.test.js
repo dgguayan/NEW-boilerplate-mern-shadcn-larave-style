@@ -65,6 +65,10 @@ test('malformed ids are not found; validation failures use the shared shape; acc
   assert.equal(invalid.body.message, 'Validation failed');
   await call('Alice', 'POST', '/clients', { name: 'Unsafe', website: 'javascript:alert(1)' }, 422);
   await call('Bob', 'POST', '/clients', { name: 'Denied' }, 403);
+  const badQuery = await raw('Alice', 'GET', '/clients?status=bogus');
+  assert.equal(badQuery.status, 422);
+  assert.equal(badQuery.body.message, 'Validation failed');
+  assert.ok(badQuery.body.errors.length && badQuery.body.errors.every((m) => !m.includes('"')));
   const client = await make('Alice', { name: 'Globex' });
   await get('Outsider', `/clients/${client._id}`, 404);
   await call('Outsider', 'PATCH', `/clients/${client._id}`, { status: 'active' }, 404);
@@ -106,9 +110,12 @@ test('profile and list: money is stripped for the user role and present for mana
   assert.ok(!('lifetimeValue' in bobRow) && !('outstanding' in bobRow));
   assert.ok(!('outstanding' in asBob));
   assert.equal(asBob.canCreate, false);
+  assert.ok(!bobRow.health.factors.some((f) => f.key === 'invoices'));
+  assert.ok(row.health.factors.some((f) => f.key === 'invoices'));
   const profileBob = await get('Bob', `/clients/${client._id}`);
   assert.equal(profileBob.seesMoney, false);
   assert.equal(profileBob.canEdit, false);
+  assert.ok(!profileBob.health.factors.some((f) => f.key === 'invoices'));
   assert.ok(!('lifetimeValue' in profileBob.metrics) && !('outstanding' in profileBob.metrics));
   const profileAlice = await get('Alice', `/clients/${client._id}`);
   assert.equal(profileAlice.seesMoney, true);

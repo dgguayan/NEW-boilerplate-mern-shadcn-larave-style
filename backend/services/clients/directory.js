@@ -6,7 +6,7 @@ import { notify, quietly } from '../notification.service.js';
 import { audit } from '../../utils/audit.js';
 import { invoiceTotals } from './money.js';
 import { healthScore } from './health.js';
-import { canCreate, canEdit, loadClient, seesMoney, stripMoney } from './access.js';
+import { canCreate, canEdit, loadClient, seesMoney, stripHealth, stripMoney } from './access.js';
 
 export const TRASH_DAYS = 30;
 const DAY = 86_400_000;
@@ -111,7 +111,7 @@ export async function listClients({ user, query = {} }) {
       ...c,
       ownerName: owners.get(String(c.ownerId)) || null,
       teamName: teams.get(String(c.teamId)) || null,
-      health: m.health,
+      health: stripHealth(user, m.health),
       lifetimeValue: m.lifetimeValue,
       outstanding: m.outstanding,
       starred: !!pref?.starred,
@@ -123,7 +123,7 @@ export async function listClients({ user, query = {} }) {
     total: items.length,
     active: items.filter((c) => c.status === 'active').length,
     lead: items.filter((c) => c.status === 'lead').length,
-    atRisk: items.filter((c) => c.sentiment === 'at_risk' || c.health.band === 'at_risk').length,
+    atRisk: items.filter((c) => c.sentiment === 'at_risk' || c.health?.band === 'at_risk').length,
   };
   return { items, counts, ...(seesMoney(user) && { outstanding }), canCreate: canCreate(user) };
 }
@@ -135,14 +135,14 @@ export async function getClient({ user, id }) {
     measure(user.tenantId, [client]),
     ClientPref.findOne({ tenantId: user.tenantId, userId: user.userId, clientId: client._id }).lean(),
     ClientContact.countDocuments({ tenantId: user.tenantId, clientId: client._id, archivedAt: null }),
-    client.ownerId ? User.findById(client.ownerId).select('name').lean() : null,
-    client.teamId ? Team.findById(client.teamId).select('name').lean() : null,
+    client.ownerId ? User.findOne({ _id: client.ownerId, tenantId: user.tenantId }).select('name').lean() : null,
+    client.teamId ? Team.findOne({ _id: client.teamId, tenantId: user.tenantId }).select('name').lean() : null,
   ]);
   const m = measured.get(String(client._id));
   return {
     client: { ...client, ownerName: owner?.name || null, teamName: team?.name || null, starred: !!pref?.starred, pinned: !!pref?.pinned },
     metrics: stripMoney(user, { contacts, openDeals: m.openDeals, openDealValue: m.openDealValue, lifetimeValue: m.lifetimeValue, outstanding: m.outstanding, overdue: m.overdue }),
-    health: m.health,
+    health: stripHealth(user, m.health),
     canEdit: canEdit(user, client),
     seesMoney: seesMoney(user),
   };
@@ -202,7 +202,7 @@ export async function updateClient({ req, user, id, data }) {
   try {
     await Client.updateOne({ _id: client._id, tenantId: user.tenantId }, { $set: changes }, { runValidators: true });
   } catch (err) { onDuplicateKey(err); }
-  const fresh = await Client.findById(client._id).lean();
+  const fresh = await Client.findOne({ _id: client._id, tenantId: user.tenantId }).lean();
   if (data.ownerId && String(data.ownerId) !== previousOwner) await notifyOwner(user, fresh, data.ownerId);
   log(req, 'updated', fresh, `Updated client “${fresh.name}” (${Object.keys(data).join(', ')})`);
   return { client: fresh };
@@ -211,7 +211,7 @@ export async function updateClient({ req, user, id, data }) {
 export async function trashClient({ req, user, id }) {
   const client = await loadClient(user, id);
   if (!canEdit(user, client)) throw fail('Only the client’s owner or an administrator can move it to the trash', 403);
-  await Client.updateOne({ _id: client._id }, { $set: { deletedAt: new Date(), deletedBy: user.userId } });
+  await Client.updateOne({ _id: client._id, tenantId: user.tenantId }, { $set: { deletedAt: new Date(), deletedBy: user.userId } });
   log(req, 'trashed', client, `Moved client “${client.name}” to the trash`);
   return { id: String(client._id) };
 }
@@ -220,7 +220,7 @@ export async function restoreClient({ req, user, id }) {
   const client = await loadClient(user, id, { trashed: true });
   if (!canEdit(user, client)) throw fail('Only the client’s owner or an administrator can restore it', 403);
   try {
-    await Client.updateOne({ _id: client._id }, { $set: { deletedAt: null, deletedBy: null } });
+    await Client.updateOne({ _id: client._id, tenantId: user.tenantId }, { $set: { deletedAt: null, deletedBy: null } });
   } catch (err) {
     if (err?.code === 11000) throw fail(`Another client is already named “${client.name}”. Rename one of them first.`, 409);
     throw err;

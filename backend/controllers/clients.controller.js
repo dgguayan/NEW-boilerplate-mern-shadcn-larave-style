@@ -11,9 +11,9 @@ const handle = (fn) => async (req, res, next) => {
 };
 
 const query = (schema, req, res) => {
-  const { value, error } = schema.validate(req.query, { stripUnknown: true });
+  const { value, error } = schema.validate(req.query, { stripUnknown: true, abortEarly: false });
   if (error) {
-    apiResponse.error(res, error.details[0].message.replace(/"/g, "'"), 422);
+    apiResponse.error(res, 'Validation failed', 422, error.details.map((d) => d.message.replace(/"/g, "'")));
     return null;
   }
   return value;

@@ -18,6 +18,10 @@ export function stripMoney(user, obj) {
   return copy;
 }
 
+// The invoices factor (0, 12 or 25) would reveal whether invoices are overdue.
+export const stripHealth = (user, health) =>
+  seesMoney(user) || !health ? health : { ...health, factors: health.factors.filter((f) => f.key !== 'invoices') };
+
 export async function loadClient(user, id, { trashed = false } = {}) {
   const client = await Client.findOne({ _id: id, tenantId: user.tenantId, deletedAt: trashed ? { $ne: null } : null });
   if (!client) throw fail('Client not found', 404);
