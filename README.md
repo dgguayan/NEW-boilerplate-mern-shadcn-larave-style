@@ -81,6 +81,19 @@ Run `npm run seed:teams` from `backend/` to add the showcase directly to the exi
 
 Start with **Storefront Experience** for tasks and workload reports, **Pickup Launch Council** for cross-department work, and **Financial Close** for completed goals. **North Region Rollout Pod** demonstrates an empty roster, and **Spring Partner Roadshow** is available in Trash.
 
+## Clients
+
+Client management at `/clients`: directory, profile, contacts, deals pipeline, invoices and payments, timeline, tasks, files, custom fields, health score, import and merge.
+
+- Managers and administrators can add clients. A client's owner or an administrator can edit it, move it to the trash (kept 30 days) and manage its deals and invoices. Custom fields, merge and permanent deletion are for administrators.
+- People with the `user` role never see deal values, invoices, payments, lifetime value or outstanding amounts. The server strips them and the tabs are hidden.
+- Invoice numbers run `INV-YYYY-0001` per workspace and are never reused. Only drafts can be edited; paid and void invoices are final.
+- Nothing extra to set up and no replica set needed.
+
+### Clients sample data
+
+Run `cd backend && npm run seed:clients` after `npm run seed` (and optionally `seed:documents` / `seed:calendar`, whose first few files and events it links to clients). It replaces the Acme workspace's clients data only: about 30 clients across every status, tier, industry, source and sentiment, so every health band shows; contacts, timeline entries with mentions and pinned notes, tasks, deals in every stage, invoices in every state (draft, sent, partly paid, paid, overdue, void), custom fields of every type, a trashed client, and "Pied Piper" / "Pied Piper, Inc." as near-duplicates to try merge. The ten client names on the seeded projects become clients and those projects are linked. Sign in as `admin@acme.com` for starred, pinned and a saved view, or `user@acme.com` to see what the `user` role can't. Rerun it any time; it never touches another workspace.
+
 ## Messages
 
 Real-time direct and group chat at `/messages`, inside each workspace.
