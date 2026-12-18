@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { DateTime } from 'luxon';
 import { buckets, resolveRange } from '../services/reports/range.js';
+import { rangeDays } from '../services/reports/datasets/shared.js';
+import { configSchema, dashboardSchema, dashboardUpdateSchema, noteSchema, overviewSchema, querySchema, runSchema } from '../validators/reports.validators.js';
 import { drillPath } from '../services/reports/drill.js';
 import { changeOf, runQuery } from '../services/reports/engine.js';
 
@@ -73,4 +76,41 @@ test('runQuery itself rejects an unknown time zone, even when the validator is s
     runQuery({ role: 'admin', tenantId: 't', userId: 'u' }, { dataset: 'clients', measure: 'count', zone: 'local' }),
     (err) => err.status === 422 && err.message === 'Unknown time zone.',
   );
+});
+
+// ---- A1: a custom range is the calendar days people chose ----
+const stored = (day) => `${day}T00:00:00.000Z`; // how ranges were kept before: the same day written as an instant
+for (const zone of ['America/New_York', 'Asia/Manila', 'UTC']) {
+  test(`a custom range keeps its calendar days in ${zone}, also when it was stored in the long form`, () => {
+    const first = DateTime.fromISO('2026-11-04', { zone }).toJSDate();
+    const last = DateTime.fromISO('2026-11-07', { zone }).toJSDate(); // exclusive
+    for (const range of [{ from: '2026-11-04', to: '2026-11-06' }, { from: stored('2026-11-04'), to: stored('2026-11-06') }, { from: new Date(stored('2026-11-04')), to: new Date(stored('2026-11-06')) }]) {
+      const got = resolveRange(range, zone);
+      assert.equal(got.start.toISOString(), first.toISOString());
+      assert.equal(got.end.toISOString(), last.toISOString());
+      assert.equal(got.label, 'Nov 4 – Nov 6, 2026');
+      assert.deepEqual(buckets(got.start, got.end, 'day', zone).map((b) => b.key), ['2026-11-04', '2026-11-05', '2026-11-06']);
+      assert.deepEqual(rangeDays({ range, zone }), ['2026-11-04', '2026-11-06']);
+    }
+  });
+}
+
+test('the validators hand a day on as it was typed, and cut an older long form to its day', () => {
+  const ok = (schema, value) => { const out = schema.validate(value); assert.equal(out.error, undefined, out.error?.message); return out.value; };
+  const base = { dataset: 'clients', measure: 'count' };
+  for (const [from, to] of [['2026-11-04', '2026-11-06'], [stored('2026-11-04'), stored('2026-11-06')]]) {
+    const range = { from: '2026-11-04', to: '2026-11-06' };
+    assert.deepEqual(ok(querySchema, { ...base, range: { from, to } }).range, range);
+    assert.deepEqual(ok(configSchema, { ...base, range: { from, to } }).range, range);
+    assert.deepEqual(ok(runSchema, { range: { from, to } }).range, range);
+    assert.deepEqual(ok(dashboardSchema, { name: 'D', range: { from, to } }).range, range);
+    assert.deepEqual(ok(dashboardUpdateSchema, { range: { from, to } }).range, range);
+    const flat = ok(overviewSchema, { from, to });
+    assert.deepEqual([flat.from, flat.to], ['2026-11-04', '2026-11-06']);
+    assert.equal(ok(noteSchema, { date: from, text: 'x' }).date, '2026-11-04');
+  }
+  for (const bad of ['2026-02-30', '04/11/2026', 'soon', '2026-11', '']) {
+    assert.ok(querySchema.validate({ ...base, range: { from: bad, to: '2026-11-06' } }).error, bad);
+    assert.ok(noteSchema.validate({ date: bad, text: 'x' }).error, bad);
+  }
 });

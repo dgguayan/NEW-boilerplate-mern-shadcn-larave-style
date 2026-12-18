@@ -259,3 +259,31 @@ describe("after a report link was applied, the table's filters belong to the tab
     expect(clearDrillParams(new URLSearchParams("via=reports-applied&owner=Jane&unpaid=1&q=x"), ["owner", "unpaid"]).toString()).toBe("q=x")
   })
 })
+
+describe("report dates are compared by day in the zone the report used", () => {
+  // Issued on 4 November as New York writes it (local midnight), and late on 4 November in UTC, which is 5 November in Manila.
+  const issued = { status: "sent", issueDate: "2026-11-04T05:00:00.000Z", totals: {} }
+  const closed = { stage: "won", closedAt: "2026-11-04T23:30:00.000Z" }
+  const on = (d, zone) => ({ issuedFrom: d, issuedTo: d, closedFrom: d, closedTo: d, zone })
+  it("invoices by the day they were issued", () => {
+    const manila = { ...issued, issueDate: "2026-11-03T16:00:00.000Z" } // 4 November, midnight in Manila
+    expect(matchInvoice(on("2026-11-04", "Asia/Manila"), manila)).toBe(true)
+    expect(matchInvoice(on("2026-11-03", "Asia/Manila"), manila)).toBe(false)
+    expect(matchInvoice(on("2026-11-04", "America/New_York"), issued)).toBe(true)
+    expect(matchInvoice(on("2026-11-03", "America/New_York"), issued)).toBe(false)
+    expect(matchInvoice(on("2026-11-03", "America/New_York"), manila)).toBe(true)
+  })
+  it("deals by the day they closed", () => {
+    expect(matchDeal(on("2026-11-05", "Asia/Manila"), closed)).toBe(true)
+    expect(matchDeal(on("2026-11-04", "Asia/Manila"), closed)).toBe(false)
+    expect(matchDeal(on("2026-11-04", "America/New_York"), closed)).toBe(true)
+    expect(matchDeal(on("2026-11-03", "America/New_York"), { ...closed, closedAt: "2026-11-04T03:00:00.000Z" })).toBe(true)
+  })
+  it("a project's due date is a plain date and stays that day in every zone", () => {
+    const project = { status: "active", dueDate: "2026-11-04T00:00:00.000Z" }
+    for (const zone of ["America/New_York", "Asia/Manila", "UTC"]) {
+      expect(matchProject({ dueFrom: "2026-11-04", dueTo: "2026-11-04", zone }, project)).toBe(true)
+      expect(matchProject({ dueFrom: "2026-11-03", dueTo: "2026-11-03", zone }, project)).toBe(false)
+    }
+  })
+})

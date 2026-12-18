@@ -84,9 +84,19 @@ export async function aggregate(model, pipeline) {
   }
 }
 
+// A field that holds a plain day (a project's due date, kept as midnight UTC) belongs to that day in every zone: the
+// report's days are taken as they are named, and the buckets are cut in UTC.
+const asPlainDays = (span, zone) => {
+  const at = (date) => new Date(`${DateTime.fromJSDate(date, { zone }).toISODate()}T00:00:00Z`);
+  return { start: at(span.start), end: at(span.end) };
+};
+
 // Aggregate one span into cells: { dims: [raw...], t?: bucketKey, c?: currency, value, n }.
-async function cellsFor(ctx, span, { dims, interval }) {
-  const { entry, measure, dateField, zone, user, money } = ctx;
+async function cellsFor(ctx, asked, { dims, interval }) {
+  const { entry, measure, dateField, user, money } = ctx;
+  const plainDay = (entry.plainDates || []).includes(dateField);
+  const zone = plainDay ? 'UTC' : ctx.zone;
+  const span = plainDay ? asPlainDays(asked, ctx.zone) : asked;
   const { model, match, pre = [] } = await entry.source(user, { dims, filters: ctx.filters }); // the dims let a source skip joins it doesn't need
   const base = { ...match };
   if (typeof base.tenantId === 'string') base.tenantId = oid(base.tenantId);

@@ -1,6 +1,7 @@
 // The pure rules of the report builder: which choices are valid after each step, the query they make, how a
 // curated card turns into a saved report, and where a new dashboard widget goes. No React in here, so it can be tested.
 import { DateTime } from "luxon"
+import { calendarRange } from "./days.js"
 import { configView, isAsOfView, isListView, viewFor } from "./views.jsx"
 
 export const INTERVAL_OPTIONS = [
@@ -137,7 +138,7 @@ export function configToDraft(catalog, config, chart) {
     interval: isSpecial(entry) ? "" : config.interval || "",
     filters: clean(config.filters),
     chart: chart || "bar",
-    range: config.range || { preset: "last90" },
+    range: calendarRange(config.range) || { preset: "last90" },
     compare: config.compare || "",
     // A view this build doesn't know, or one that isn't this report's, is let go: the report opens drawn plain.
     view: configView(config) || "",

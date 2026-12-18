@@ -7,8 +7,18 @@ export const DEFAULT_PRESET = 'last90';
 
 const fail = (message) => Object.assign(new Error(message), { status: 422 });
 
+/**
+ * The calendar day a date-only value names ("2026-11-04"), or null when there is none. A day is never read as an instant:
+ * older records keep theirs as "2026-11-04T00:00:00.000Z", which is still 4 November, also west of Greenwich.
+ */
+export function calendarDay(value) {
+  const text = (value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : String(value ?? '')).trim();
+  const day = /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(text)?.[1];
+  return day && DateTime.fromISO(day, { zone: 'UTC' }).isValid ? day : null;
+}
+
 const parseDay = (value, zone, name) => {
-  const day = DateTime.fromISO(String(value), { zone });
+  const day = DateTime.fromISO(calendarDay(value) || '', { zone });
   if (!day.isValid) throw fail(`The “${name}” date isn’t valid.`);
   return day.startOf('day');
 };

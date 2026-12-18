@@ -55,6 +55,7 @@ register({
   currencyPath: 'currency',
   earlyDate: { createdAt: 'createdAt', dueDate: 'dueDate', completedAt: 'completedAt' },
   dateFields: ['createdAt', 'dueDate', 'completedAt', '_asOf'],
+  plainDates: ['dueDate'],
   defaultDateField: 'createdAt',
   dimensions: {
     status: { label: 'Status', kind: 'enum', path: 'status', labels: labels(['active', 'inactive', 'archived']) },

@@ -1,9 +1,11 @@
 import Joi from 'joi';
 import { IANAZone } from 'luxon';
-import { INTERVALS, PRESETS } from '../services/reports/range.js';
+import { calendarDay, INTERVALS, PRESETS } from '../services/reports/range.js';
 import { viewFits } from '../services/reports/views.js';
 
-const day = Joi.string().isoDate();
+// A calendar day, handed on as the ten characters people chose and never turned into an instant (that moved it by a day in
+// some time zones). The long form an older record or client may still hold is cut to its day.
+const day = Joi.string().custom((value, helpers) => calendarDay(value) || helpers.error('string.isoDate'));
 const range = Joi.alternatives().try(
   Joi.object({ preset: Joi.string().valid(...PRESETS.filter((p) => p !== 'custom')).required() }),
   Joi.object({ from: day.required(), to: day.required() }),

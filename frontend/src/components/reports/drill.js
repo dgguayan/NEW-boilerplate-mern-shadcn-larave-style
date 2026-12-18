@@ -76,10 +76,12 @@ function build(raw, rules) {
   return { filters, ignored }
 }
 
-const dayOf = (value) => (value ? new Date(value).toISOString().slice(0, 10) : null)
-const inDays = (value, from, to) => {
+const ownZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+// The day an instant falls on, in the zone the report used (the reader's own unless the link names one).
+const dayOf = (value, zone) => (value ? DateTime.fromJSDate(new Date(value), { zone: zone || ownZone() }).toISODate() : null)
+const inDays = (value, from, to, zone) => {
   if (!from && !to) return true
-  const at = dayOf(value)
+  const at = dayOf(value, zone)
   return Boolean(at) && (!from || at >= from) && (!to || at <= to)
 }
 const same = (a, b) => String(a ?? "") === String(b ?? "")
@@ -170,7 +172,7 @@ export function matchInvoice(filters, invoice, now = new Date()) {
   if (client && !same(invoice.clientId, client)) return false
   if (currency && (invoice.currency || "USD") !== currency) return false
   if (ageing && !(owed && ageingBucket(invoice.dueDate, now) === ageing)) return false
-  return inDays(invoice.issueDate, issuedFrom, issuedTo)
+  return inDays(invoice.issueDate, issuedFrom, issuedTo, filters.zone)
 }
 
 // A plan says what a page does with a drill: `patch` rewrites the address (a param with a matching table
@@ -278,7 +280,7 @@ export function matchDeal(filters, deal) {
   if (outcome && deal.stage !== outcome) return false
   if (owner && !same(deal.ownerId, owner)) return false
   if (client && !same(deal.clientId, client)) return false
-  return inDays(deal.closedAt, closedFrom, closedTo)
+  return inDays(deal.closedAt, closedFrom, closedTo, filters.zone)
 }
 
 /* ── Projects ──────────────────────────────────────────── */
@@ -306,7 +308,8 @@ export function matchProject(filters, project, now = new Date()) {
   if (client && !same(project.clientId, client)) return false
   // Open with a deadline in the past, as the reports count it.
   if (overdue && !(!project.completedAt && project.dueDate && new Date(project.dueDate) < now)) return false
-  return inDays(project.dueDate, dueFrom, dueTo)
+  // A due date is a plain day, kept as midnight UTC.
+  return inDays(project.dueDate, dueFrom, dueTo, "UTC")
 }
 
 /* ── Team work ─────────────────────────────────────────── */

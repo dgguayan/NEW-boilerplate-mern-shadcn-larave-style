@@ -782,3 +782,36 @@ test('overview: active and overdue projects are counted as they stand now, whate
   const catalog = await call('Alice', 'GET', '/reports/catalog');
   assert.ok(catalog.datasets.every((d) => d.dateFields.every((f) => !f.startsWith('_'))));
 });
+
+// ---- A1 and A2: the whole chain, from the days asked for to the buckets and the links ----
+test('a custom range keeps its days from the request to the buckets and the drill dates, in New York, Manila and UTC', async () => {
+  const tenant = await Tenant.create({ name: 'Days', slug: 'days-reports-test' });
+  const boss = await User.create({ name: 'Days', role: 'admin', tenantId: tenant._id, email: 'days@reports.test', passwordHash: 'unused' });
+  accounts.Days = { id: String(boss._id), tenantId: tenant._id, token: signAccessToken({ userId: boss._id, role: 'admin', tenantId: tenant._id, name: 'Days' }) };
+  const client = await seed(tenant._id, 'Daily');
+  const line = { items: [{ description: 'x', quantity: 1, unitPrice: 10 }], status: 'sent', currency: 'USD', tenantId: tenant._id, clientId: client._id, dueDate: new Date('2026-12-30') };
+  let n = 0;
+  for (const zone of ['America/New_York', 'Asia/Manila', 'UTC']) {
+    await ClientInvoice.deleteMany({ tenantId: tenant._id });
+    for (const day of ['2026-11-03', '2026-11-04', '2026-11-06', '2026-11-07']) {
+      n += 1;
+      await ClientInvoice.create({ ...line, number: `D-${n}`, issueDate: DateTime.fromISO(day, { zone }).toJSDate() });
+    }
+    for (const range of [{ from: '2026-11-04', to: '2026-11-06' }, { from: '2026-11-04T00:00:00.000Z', to: '2026-11-06T00:00:00.000Z' }]) {
+      const data = await query('Days', { dataset: 'invoices', measure: 'count', interval: 'day', range, zone });
+      assert.deepEqual(data.rows.map((r) => [r.keys.date.value, r.value]), [['2026-11-04', 1], ['2026-11-05', 0], ['2026-11-06', 1]], zone);
+      const whole = await query('Days', { dataset: 'invoices', measure: 'count', groupBy: ['status'], range, zone });
+      assert.equal(whole.rows[0].value, 2);
+      assert.match(whole.rows[0].drill, /issuedFrom=2026-11-04&issuedTo=2026-11-06/);
+    }
+  }
+});
+
+test('a project’s due date is a plain date: it is counted on that day whatever the zone', async () => {
+  const { id, tenantId } = accounts.Days;
+  await Project.create({ tenantId, createdBy: id, title: 'Due on the fourth', dueDate: new Date('2026-11-04') });
+  for (const zone of ['America/New_York', 'Asia/Manila', 'UTC']) {
+    const data = await query('Days', { dataset: 'projects', measure: 'count', dateField: 'dueDate', interval: 'day', range: { from: '2026-11-03', to: '2026-11-05' }, zone });
+    assert.deepEqual(data.rows.map((r) => r.value), [0, 1, 0], zone);
+  }
+});

@@ -2,6 +2,7 @@
 // Reports page already uses (`range`, `from`, `to`, `compare`, `owner`, `team`, `client`, `tag`, `currency`) plus `off`. A
 // dashboard can also store a range and filters of its own; those are what the bar starts from. Pure, so it is tested without a browser.
 import { entryOf } from "./builder.js"
+import { calendarRange } from "./days.js"
 import { COMPARES, FILTER_KEYS, offKeys, PRESETS } from "./params.js"
 import { isAsOfView } from "./views.jsx"
 
@@ -14,8 +15,8 @@ const sameRange = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? nu
 
 function storedRange(range) {
   if (range?.preset && PRESET_KEYS.includes(range.preset)) return { preset: range.preset }
-  if (range?.from && range?.to && DAY.test(range.from) && DAY.test(range.to)) return { from: range.from, to: range.to }
-  return null
+  const days = calendarRange(range)
+  return days?.from && DAY.test(days.from) && DAY.test(days.to) ? { from: days.from, to: days.to } : null
 }
 
 function storedFilters(filters) {
@@ -134,7 +135,7 @@ export function widgetPlan(config, override, catalog) {
     else ignored.push(FILTER_LABELS[key] || key)
   }
   const useRange = Boolean(override.range) && !asOf
-  const range = useRange ? override.range : own.range
+  const range = useRange ? override.range : calendarRange(own.range)
   const compare = useRange ? override.compare || undefined : own.compare
   const { view, ...rest } = own
   const query = { ...rest, ...(view && { view }), ...(range && { range }), compare, filters }

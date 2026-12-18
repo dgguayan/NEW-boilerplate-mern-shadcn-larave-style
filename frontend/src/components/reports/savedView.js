@@ -1,6 +1,7 @@
 // What an open saved report runs with and shows. It runs with its own range, comparison and filters until the reader
 // chooses one in the filter bar: only choices that are in the address count, and each one replaces just its own part.
 import { describeFilterParts } from "./builder.js"
+import { calendarRange } from "./days.js"
 import { COMPARES, FILTER_KEYS, offKeys, rangeLabel } from "./params.js"
 
 /** Which of the page's settings the address carries (a default range or `compare=none` counts: the reader picked it). */
@@ -13,7 +14,10 @@ export function explicitOf(searchParams, locked = []) {
   return { range, compare, filters, off, any: range || compare || filters.length > 0 || off.length > 0 }
 }
 
-const configRange = (range = { preset: "last90" }) => (range.from ? { range: "custom", from: range.from, to: range.to } : { range: range.preset, from: "", to: "" })
+function configRange(stored = { preset: "last90" }) {
+  const range = calendarRange(stored)
+  return range.from ? { range: "custom", from: range.from, to: range.to } : { range: range.preset, from: "", to: "" }
+}
 const rangeOf = (shown) => (shown.range === "custom" && shown.from && shown.to ? { from: shown.from, to: shown.to } : { preset: shown.range === "custom" ? "last90" : shown.range })
 
 /** The page's params with the report's own settings underneath: what the filter bar shows. `extra` holds saved filters the bar has no field for. */
