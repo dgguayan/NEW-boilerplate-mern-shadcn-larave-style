@@ -52,5 +52,8 @@ const projectSchema = new mongoose.Schema(
 // Compound index for all tenant-scoped queries
 projectSchema.index({ tenantId: 1, deleted: 1, createdAt: -1 });
 projectSchema.index({ tenantId: 1, clientId: 1 });
+// Reports: date-range matches.
+projectSchema.index({ tenantId: 1, deleted: 1, dueDate: 1 });
+projectSchema.index({ tenantId: 1, deleted: 1, completedAt: 1 });
 
 export default mongoose.model('Project', projectSchema);

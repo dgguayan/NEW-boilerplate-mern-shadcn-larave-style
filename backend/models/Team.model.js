@@ -140,6 +140,9 @@ task.index({ tenantId: 1, teamId: 1, status: 1, dueAt: 1 });
 task.index({ tenantId: 1, teamId: 1, assigneeId: 1, status: 1 });
 task.index({ tenantId: 1, teamId: 1, updatedAt: -1, _id: -1 });
 task.index({ tenantId: 1, teamId: 1, completedAt: 1 });
+// Reports: date-range matches over the viewer's teams.
+task.index({ tenantId: 1, teamId: 1, createdAt: 1 });
+task.index({ tenantId: 1, teamId: 1, dueAt: 1 });
 task.index({ status: 1, dueAt: 1, _id: 1 });
 
 const post = new Schema({

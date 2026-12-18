@@ -28,7 +28,9 @@ const projectMatch = (user, extra = {}) => {
 
 // Adds the linked client's currency (else USD), a stable client group key, and the overdue flag.
 const projectFields = (user, now = new Date()) => [
-  { $lookup: { from: Client.collection.name, localField: 'clientId', foreignField: '_id', as: '_c', pipeline: [{ $match: { tenantId: oid(user.tenantId) } }, { $project: { currency: 1, name: 1 } }] } },
+  // A plain _id join (fast); the tenant check below keeps another workspace's client out.
+  { $lookup: { from: Client.collection.name, localField: 'clientId', foreignField: '_id', as: '_c' } },
+  { $addFields: { _c: { $filter: { input: '$_c', cond: { $eq: ['$$this.tenantId', oid(user.tenantId)] } } } } },
   {
     $addFields: {
       currency: { $ifNull: [{ $arrayElemAt: ['$_c.currency', 0] }, 'USD'] },

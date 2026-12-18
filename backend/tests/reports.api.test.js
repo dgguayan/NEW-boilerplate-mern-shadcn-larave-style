@@ -76,6 +76,7 @@ async function call(actor, method, path, body, status = 200) {
 }
 const query = (actor, body, status = 200) => call(actor, 'POST', '/reports/query', { dataset: 'clients', measure: 'count', range: { preset: 'last90' }, ...body }, status);
 const seed = (tenant, name, extra = {}) => Client.create({ tenantId: tenant, name, ...extra });
+const alice0Has = (cat) => cat.datasets.find((d) => d.key === 'projects').measures.some((m) => m.key === 'budget' && m.money);
 const rowOf = (data, dim, value) => data.rows.find((r) => r.keys[dim].value === value);
 
 test('requires sign-in and validates the body', async () => {
@@ -101,6 +102,9 @@ test('the catalog hides money from role user and lists tabs by role', async () =
   assert.ok(bob.datasets.some((d) => d.key === 'clients'));
   assert.ok(!bob.datasets.some((d) => d.key === 'test-money'));
   assert.ok(bob.datasets.every((d) => d.measures.every((m) => !m.money)));
+  const bobProjects = bob.datasets.find((d) => d.key === 'projects');
+  assert.deepEqual(bobProjects.measures.map((m) => m.key), ['count']);
+  assert.ok(alice0Has(await call('Alice', 'GET', '/reports/catalog')));
   assert.ok(!bob.tabs.includes('revenue') && !bob.tabs.includes('messaging') && bob.tabs.includes('clients'));
   const alice = await call('Alice', 'GET', '/reports/catalog');
   assert.equal(alice.seesMoney, true);
