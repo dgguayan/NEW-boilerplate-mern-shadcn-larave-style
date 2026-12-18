@@ -20,8 +20,9 @@
 //   columns      for a list: `{ header, align?, cell(row, { currency, meta }), csv(row, { currency, meta }) }`
 //   footer(result)  a note under the figures
 import { HealthBadge } from "@/components/clients/shared.jsx"
-import { formatDate, label } from "@/components/clients/format.js"
+import { label } from "@/components/clients/format.js"
 import { Status } from "@/components/teams/shared.jsx"
+import { formatDay } from "./days.js"
 import { clientLink, money, RecordLink } from "./tabs/parts.jsx"
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -46,7 +47,7 @@ function historyNote(result) {
   const start = result.meta?.historyStart
   return (
     <p className="mt-2 text-xs text-muted-foreground">
-      {start ? `Churned and reactivated counts start on ${formatDate(start)}; earlier changes weren’t recorded.` : "No status changes have been recorded yet, so churned and reactivated counts are 0."}
+      {start ? `Churned and reactivated counts start on ${formatDay(start)}; earlier changes weren’t recorded.` : "No status changes have been recorded yet, so churned and reactivated counts are 0."}
     </p>
   )
 }
@@ -65,7 +66,7 @@ const AT_RISK_COLUMNS = [
 ]
 const NO_CONTACT_COLUMNS = [
   { header: "Client", cell: (row) => clientLink(row.client), csv: (row) => row.client.name },
-  { header: "Last contact", cell: (row) => (row.lastContactAt ? formatDate(row.lastContactAt) : "Never"), csv: (row) => (row.lastContactAt ? formatDate(row.lastContactAt) : "Never") },
+  { header: "Last contact", cell: (row) => (row.lastContactAt ? formatDay(row.lastContactAt) : "Never"), csv: (row) => (row.lastContactAt ? formatDay(row.lastContactAt) : "Never") },
   { header: "Days", align: "right", cell: (row) => row.days ?? "—", csv: (row) => row.days ?? "" },
 ]
 const BUDGET_COLUMNS = [

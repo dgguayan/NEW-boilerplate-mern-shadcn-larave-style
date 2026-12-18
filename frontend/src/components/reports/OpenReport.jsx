@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Link } from "react-router-dom"
-import { ArrowLeft, SquarePen, X } from "lucide-react"
+import { ArrowLeft, CalendarClock, Share2, SquarePen, X } from "lucide-react"
 
 import { errorMessage, getSaved, runSaved, wasCancelled } from "@/api/reports.api"
 import { ErrorNotice } from "@/components/clients/shared.jsx"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useAuth } from "@/hooks/useAuth"
+import { canAutomate, canShareLinks } from "./automation.js"
 import { cardChart } from "./builder.js"
 import { VISIBILITY_LABELS } from "./messages.js"
 import { AddNoteDialog, useReportNotes } from "./NoteMarkers.jsx"
 import { NotesPanel } from "./NotesPanel.jsx"
 import { ReportScope, useReportScope } from "./params.js"
 import { ReportCard } from "./ReportCard.jsx"
+import { ScheduleDialog } from "./ScheduleDialog.jsx"
+import { ShareDialog } from "./ShareDialog.jsx"
 import { cardQueryOf, defaultChips, effectiveParams, explicitOf, filterChips, runArgsOf, runBodyOf, viewSummary } from "./savedView.js"
 import { entryOf } from "./builder.js"
 import { offKeys } from "./params.js"
@@ -33,8 +37,10 @@ export function ReportNotFound({ to = "/reports?tab=saved" }) {
 /** One saved report, full width. It runs as this viewer with the page's range and filters, and carries its notes. */
 export function OpenReport({ id }) {
   const scope = useReportScope()
+  const { user } = useAuth()
   const [searchParams] = useSearchParams()
   const [state, setState] = useState({})
+  const [dialog, setDialog] = useState(null)
   const { notes, reload: reloadNotes } = useReportNotes(id)
   const [addDate, setAddDate] = useState(null)
 
@@ -82,9 +88,13 @@ export function OpenReport({ id }) {
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onClick={back}><ArrowLeft data-icon="inline-start" /> Saved reports</Button>
         {report && (
-          <Button asChild variant="outline" size="sm" className="ml-auto">
-            <Link to={`/reports/builder/${report.id}`}><SquarePen data-icon="inline-start" /> {report.canEdit ? "Edit in builder" : "Open in builder"}</Link>
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {canAutomate(user?.role) && <Button variant="outline" size="sm" onClick={() => setDialog("schedule")}><CalendarClock data-icon="inline-start" /> Schedule</Button>}
+            {canShareLinks(user?.role) && <Button variant="outline" size="sm" onClick={() => setDialog("share")}><Share2 data-icon="inline-start" /> Share link</Button>}
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/reports/builder/${report.id}`}><SquarePen data-icon="inline-start" /> {report.canEdit ? "Edit in builder" : "Open in builder"}</Link>
+            </Button>
+          </div>
         )}
       </div>
       {state.error && <ErrorNotice message={state.error} />}
@@ -127,6 +137,8 @@ export function OpenReport({ id }) {
           />
           </ReportScope.Provider>
           <NotesPanel reportId={report.id} notes={notes} onChanged={reloadNotes} />
+          {dialog === "schedule" && <ScheduleDialog target={{ type: "report", id: report.id, name: report.name }} zone={scope.zone} onClose={() => setDialog(null)} />}
+          {dialog === "share" && <ShareDialog target={{ type: "report", id: report.id, name: report.name }} catalog={scope.catalog} onClose={() => setDialog(null)} />}
           {addDate !== null && <AddNoteDialog reportId={report.id} date={addDate} onClose={() => setAddDate(null)} onAdded={reloadNotes} />}
         </>
       )}

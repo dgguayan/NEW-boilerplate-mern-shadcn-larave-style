@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { createColumnHelper } from "@tanstack/react-table"
 import { Link, useNavigate } from "react-router-dom"
-import { Copy, MoreHorizontal, Pencil, Plus, Star, Trash2 } from "lucide-react"
+import { CalendarClock, Copy, MoreHorizontal, Pencil, Plus, Share2, Star, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { createDashboard, deleteDashboard, errorMessage, getDashboard, listDashboards, setDefaultDashboard, updateDashboard, wasCancelled } from "@/api/reports.api"
@@ -15,9 +15,14 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useAuth } from "@/hooks/useAuth"
+import { canAutomate, canShareLinks } from "../automation.js"
 import { widgetsForSave } from "../builder.js"
 import { VISIBILITY_LABELS } from "../messages.js"
+import { useReportScope } from "../params.js"
 import { SaveReportDialog } from "../SaveReportDialog.jsx"
+import { ScheduleDialog } from "../ScheduleDialog.jsx"
+import { ShareDialog } from "../ShareDialog.jsx"
 
 const columnHelper = createColumnHelper()
 const SCOPES = [{ value: "mine", label: "Mine" }, { value: "shared", label: "Shared with me" }]
@@ -27,7 +32,7 @@ const EMPTY = {
 }
 const columnLabels = { default: "Default", name: "Name", owner: "Owner", visibility: "Visibility", widgets: "Widgets", updatedAt: "Updated" }
 
-function RowMenu({ item, onAction }) {
+function RowMenu({ item, onAction, role }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -38,6 +43,8 @@ function RowMenu({ item, onAction }) {
         <DropdownMenuItem onSelect={() => onAction("default", item)}><Star aria-hidden="true" /> {item.isDefault ? "Remove as default" : "Set as default"}</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onAction("duplicate", item)}><Copy aria-hidden="true" /> Duplicate</DropdownMenuItem>
         {item.canEdit && <DropdownMenuItem onSelect={() => onAction("rename", item)}><Pencil aria-hidden="true" /> Rename and sharing</DropdownMenuItem>}
+        {canAutomate(role) && <DropdownMenuItem onSelect={() => onAction("schedule", item)}><CalendarClock aria-hidden="true" /> Schedule…</DropdownMenuItem>}
+        {canShareLinks(role) && <DropdownMenuItem onSelect={() => onAction("share", item)}><Share2 aria-hidden="true" /> Share link…</DropdownMenuItem>}
         {item.canEdit && <DropdownMenuSeparator />}
         {item.canEdit && <DropdownMenuItem variant="destructive" onSelect={() => onAction("delete", item)}><Trash2 aria-hidden="true" /> Delete</DropdownMenuItem>}
       </DropdownMenuContent>
@@ -48,6 +55,8 @@ function RowMenu({ item, onAction }) {
 /** The Dashboards tab: Mine and Shared with me, with the default one first, and New, Set as default, Rename, Duplicate and Delete. */
 export function DashboardsTab() {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const reports = useReportScope()
   const [scope, setScope] = useState("mine")
   const [state, setState] = useState({})
   const [version, setVersion] = useState(0)
@@ -67,7 +76,7 @@ export function DashboardsTab() {
 
   const onAction = useCallback(async (kind, item) => {
     if (kind === "open") open(item.id)
-    else if (kind === "rename") setDialog({ kind, item })
+    else if (kind === "rename" || kind === "schedule" || kind === "share") setDialog({ kind, item })
     else if (kind === "default") {
       try {
         const out = await setDefaultDashboard(item.id, !item.isDefault)
@@ -140,9 +149,9 @@ export function DashboardsTab() {
     columnHelper.display({
       id: "actions", size: 48, enableHiding: false, enableResizing: false,
       header: () => <span className="sr-only">Dashboard actions</span>,
-      cell: ({ row }) => <RowMenu item={row.original} onAction={onAction} />,
+      cell: ({ row }) => <RowMenu item={row.original} onAction={onAction} role={user?.role} />,
     }),
-  ]), [onAction])
+  ]), [onAction, user?.role])
 
   const items = state.items
   const rows = useMemo(() => (items || []).filter((i) => (scope === "mine" ? i.mine : !i.mine)).map((item) => ({ ...item, _id: item.id })), [items, scope])
@@ -194,6 +203,8 @@ export function DashboardsTab() {
           onSubmit={async ({ name, visibility, teamId }) => { await updateDashboard(dialog.item.id, { name, visibility, teamId }); toast.success("Dashboard saved"); reload() }}
         />
       )}
+      {dialog?.kind === "schedule" && <ScheduleDialog target={{ type: "dashboard", id: dialog.item.id, name: dialog.item.name }} zone={reports?.zone} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "share" && <ShareDialog target={{ type: "dashboard", id: dialog.item.id, name: dialog.item.name }} catalog={reports?.catalog} onClose={() => setDialog(null)} />}
       <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
     </div>
   )

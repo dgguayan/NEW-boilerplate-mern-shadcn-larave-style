@@ -109,6 +109,9 @@ test('the catalog hides money from role user and lists tabs by role', async () =
   const alice = await call('Alice', 'GET', '/reports/catalog');
   assert.equal(alice.seesMoney, true);
   assert.ok(alice.datasets.some((d) => d.key === 'test-money'));
+  // A whole money report says so (the share dialog warns by it); one that only has a money measure does not.
+  assert.equal(alice.datasets.find((d) => d.key === 'test-money').money, true);
+  assert.equal(alice.datasets.find((d) => d.key === 'clients').money, false);
   assert.ok(alice.tabs.includes('revenue') && !alice.tabs.includes('activity'));
   const admin = await call('Admin', 'GET', '/reports/catalog');
   assert.ok(admin.tabs.includes('messaging') && admin.tabs.includes('activity'));

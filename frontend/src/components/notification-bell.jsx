@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { DateTime } from "luxon"
-import { AlarmClock, Ban, Bell, CalendarClock, CheckCheck, FileText, Mail, PartyPopper, PauseCircle, Trash2, MapPinned, MessagesSquare, ShieldAlert, Users } from "lucide-react"
+import { AlarmClock, Ban, Bell, BellRing, CalendarClock, CheckCheck, FileChartColumn, FileText, Mail, PartyPopper, PauseCircle, Trash2, MapPinned, MessagesSquare, ShieldAlert, Users } from "lucide-react"
 
 import * as notificationsApi from "@/api/notifications.api"
 import { cn } from "@/lib/utils"
+import { notificationLink } from "@/components/reports/automation.js"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -28,6 +29,8 @@ const TYPE_ICON = {
   document_shared: FileText,
   message_group_added: MessagesSquare,
   message_report: ShieldAlert,
+  report_scheduled: FileChartColumn,
+  report_alert: BellRing,
 }
 
 const POLL_MS = 60_000
@@ -85,7 +88,7 @@ export function NotificationBell() {
     }
     if (item.link) {
       setOpen(false)
-      navigate(item.link)
+      navigate(notificationLink(item))
     }
   }
 

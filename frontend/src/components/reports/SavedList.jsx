@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createColumnHelper } from "@tanstack/react-table"
 import { Link, useNavigate } from "react-router-dom"
-import { Copy, LoaderCircle, MoreHorizontal, Pencil, Plus, SquarePen, Star, Trash2 } from "lucide-react"
+import { CalendarClock, Copy, LoaderCircle, MoreHorizontal, Pencil, Plus, Share2, SquarePen, Star, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { deleteSaved, duplicateSaved, errorMessage, listSaved, setFavorite, updateSaved, wasCancelled } from "@/api/reports.api"
@@ -16,8 +16,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useAuth } from "@/hooks/useAuth"
 import { cn } from "@/lib/utils"
+import { canAutomate, canShareLinks } from "./automation.js"
 import { VISIBILITY_LABELS } from "./messages.js"
+import { useReportScope } from "./params.js"
+import { ScheduleDialog } from "./ScheduleDialog.jsx"
+import { ShareDialog } from "./ShareDialog.jsx"
 
 const columnHelper = createColumnHelper()
 const SCOPES = [
@@ -73,7 +78,7 @@ function RenameDialog({ report, onClose, onRenamed }) {
 }
 
 /** The row's actions. What this viewer may not do is left out, not shown broken. */
-function RowMenu({ report, onAction }) {
+function RowMenu({ report, onAction, role }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -84,6 +89,8 @@ function RowMenu({ report, onAction }) {
         <DropdownMenuItem onSelect={() => onAction("builder", report)}><SquarePen aria-hidden="true" /> {report.canEdit ? "Edit in builder" : "Open in builder"}</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onAction("duplicate", report)}><Copy aria-hidden="true" /> Duplicate</DropdownMenuItem>
         {report.canEdit && <DropdownMenuItem onSelect={() => onAction("rename", report)}><Pencil aria-hidden="true" /> Rename</DropdownMenuItem>}
+        {canAutomate(role) && <DropdownMenuItem onSelect={() => onAction("schedule", report)}><CalendarClock aria-hidden="true" /> Schedule…</DropdownMenuItem>}
+        {canShareLinks(role) && <DropdownMenuItem onSelect={() => onAction("share", report)}><Share2 aria-hidden="true" /> Share link…</DropdownMenuItem>}
         {report.canEdit && <DropdownMenuSeparator />}
         {report.canEdit && <DropdownMenuItem variant="destructive" onSelect={() => onAction("delete", report)}><Trash2 aria-hidden="true" /> Delete</DropdownMenuItem>}
       </DropdownMenuContent>
@@ -94,6 +101,8 @@ function RowMenu({ report, onAction }) {
 /** The Saved tab's list: Mine, Shared with me or Favourites, with search, stars and a menu on every row. */
 export function SavedList({ onOpen }) {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const reports = useReportScope()
   const [scope, setScope] = useState("mine")
   const [state, setState] = useState({})
   const [version, setVersion] = useState(0)
@@ -128,7 +137,7 @@ export function SavedList({ onOpen }) {
   const onAction = useCallback(async (kind, report) => {
     if (kind === "open") onOpen(report.id)
     else if (kind === "builder") navigate(`/reports/builder/${report.id}`)
-    else if (kind === "rename") setDialog({ kind, report })
+    else if (kind === "rename" || kind === "schedule" || kind === "share") setDialog({ kind, report })
     else if (kind === "delete") {
       setConfirm({
         title: `Delete “${report.name}”?`,
@@ -194,9 +203,9 @@ export function SavedList({ onOpen }) {
     columnHelper.display({
       id: "actions", size: 48, enableHiding: false, enableResizing: false,
       header: () => <span className="sr-only">Report actions</span>,
-      cell: ({ row }) => <RowMenu report={row.original} onAction={onAction} />,
+      cell: ({ row }) => <RowMenu report={row.original} onAction={onAction} role={user?.role} />,
     }),
-  ]), [onAction, onOpen, toggleStar])
+  ]), [onAction, onOpen, toggleStar, user?.role])
 
   const items = state.items
   // The shared table identifies a row by `_id`.
@@ -240,6 +249,8 @@ export function SavedList({ onOpen }) {
           }}
         />
       )}
+      {dialog?.kind === "schedule" && <ScheduleDialog target={{ type: "report", id: dialog.report.id, name: dialog.report.name }} zone={reports?.zone} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "share" && <ShareDialog target={{ type: "report", id: dialog.report.id, name: dialog.report.name }} catalog={reports?.catalog} onClose={() => setDialog(null)} />}
       <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
     </div>
   )

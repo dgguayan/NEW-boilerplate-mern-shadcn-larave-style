@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
-import { ArrowLeft, LayoutGrid, Pencil, Plus, Printer, Settings2, Star } from "lucide-react"
+import { ArrowLeft, CalendarClock, LayoutGrid, Pencil, Plus, Printer, Settings2, Share2, Star } from "lucide-react"
 import { toast } from "sonner"
 
 import { errorMessage, getCatalog, getDashboard, setDefaultDashboard, updateDashboard, wasCancelled } from "@/api/reports.api"
@@ -9,7 +9,9 @@ import { ErrorNotice } from "@/components/clients/shared.jsx"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useAuth } from "@/hooks/useAuth"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { canAutomate, canShareLinks } from "@/components/reports/automation.js"
 import { widgetsForSave } from "@/components/reports/builder.js"
 import { DashboardBar } from "@/components/reports/DashboardBar.jsx"
 import { AddWidgetDialog, WidgetTitleDialog } from "@/components/reports/DashboardDialogs.jsx"
@@ -20,6 +22,8 @@ import { DashboardWidget, widgetTitle } from "@/components/reports/DashboardWidg
 import { ReportNotFound } from "@/components/reports/OpenReport.jsx"
 import { createSaver, isConflict } from "@/components/reports/saver.js"
 import { SaveReportDialog } from "@/components/reports/SaveReportDialog.jsx"
+import { ScheduleDialog } from "@/components/reports/ScheduleDialog.jsx"
+import { ShareDialog } from "@/components/reports/ShareDialog.jsx"
 import { VISIBILITY_LABELS } from "@/components/reports/messages.js"
 import { usePeople } from "@/components/reports/usePeople.js"
 
@@ -30,6 +34,7 @@ const STATUS_TEXT = { saving: "Saving…", saved: "Saved", error: "Couldn’t sa
 export default function ReportDashboard() {
   const { id } = useParams()
   const isMobile = useIsMobile()
+  const { user } = useAuth()
   const people = usePeople()
   const [searchParams, setSearchParams] = useSearchParams()
   const [load, setLoad] = useState({ status: "loading" })
@@ -206,6 +211,8 @@ export default function ReportDashboard() {
             {dash.isDefault ? "Default dashboard" : "Set as default"}
           </Button>
           <Button variant="outline" size="sm" onClick={printAll}><Printer data-icon="inline-start" aria-hidden="true" /> Print</Button>
+          {canAutomate(user?.role) && <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "schedule" })}><CalendarClock data-icon="inline-start" aria-hidden="true" /> Schedule</Button>}
+          {canShareLinks(user?.role) && <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "share" })}><Share2 data-icon="inline-start" aria-hidden="true" /> Share link</Button>}
           {canEdit && <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "details" })}><Settings2 data-icon="inline-start" /> Rename and sharing</Button>}
           {canArrange && editing && <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "add" })}><Plus data-icon="inline-start" /> Add widget</Button>}
           {canArrange && (
@@ -257,6 +264,8 @@ export default function ReportDashboard() {
 
       {dialog?.kind === "add" && <AddWidgetDialog taken={new Set(widgets.map((w) => w.savedReportId))} onClose={() => setDialog(null)} onAdd={add} />}
       {dialog?.kind === "rename" && <WidgetTitleDialog widget={dialog.widget} current={widgetTitle(dialog.widget)} onClose={() => setDialog(null)} onSubmit={rename} />}
+      {dialog?.kind === "schedule" && <ScheduleDialog target={{ type: "dashboard", id: dash.id, name: dash.name }} zone={ZONE} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "share" && <ShareDialog target={{ type: "dashboard", id: dash.id, name: dash.name }} catalog={catalog} onClose={() => setDialog(null)} />}
       {dialog?.kind === "details" && (
         <SaveReportDialog
           heading="Rename and sharing" description="Only the name and who can see this dashboard change here." submitLabel="Save" withDescription={false}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { LoaderCircle } from "lucide-react"
 import { toast } from "sonner"
 
@@ -8,10 +8,10 @@ import { fieldClass } from "@/components/admin/shared"
 import { ErrorNotice, Field } from "@/components/clients/shared.jsx"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { dateFieldLabel, entryOf, measureOptions } from "./builder.js"
 import { formatValue } from "./format.js"
-import { canPreview, changeGoal, emptyGoal, goalBlock, goalBody, goalGroups, goalToDraft, isMoneyGoal, PERIODS, todayQuery } from "./goalView.js"
+import { canPreview, changeGoal, emptyGoal, goalBlock, goalBody, goalToDraft, isMoneyGoal, PERIODS, todayQuery } from "./goalView.js"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
+import { SingleNumberFields } from "./SingleNumberFields.jsx"
 
 const ZONES = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []
 const VISIBILITY = [{ value: "private", label: "Private (only me)" }, { value: "team", label: "A team" }, { value: "tenant", label: "Everyone in the workspace" }]
@@ -47,12 +47,7 @@ export function GoalDialog({ goal, catalog, people, zone, onClose, onSaved }) {
   const [error, setError] = useState("")
   const today = useToday(catalog, draft)
   const set = (patch) => setDraft((old) => changeGoal(catalog, old, patch))
-  const entry = entryOf(catalog, draft.dataset)
-  const measures = measureOptions(entry)
   const money = isMoneyGoal(catalog, draft)
-  const groups = useMemo(() => goalGroups(catalog), [catalog])
-  const filters = (entry?.filters || []).filter((f) => !f.moneyOnly || money)
-  const refs = { User: people.members.map((m) => ({ value: m.id, label: m.name })), Client: people.clients.map((c) => ({ value: c._id, label: c.name })), Team: people.teams.map((t) => ({ value: t._id, label: t.name })) }
 
   useEffect(() => {
     if (draft.visibility !== "team" || teams) return undefined
@@ -78,33 +73,6 @@ export function GoalDialog({ goal, catalog, people, zone, onClose, onSaved }) {
     }
   }
 
-  const setFilter = (key, value) => set({ filters: { ...draft.filters, [key]: value } })
-  const filterField = (f) => {
-    const id = `goal-filter-${f.key}`
-    const required = f.key === "currency" && money
-    if (f.kind === "flag") {
-      return (
-        <label key={f.key} className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="size-4" checked={draft.filters[f.key] === true} onChange={(e) => setFilter(f.key, e.target.checked ? true : "")} />{f.label}
-        </label>
-      )
-    }
-    if (f.kind === "enum" || f.kind === "reference") {
-      const options = f.kind === "enum" ? f.options : refs[f.ref] || []
-      return (
-        <Field key={f.key} label={required ? `${f.label} (required)` : f.label}>
-          {(fid) => (
-            <select id={fid} className={fieldClass} value={draft.filters[f.key] ? String(draft.filters[f.key]) : ""} onChange={(e) => setFilter(f.key, e.target.value)} required={required}>
-              <option value="">{required ? "Choose one" : "Any"}</option>
-              {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          )}
-        </Field>
-      )
-    }
-    return <Field key={f.key} label={f.label}>{(fid) => <input id={fid || id} className={fieldClass} value={draft.filters[f.key] ?? ""} maxLength={100} onChange={(e) => setFilter(f.key, e.target.value)} />}</Field>
-  }
-
   const fmt = today.status === "ready" ? formatValue(today.result.totals?.value, today.result.meta?.format, draft.filters.currency) : ""
 
   return (
@@ -116,30 +84,7 @@ export function GoalDialog({ goal, catalog, people, zone, onClose, onSaved }) {
         </DialogHeader>
         <form id={formId} onSubmit={submit} className="grid gap-3">
           <Field label="Name">{(id) => <input id={id} className={fieldClass} value={draft.name} onChange={(e) => set({ name: e.target.value })} required maxLength={80} autoFocus />}</Field>
-          <Field label="What to measure">
-            {(id) => (
-              <select id={id} className={fieldClass} value={draft.dataset} onChange={(e) => set({ dataset: e.target.value })} required>
-                <option value="">Choose a dataset</option>
-                {groups.map((g) => <optgroup key={g.module} label={g.label}>{g.items.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}</optgroup>)}
-              </select>
-            )}
-          </Field>
-          {entry && (
-            <Field label="Measure">
-              {(id) => (
-                <select id={id} className={fieldClass} value={draft.measure} onChange={(e) => set({ measure: e.target.value })} required>
-                  <option value="">Choose a measure</option>
-                  {measures.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-                </select>
-              )}
-            </Field>
-          )}
-          {entry && (entry.dateFields || []).length > 1 && (
-            <Field label="Counted by">
-              {(id) => <select id={id} className={fieldClass} value={draft.dateField} onChange={(e) => set({ dateField: e.target.value })}>{entry.dateFields.map((f) => <option key={f} value={f}>{dateFieldLabel(f)}</option>)}</select>}
-            </Field>
-          )}
-          {filters.length > 0 && <div className="grid gap-3 sm:grid-cols-2">{filters.map(filterField)}</div>}
+          <SingleNumberFields catalog={catalog} draft={draft} people={people} set={set} autoFocus={false} />
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={`Target${money && draft.filters.currency ? ` (${draft.filters.currency})` : ""}`}>
               {(id) => <input id={id} type="number" min="0" step="any" className={fieldClass} value={draft.target} onChange={(e) => set({ target: e.target.value })} required />}

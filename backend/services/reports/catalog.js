@@ -72,6 +72,8 @@ export function catalogFor(user) {
     label: entry.label,
     module: entry.module,
     kind: entry.kind,
+    // A whole report of money (the share dialog says so); one that only has a money measure marks that measure instead.
+    money: Boolean(entry.money),
     // A date field starting with an underscore is for built-in reports only (the overview's snapshots).
     dateFields: (entry.dateFields || []).filter((f) => !f.startsWith('_')),
     defaultDateField: entry.defaultDateField || entry.dateFields?.[0] || null,

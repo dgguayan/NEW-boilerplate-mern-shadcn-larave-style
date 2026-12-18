@@ -1,3 +1,4 @@
+import axios from "axios"
 import api from "./axios.js"
 
 const base = "/reports"
@@ -48,3 +49,30 @@ export const getGoal = (id, { signal } = {}) => data(api.get(`${base}/goals/${id
 export const createGoal = (body) => data(api.post(`${base}/goals`, body))
 export const updateGoal = (id, body) => data(api.patch(`${base}/goals/${id}`, body))
 export const deleteGoal = (id) => data(api.delete(`${base}/goals/${id}`))
+
+/** Schedules: the owner's (an administrator sees all). `runScheduleNow` answers `{ sent, skipped: [names], failed, paused, pausedReason }`; a body is a subset on PATCH (`{ active }` pauses or resumes). */
+export const listSchedules = ({ signal } = {}) => data(api.get(`${base}/schedules`, { signal }))
+export const createSchedule = (body) => data(api.post(`${base}/schedules`, body))
+export const updateSchedule = (id, body) => data(api.patch(`${base}/schedules/${id}`, body))
+export const deleteSchedule = (id) => data(api.delete(`${base}/schedules/${id}`))
+export const runScheduleNow = (id) => data(api.post(`${base}/schedules/${id}/run-now`))
+
+/** Alerts (a single number and a condition), same owner rules as schedules. */
+export const listAlerts = ({ signal } = {}) => data(api.get(`${base}/alerts`, { signal }))
+export const createAlert = (body) => data(api.post(`${base}/alerts`, body))
+export const updateAlert = (id, body) => data(api.patch(`${base}/alerts/${id}`, body))
+export const deleteAlert = (id) => data(api.delete(`${base}/alerts/${id}`))
+
+/** The reports delivered to this person: the newest 50 without their figures, and one with its stored data. */
+export const listSnapshots = ({ signal } = {}) => data(api.get(`${base}/snapshots`, { signal }))
+export const getSnapshot = (id, { signal } = {}) => data(api.get(`${base}/snapshots/${id}`, { signal }))
+
+/** Share links: the creator's (an administrator sees all). `url` and `token` come only on one's own, and the full link is shown once. */
+export const listShareLinks = ({ signal } = {}) => data(api.get(`${base}/share-links`, { signal }))
+export const createShareLink = (body) => data(api.post(`${base}/share-links`, body))
+export const revokeShareLink = (id) => data(api.post(`${base}/share-links/${id}/revoke`))
+
+// The page behind a share link has no account: this client sends no sign-in token and no cookie, and never retries
+// through the refresh flow. The token goes only to this one endpoint.
+const open = axios.create({ baseURL: import.meta.env.VITE_API_URL || "/api", timeout: 20000, withCredentials: false })
+export const getPublicReport = (token, { signal } = {}) => open.get(`/public/reports/${encodeURIComponent(token)}`, { signal }).then((res) => res.data.data)

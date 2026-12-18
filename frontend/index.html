@@ -3,6 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // A shared report link is a secret address: before anything else loads (the app's code, fonts, images), tell the browser not to
+      // send it as a referrer, and tell crawlers to leave it alone. The page also does this when it mounts.
+      if (/^\/r\/[^/]/.test(location.pathname)) {
+        for (const [name, content] of [["referrer", "no-referrer"], ["robots", "noindex, nofollow"]]) {
+          const tag = document.createElement("meta")
+          tag.name = name
+          tag.content = content
+          tag.dataset.sharedReport = ""
+          document.head.append(tag)
+        }
+      }
+    </script>
     <title>MERN Multi-Tenant App</title>
   </head>
   <body>

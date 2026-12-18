@@ -548,6 +548,20 @@ test('a widget that fails is a 422 and stores nothing; a widget the creator can�
   assert.ok(jobs.computeFor); // shared with the schedules
 });
 
+test('creating a dashboard link says how many widgets were left out because the creator can’t use them', async () => {
+  // An administrator’s dashboard, shared by a manager who can’t run two of its widgets.
+  const board = await dash('Admin', [widget('a', { config: CLIENTS }), widget('b', { config: { dataset: 'test-admin-only', measure: 'count' } }), widget('c', { config: { dataset: 'test-admin-only', measure: 'count' } })]);
+  const made = await call('Alice', 'POST', '/reports/share-links', { dashboardId: board.id, days: 7 }, 201);
+  assert.equal(made.leftOut, 2);
+  const whole = await dash('Alice', [widget('a', { config: CLIENTS })]);
+  assert.equal((await call('Alice', 'POST', '/reports/share-links', { dashboardId: whole.id, days: 7 }, 201)).leftOut, 0);
+  // Only on the answer to creating: the list and the public page carry no such count.
+  const listed = (await call('Alice', 'GET', '/reports/share-links')).find((l) => l.id === made.id);
+  assert.equal(listed.leftOut, undefined);
+  const opened = await raw(null, 'GET', `/public/reports/${made.token}`);
+  assert.equal(JSON.stringify(opened.body).includes('leftOut'), false);
+});
+
 test('the list says "unavailable" for a live link that no longer opens, and "active" for one that does', async () => {
   await ReportShareLink.deleteMany({ createdBy: accounts.Dan.id });
   const report = await save('Dan');

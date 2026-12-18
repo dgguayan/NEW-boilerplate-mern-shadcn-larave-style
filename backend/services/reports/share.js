@@ -201,7 +201,9 @@ export async function createLink(user, { savedReportId, dashboardId, days, timeZ
     snapshot: { title: target.title, range: cleanRange(computed.range), data, takenAt: now },
   });
   const fresh = link.toObject();
-  return present(user, fresh, new Map([[String(user.userId), user.name]]));
+  // Only said here, to the creator, while choosing: how many widgets this link leaves out because they can't open them.
+  const leftOut = computed.data.kind === 'dashboard' ? computed.data.widgets.filter((w) => w.unavailable).length : 0;
+  return { ...present(user, fresh, new Map([[String(user.userId), user.name]])), leftOut };
 }
 
 export async function listLinks(user) {
