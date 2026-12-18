@@ -50,8 +50,8 @@ describe("toOverviewParams", () => {
 describe("filters by tab", () => {
   it("leaves out a filter the tab does not use", () => {
     const params = readReportParams(new URLSearchParams("owner=u1&client=c1&tag=vip"))
-    expect(toQuery(params, "UTC", "revenue").filters).toEqual({ client: "c1" })
-    expect(toQuery(params, "UTC", "messaging").filters).toEqual({})
+    expect(toQuery(params, "UTC", ["client", "currency"]).filters).toEqual({ client: "c1" })
+    expect(toQuery(params, "UTC", []).filters).toEqual({})
     expect(toQuery(params, "UTC").filters).toEqual({ owner: "u1", client: "c1", tag: "vip" })
   })
 })
@@ -81,20 +81,20 @@ describe("the open saved report", () => {
     expect(writeReportParams(start, { tab: "revenue" }).toString()).toBe("tab=revenue")
   })
   it("lets the saved tab use every filter", () => {
-    expect(toQuery(readReportParams(new URLSearchParams("tab=saved&owner=u1&currency=eur")), "UTC", "saved").filters).toEqual({ owner: "u1", currency: "EUR" })
+    expect(toQuery(readReportParams(new URLSearchParams("tab=saved&owner=u1&currency=eur")), "UTC").filters).toEqual({ owner: "u1", currency: "EUR" })
   })
 })
 
 describe("filtersLabel", () => {
   const names = { owner: new Map([["u1", "Maria Santos"]]), client: new Map(), team: new Map() }
   it("uses labels and names, never keys or ids", () => {
-    expect(filtersLabel({ tab: "pipeline", owner: "u1", client: "c9", currency: "USD", names })).toBe("Owner: Maria Santos; Client: Unknown client; Currency: USD")
+    expect(filtersLabel({ used: ["owner", "client", "currency"], owner: "u1", client: "c9", currency: "USD", names })).toBe("Owner: Maria Santos; Client: Unknown client; Currency: USD")
   })
   it("lists only what the tab applies", () => {
-    expect(filtersLabel({ tab: "teams", owner: "u1", team: "t1", tag: "vip", names })).toBe("Team: Unknown team")
-    expect(filtersLabel({ tab: "messaging", owner: "u1", names })).toBe("None")
+    expect(filtersLabel({ used: ["team"], owner: "u1", team: "t1", tag: "vip", names })).toBe("Team: Unknown team")
+    expect(filtersLabel({ used: [], owner: "u1", names })).toBe("None")
   })
   it("adds a saved report's other filters, already worded", () => {
-    expect(filtersLabel({ tab: "saved", owner: "", tag: "none", extraText: ["Stage: Open"], names })).toBe("Tag: none; Stage: Open")
+    expect(filtersLabel({ owner: "", tag: "none", extraText: ["Stage: Open"], names })).toBe("Tag: none; Stage: Open")
   })
 })

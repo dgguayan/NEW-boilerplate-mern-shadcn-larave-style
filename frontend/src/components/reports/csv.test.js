@@ -11,6 +11,11 @@ describe("toCsv", () => {
     expect(lines[4]).toBe('"Name","Total"')
     expect(lines[5]).toBe('"A","1"')
   })
+  it("names the currency of money, which is written as plain numbers", () => {
+    const lines = toCsv([], columns, { title: "Revenue", rangeLabel: "All time", filtersLabel: "None", currency: "EUR" }).split("\n")
+    expect(lines[3]).toBe('"Currency","EUR"')
+    expect(toCsv([], columns, { title: "Clients", currency: null })).not.toContain("Currency")
+  })
   it("escapes commas, quotes and newlines", () => {
     const csv = toCsv([{ label: "a,b", value: 'say "hi"\nthere' }], columns, { title: "T" })
     expect(csv).toContain('"a,b"')

@@ -14,7 +14,7 @@ const { default: Project } = await import('../models/Project.model.js');
 const { Client, ClientDeal } = await import('../models/Client.model.js');
 const { reportModels, ReportShareLink } = await import('../models/Report.model.js');
 const { signAccessToken } = await import('../utils/jwt.js');
-const { VIEWS, viewOf, listsOf } = await import('../services/reports/views.js');
+const { VIEWS, viewOf, fieldsOf } = await import('../services/reports/views.js');
 const { computeFor, loadTarget } = await import('../services/reports/jobs.js');
 const { publicData } = await import('../services/reports/share.js');
 const { ReportDashboard, SavedReport } = await import('../models/Report.model.js');
@@ -85,9 +85,9 @@ test('the list of views names a report for each, and every list it needs', () =>
     assert.match(key, /^[a-z]+\.[A-Za-z]+$/);
     assert.equal(typeof view.dataset, 'string', key);
   }
-  assert.deepEqual(listsOf('clients.atRisk'), ['atRisk']);
-  assert.deepEqual(listsOf('clients.lifecycle'), []);
-  assert.deepEqual(listsOf('nope'), []);
+  assert.deepEqual(fieldsOf('clients.atRisk').lists, ['atRisk']);
+  assert.deepEqual(fieldsOf('clients.lifecycle').lists, []);
+  assert.equal(fieldsOf('nope'), null);
   assert.equal(viewOf({ ...HEALTH, view: 'clients.atRisk' }), 'clients.atRisk');
   assert.equal(viewOf({ ...FUNNEL, view: 'clients.atRisk' }), undefined); // another report's view
   assert.equal(viewOf({ ...FUNNEL, view: 'gone.view' }), undefined);
@@ -342,8 +342,8 @@ const PUBLIC = {
   'pipeline.funnel': { rows: COUNTS, totals: [], meta: [], lists: [] },
   'pipeline.lostReasons': { rows: [], totals: [], meta: [], lists: ['lostReasons'] },
   'clients.lifecycle': { rows: ['keys', 'new', 'churned', 'reactivated', 'net'], totals: [], meta: ['interval', 'historyStart'], lists: [] },
-  'clients.atRisk': { rows: [], totals: [], meta: [], lists: ['atRisk'] },
-  'clients.noContact': { rows: [], totals: [], meta: [], lists: ['noContact'] },
+  'clients.atRisk': { rows: [], totals: ['atRisk'], meta: [], lists: ['atRisk'] },
+  'clients.noContact': { rows: [], totals: ['noContact'], meta: [], lists: ['noContact'] },
   'projects.budget': { rows: ['project', 'client', 'budget', 'spent', 'usedPct', 'invoiced', 'overBudget'], totals: [], meta: ['currency', 'currencies'], lists: [] },
   'teams.workload': { rows: ['label', 'availability', 'open', 'blocked', 'overdue', 'completed'], totals: [], meta: [], lists: [] },
   'calendar.weekday': { rows: [], totals: [], meta: ['perWeekday'], lists: [] },
@@ -366,7 +366,8 @@ for (const [view, want] of Object.entries(PUBLIC)) {
     // Rows: only the listed fields of a row; none at all for a card that draws a list instead.
     assert.deepEqual(result.rows.length ? Object.keys(result.rows[0]).sort() : [], present(want.rows, FAT_ROW));
     if (!want.rows.length) assert.deepEqual(result.rows, []);
-    assert.deepEqual(result.totals, {}, 'totals');
+    // Only a list that can be cut carries a total: its own full count, for “Showing 20 of 35”.
+    assert.deepEqual(result.totals, Object.fromEntries(want.totals.map((key) => [key, FAT().totals[key]])), 'totals');
     assert.equal(result.previousTotals, undefined);
     assert.deepEqual(Object.keys(result.meta).sort(), [...want.meta].sort(), 'meta');
     assert.deepEqual(Object.keys(result).sort(), ['meta', 'rows', 'rowsTruncated', 'totals', 'truncated', ...want.lists].sort(), 'result keys');
@@ -388,9 +389,9 @@ test('named figures a card does not draw stay out of its share', () => {
   const top = share('revenue.topClients');
   assert.ok(top.rows.length === 0 && !('invoiced' in top.totals) && !('collected' in top.totals) && !('outstanding' in top.totals), 'monthly money');
   const risk = share('clients.atRisk');
-  assert.ok(!('noContact' in risk) && !('noContact' in risk.totals) && !('atRisk' in risk.totals), 'counts of the other list');
+  assert.ok(!('noContact' in risk) && !('noContact' in risk.totals) && risk.totals.atRisk === 11, 'counts of the other list');
   const silent = share('clients.noContact');
-  assert.ok(!('atRisk' in silent) && !('noContact' in silent.totals) && !('atRisk' in silent.totals) && silent.meta.noContactDays === undefined);
+  assert.ok(!('atRisk' in silent) && silent.totals.noContact === 12 && !('atRisk' in silent.totals) && silent.meta.noContactDays === undefined);
   assert.equal(risk.atRisk[0].ownerName, 'Owner Name'); // drawn by that card only
   assert.ok(!JSON.stringify(share('clients.noContact')).includes('Owner Name'));
   assert.ok(!JSON.stringify(share('teams.workload')).includes('Owner Name'));

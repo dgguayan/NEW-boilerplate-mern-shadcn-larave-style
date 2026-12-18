@@ -28,8 +28,8 @@ export const VIEWS = Object.freeze({
   'pipeline.funnel': view('pipelineFunnel', { rows: ['stage', 'label', 'count'] }),
   'pipeline.lostReasons': view('pipelineFunnel', { lists: ['lostReasons'] }),
   'clients.lifecycle': view('clientLifecycle', { rows: ['keys', 'new', 'churned', 'reactivated', 'net'], meta: ['interval', 'historyStart'] }),
-  'clients.atRisk': view('clientHealth', { lists: ['atRisk'], text: ['ownerName'] }),
-  'clients.noContact': view('clientHealth', { lists: ['noContact'] }),
+  'clients.atRisk': view('clientHealth', { lists: ['atRisk'], totals: ['atRisk'], text: ['ownerName'] }),
+  'clients.noContact': view('clientHealth', { lists: ['noContact'], totals: ['noContact'] }),
   'projects.budget': view('projectBudget', { rows: ['project', 'client', 'budget', 'spent', 'usedPct', 'invoiced', 'overBudget'], meta: ['currency', 'currencies'] }),
   'teams.workload': view('teamWorkload', { rows: ['label', 'availability', 'open', 'blocked', 'overdue', 'completed'], text: ['availability'] }),
   'calendar.weekday': view('calendar', { meta: ['perWeekday'] }),
@@ -56,7 +56,6 @@ export const viewOf = (config) => (config?.view !== undefined && known(config.vi
 /** A view key that is known, whatever report it was stored with (used on a stored copy that no longer has its config). */
 export const knownView = (key) => (known(key) ? key : undefined);
 
-export const listsOf = (key) => known(key)?.lists || [];
 /** What a share carries of a view's result: `{ rows, totals, lists, meta, text }`, or null for none or a view this server doesn't know. */
 export const fieldsOf = (key) => known(key) || null;
 export const isAsOf = (key) => Boolean(known(key)?.asOf);

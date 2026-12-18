@@ -1,3 +1,5 @@
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import { VIEWS as SERVER } from "../../../../backend/services/reports/views.js"
@@ -220,9 +222,9 @@ describe("what each view reads is what the server shares for it", () => {
       const spec = SERVER[key]
       const { reads, rowReads } = reading(key)
       const top = [...reads].filter((r) => !r.includes(".")).sort()
-      const allowed = ["rows", "truncated", "rowsTruncated", "meta", ...spec.lists]
+      const allowed = ["rows", "truncated", "rowsTruncated", "meta", ...(spec.totals.length ? ["totals"] : []), ...spec.lists]
       for (const name of top) expect(allowed, `${key} reads result.${name}`).toContain(name)
-      expect(reads.has("totals"), `${key} reads totals`).toBe(false)
+      for (const name of [...reads].filter((r) => r.startsWith("totals.")).map((r) => r.split(".")[1])) expect(spec.totals, `${key} reads totals.${name}`).toContain(name)
       for (const name of [...reads].filter((r) => r.startsWith("meta.")).map((r) => r.split(".")[1])) expect(spec.meta, `${key} reads meta.${name}`).toContain(name)
       // A list that draws the result's rows themselves reads only the row fields the share keeps. `drill` is the one
       // field it may ask for and not get: a link is private, and the row is drawn as plain text without it.
@@ -308,5 +310,18 @@ describe("a default a view falls back on", () => {
     expect(viewDefaults("clients.noContact")).toEqual({ noContactDays: 30 })
     expect(viewDefaults("revenue.topClients")).toEqual({})
     expect(viewDefaults("gone.view")).toEqual({})
+  })
+})
+
+describe("a list that was cut says how much of it is shown", () => {
+  const shown = (key, result) => renderToStaticMarkup(createElement("div", null, VIEWS[key].footer(result)))
+  const people = (n) => Array.from({ length: n }, (_, i) => ({ client: { name: `C${i}` } }))
+  it("at risk and no contact count what is drawn, and the whole", () => {
+    expect(shown("clients.atRisk", { atRisk: people(20), totals: { atRisk: 35 } })).toContain("Showing 20 of 35.")
+    expect(shown("clients.noContact", { noContact: people(50), totals: { noContact: 51 } })).toContain("Showing 50 of 51.")
+  })
+  it("a whole list, and a copy stored before the totals were kept, say nothing", () => {
+    expect(shown("clients.atRisk", { atRisk: people(5), totals: { atRisk: 5 } })).not.toContain("Showing")
+    expect(shown("clients.atRisk", { atRisk: people(20) })).not.toContain("Showing")
   })
 })

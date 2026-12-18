@@ -8,11 +8,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { downloadCsv } from "@/lib/csv.js"
 import { cn } from "@/lib/utils"
 import { runReport } from "@/api/reports.api"
+import { exportLabels, ignoredNote, splitFilters } from "./applied.js"
 import { cardConfig, cardSaveBlock } from "./builder.js"
 import { CardFlows } from "./CardFlows.jsx"
 import { toCsv } from "./csv.js"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
-import { filtersLabel, rangeLabel, useReportScope } from "./params.js"
+import { useReportScope } from "./params.js"
 import { readCard } from "./readCard.js"
 import { useReport } from "./useReport.js"
 import { drawing } from "./views.jsx"
@@ -39,14 +40,18 @@ export function ReportList({ view: viewKey, title: titleProp, description: descr
   const { rows, currency, others } = card
   const context = useMemo(() => ({ currency, meta }), [currency, meta])
   const params = scope.params
-  const csv = () => toCsv(rows, columns.map((c) => ({ header: c.header, value: (row) => c.csv(row, context) })), { title, rangeLabel: rangeLabel(params), filtersLabel: filtersLabel(params) })
+  // The page's filters this report has no use for: they are named on the card and left out of its download.
+  const ignored = useMemo(() => splitFilters({ dataset: body.dataset, measure: body.measure, view: viewKey }, scope.base.filters, scope.catalog).ignored, [body, viewKey, scope.base.filters, scope.catalog])
+  const csv = () => toCsv(rows, columns.map((c) => ({ header: c.header, value: (row) => c.csv(row, context) })), {
+    title, ...exportLabels({ dataset: body.dataset, view: viewKey }, params, ignored), currency: card.unit === "money" ? currency : null,
+  })
 
   useEffect(() => {
     if (!rows.length || !scope.registry) return undefined
     scope.registry.current.set(id, { title, csv })
     return () => scope.registry.current.delete(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, context, params, id, scope.registry])
+  }, [rows, context, params, ignored, id, scope.registry])
 
   // What the card would save as a report: its own query as it is on screen (a table), or nothing when the API cannot take it.
   // A list a saved report can draw again is one with a view; without one it has no way to remember its columns.
@@ -120,6 +125,7 @@ export function ReportList({ view: viewKey, title: titleProp, description: descr
           {others.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Also in {others.join(", ")}</p>}
         </>
       )}
+      {ignored.length > 0 && !result?.unavailable && <p className="mt-2 text-xs text-muted-foreground">{ignoredNote(ignored)}</p>}
       {flow && <CardFlows flow={flow} onClose={() => setFlow(null)} title={title} description={description} saved={saved} savedId={savedId} viewChart="table" money={Boolean(meta.currency || meta.currencies?.length)} />}
     </section>
   )

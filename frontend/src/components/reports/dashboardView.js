@@ -1,13 +1,12 @@
 // What a dashboard's range and filters bar does to each widget. The bar's choices live in the address, under the names the
 // Reports page already uses (`range`, `from`, `to`, `compare`, `owner`, `team`, `client`, `tag`, `currency`) plus `off`. A
 // dashboard can also store a range and filters of its own; those are what the bar starts from. Pure, so it is tested without a browser.
-import { entryOf } from "./builder.js"
+import { ignoredNote, splitFilters } from "./applied.js"
 import { calendarRange } from "./days.js"
 import { COMPARES, FILTER_KEYS, offKeys, PRESETS } from "./params.js"
 import { isAsOfView } from "./views.jsx"
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
-const FILTER_LABELS = { owner: "Owner", team: "Team", client: "Client", tag: "Tag", currency: "Currency" }
 const PRESET_KEYS = PRESETS.filter((p) => p.value !== "custom").map((p) => p.value)
 
 const clean = (value) => (typeof value === "string" ? value.trim() : "")
@@ -100,22 +99,9 @@ export function writeOverride(searchParams, patch, dashboard) {
   return next
 }
 
-/** Every setting the bar reads, so a link that resets it can drop them all. */
-export const OVERRIDE_KEYS = ["range", "from", "to", "compare", "off", ...FILTER_KEYS]
-
-/** What the dashboard stores for these settings (the body of a PATCH). */
-export const storedOverride = (override) => ({ range: override.range, filters: override.filters })
-
 /** Whether the bar shows something other than what the dashboard stores. */
 export function differsFromStored(override, dashboard) {
   return !sameRange(override.range, storedRange(dashboard?.range)) || JSON.stringify(override.filters) !== JSON.stringify(storedFilters(dashboard?.filters))
-}
-
-/** "Last 30 days", "Jan 1 to Jan 31" or "" for the bar's range. */
-export function overrideRangeLabel(range) {
-  if (!range) return ""
-  if (range.preset) return PRESETS.find((p) => p.value === range.preset)?.label || ""
-  return `${range.from} to ${range.to}`
 }
 
 /**
@@ -126,14 +112,8 @@ export function overrideRangeLabel(range) {
 export function widgetPlan(config, override, catalog) {
   const asOf = isAsOfView(config.view)
   const own = { ...config }
-  const entry = entryOf(catalog, config.dataset)
-  const supported = new Set((entry?.filters || []).map((f) => f.key))
-  const ignored = []
-  const filters = { ...(config.filters || {}) }
-  for (const [key, value] of Object.entries(override.filters)) {
-    if (supported.has(key)) filters[key] = value
-    else ignored.push(FILTER_LABELS[key] || key)
-  }
+  const { applied, ignored } = splitFilters(config, override.filters, catalog)
+  const filters = { ...(config.filters || {}), ...applied }
   const useRange = Boolean(override.range) && !asOf
   const range = useRange ? override.range : calendarRange(own.range)
   const compare = useRange ? override.compare || undefined : own.compare
@@ -156,7 +136,7 @@ export function widgetPlan(config, override, catalog) {
 export function widgetNotes(plan) {
   const notes = []
   if (plan.asOf) notes.push("As of now")
-  if (plan.ignored.length) notes.push(`${plan.ignored.join(", ")} ${plan.ignored.length === 1 ? "filter doesn’t" : "filters don’t"} apply here.`)
+  if (plan.ignored.length) notes.push(ignoredNote(plan.ignored))
   return notes
 }
 

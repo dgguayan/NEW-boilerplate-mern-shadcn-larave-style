@@ -30,23 +30,7 @@ export const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "PHP", "SGD
 
 export const DEFAULTS = { tab: "overview", range: "last90" }
 
-// Which filters a tab can use. The server ignores a filter a report has no use for; the bar says so.
-const FILTER_LABELS = { owner: "Owner", team: "Team", client: "Client", tag: "Tag", currency: "Currency" }
-
-export const FILTERS_BY_TAB = {
-  overview: ["currency"],
-  revenue: ["client", "currency"],
-  pipeline: ["owner", "client", "currency"],
-  clients: ["owner", "team", "tag"],
-  projects: ["owner", "client"],
-  teams: ["team"],
-  calendar: ["owner"],
-  documents: ["owner"],
-  messaging: [],
-  activity: [],
-  saved: FILTER_KEYS,
-  dashboards: [],
-}
+export const FILTER_LABELS = { owner: "Owner", team: "Team", client: "Client", tag: "Tag", currency: "Currency" }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const REPORT_ID = /^[a-f0-9]{24}$/i
@@ -116,11 +100,10 @@ export const resetParams = (searchParams) => {
 
 const rangeOf = (params) => (params.range === "custom" && params.from && params.to ? { from: params.from, to: params.to } : { preset: params.range === "custom" ? DEFAULTS.range : params.range })
 
-/** The body `POST /reports/query` takes, minus dataset and measure. */
-export function toQuery(params, zone, tab) {
+/** The body `POST /reports/query` takes, minus dataset and measure. `used` are the filters the tab has (see applied.js). */
+export function toQuery(params, zone, used = FILTER_KEYS) {
   const filters = {}
   // A filter the tab does not use may still sit in the address bar; it must not narrow what the tab shows.
-  const used = tab ? FILTERS_BY_TAB[tab] || [] : FILTER_KEYS
   for (const key of FILTER_KEYS) if (params[key] && used.includes(key)) filters[key] = params[key]
   return { range: rangeOf(params), ...(params.compare && { compare: params.compare }), filters, zone }
 }
@@ -138,9 +121,9 @@ export function rangeLabel(params) {
   return (PRESETS.find((p) => p.value === params.range) || PRESETS[3]).label
 }
 
-/** The filters that are set, as text for a CSV header. */
+/** The filters that are set, as text for a CSV header. `params.used` are the ones the tab has. */
 export function filtersLabel(params) {
-  const used = params.tab ? FILTERS_BY_TAB[params.tab] || [] : FILTER_KEYS
+  const used = params.used || FILTER_KEYS
   const lines = FILTER_KEYS.filter((k) => params[k] && used.includes(k)).map((k) => {
     const label = FILTER_LABELS[k]
     if (k === "owner" || k === "team" || k === "client") return `${label}: ${params.names?.[k]?.get(params[k]) || `Unknown ${label.toLowerCase()}`}`

@@ -13,6 +13,7 @@
 //   kind         "chart" (default) or "list": a list is a table of records (columns, rowKey, emptyText)
 //   title, description, chart, allowTypes, goodWhen, firstColumn   as on a ReportCard
 //   groupBy      the grouping `firstColumn` names: the column is labelled so only while the card is grouped that way
+//   span         what the figures cover, for a list that never follows the range ("All time")
 //   defaults     what a saved filter falls back on when it is cleared (the server's own default), shown instead of nothing
 //   needs        saved filters the view is about ("overdue" for overdue projects): their chip on an open report can't be cleared
 //   rowsOf(result)  lifts a list out of the result into rows (lost reasons, weekdays, top clients)
@@ -93,6 +94,11 @@ const WORKLOAD_COLUMNS = [
 const budgetNote = (result) => result.truncated && <p className="mt-2 text-xs text-muted-foreground">Showing the 50 projects that have used the most of their budget.</p>
 const workloadNote = (result) => result.truncated && <p className="mt-2 text-xs text-muted-foreground">Showing the 50 people with the most open tasks.</p>
 
+// A list that was cut says how much of it is shown.
+const cutNote = (shown, total) => total > shown && <p className="mt-2 text-xs text-muted-foreground">Showing {shown} of {total}.</p>
+const atRiskNote = (result) => cutNote((result.atRisk || []).length, result.totals?.atRisk)
+const noContactNote = (result) => cutNote((result.noContact || []).length, result.totals?.noContact)
+
 export const VIEWS = {
   // Revenue
   "revenue.collectedVsInvoiced": {
@@ -112,7 +118,7 @@ export const VIEWS = {
   },
   "revenue.topLifetime": {
     dataset: "revenueSummary", special: true, kind: "list",
-    title: "Top clients, all time", description: "Most collected since the start.",
+    title: "Top clients, all time", span: "All time", description: "Most collected since the start.",
     rowsOf: (result) => result.topLifetime || [], columns: TOP_COLUMNS, rowKey: clientKey, emptyText: "Nothing collected yet.",
   },
   // Pipeline
@@ -135,12 +141,12 @@ export const VIEWS = {
   "clients.atRisk": {
     dataset: "clientHealth", special: true, kind: "list",
     title: "Clients at risk", description: "Lowest health scores first.",
-    rowsOf: (result) => result.atRisk || [], columns: AT_RISK_COLUMNS, rowKey: clientKey, emptyText: "No clients are at risk.",
+    rowsOf: (result) => result.atRisk || [], columns: AT_RISK_COLUMNS, rowKey: clientKey, emptyText: "No clients are at risk.", footer: atRiskNote,
   },
   "clients.noContact": {
     dataset: "clientHealth", special: true, kind: "list",
     title: "No recent contact", description: "Longest silence first.",
-    rowsOf: (result) => result.noContact || [], columns: NO_CONTACT_COLUMNS, rowKey: clientKey, emptyText: "Every client has been contacted recently.",
+    rowsOf: (result) => result.noContact || [], columns: NO_CONTACT_COLUMNS, rowKey: clientKey, emptyText: "Every client has been contacted recently.", footer: noContactNote,
     defaults: { noContactDays: 30 },
   },
   // Projects

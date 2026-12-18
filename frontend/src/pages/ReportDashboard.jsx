@@ -17,6 +17,7 @@ import { DashboardBar } from "@/components/reports/DashboardBar.jsx"
 import { AddWidgetDialog, WidgetTitleDialog } from "@/components/reports/DashboardDialogs.jsx"
 import { DashboardGrid } from "@/components/reports/DashboardGrid.jsx"
 import { addWidget, compact, removeWidget } from "@/components/reports/dashboardLayout.js"
+import { printLine } from "@/components/reports/applied.js"
 import { differsFromStored, readOverride, writeOverride } from "@/components/reports/dashboardView.js"
 import { DashboardWidget, widgetTitle } from "@/components/reports/DashboardWidget.jsx"
 import { ReportNotFound } from "@/components/reports/OpenReport.jsx"
@@ -241,6 +242,13 @@ export default function ReportDashboard() {
         canSave={canEdit && differsFromStored(override, dash)} onSave={saveBarSettings}
         onChange={changeBar} onReset={resetBar}
       />
+
+      <p className="mb-3 hidden text-sm print:block">
+        {printLine(
+          { ...override.filters, range: override.range?.preset || "custom", from: override.range?.from, to: override.range?.to, compare: override.compare, names: people.names },
+          { seesMoney: Boolean(catalog?.seesMoney), ...(!override.range && { range: "each widget’s own" }) },
+        )}
+      </p>
 
       {widgets.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed py-14 text-center">

@@ -5,6 +5,7 @@ import { runSaved } from "@/api/reports.api"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { exportLabels } from "./applied.js"
 import { cardChart } from "./builder.js"
 import { savedRunBody, widgetNotes, widgetPlan } from "./dashboardView.js"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
@@ -82,7 +83,7 @@ function LoadedWidget({ widget, override, catalog, zone, seesMoney }) {
   const config = saved ? saved.config : widget.config
   const plan = useMemo(() => widgetPlan(config, override, catalog), [config, override, catalog])
   const scope = useMemo(
-    () => ({ params: plan.params, base: { range: plan.query.range || { preset: "last90" }, filters: {}, zone }, zone, seesMoney, registry: null, setParams: noop }),
+    () => ({ params: plan.params, base: { range: plan.query.range || { preset: "last90" }, filters: {}, zone }, zone, seesMoney, catalog, registry: null, setParams: noop }),
     [plan, zone, seesMoney],
   )
   const runner = useCallback((body, options) => runSaved(saved.id, savedRunBody(body), options), [saved?.id])
@@ -115,6 +116,8 @@ function LoadedWidget({ widget, override, catalog, zone, seesMoney }) {
           onResult={setResult}
           compact={widget.h <= 2}
         />
+        {/* On paper there is no bar to tell the range from, and each widget may have its own. */}
+        {!plan.ranged && !plan.asOf && !result?.unavailable && <p className="mt-1 hidden px-1 text-xs text-muted-foreground print:block">{exportLabels(config, plan.params).rangeLabel}</p>}
         {notesText.length > 0 && <p className="mt-1 px-1 text-xs text-muted-foreground">{notesText.join(" · ")}</p>}
       </div>
       {dialog?.kind === "add" && <AddNoteDialog reportId={saved.id} date={dialog.date} onClose={() => setDialog(null)} onAdded={reload} />}

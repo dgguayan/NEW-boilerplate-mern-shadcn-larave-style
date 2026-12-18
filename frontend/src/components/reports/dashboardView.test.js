@@ -102,11 +102,11 @@ describe("widgetPlan", () => {
     const override = { range: null, compare: "", filters: { owner: "u1", currency: "EUR" } }
     const clients = widgetPlan(INLINE, override, catalog)
     expect(clients.query.filters).toEqual({ tier: "pro", owner: "u1" })
-    expect(clients.ignored).toEqual(["Currency"])
+    expect(clients.ignored).toEqual(["currency"])
     expect(widgetNotes(clients)).toEqual(["Currency filter doesn’t apply here."])
     const invoices = widgetPlan({ dataset: "invoices", measure: "total", filters: {} }, override, catalog)
     expect(invoices.query.filters).toEqual({ currency: "EUR" })
-    expect(invoices.ignored).toEqual(["Owner"])
+    expect(invoices.ignored).toEqual(["owner"])
     const special = widgetPlan({ dataset: "pipelineFunnel", measure: "value", filters: {} }, override, catalog)
     expect(special.query.filters).toEqual({})
     expect(widgetNotes(special)).toEqual(["Owner, Currency filters don’t apply here."])
@@ -132,7 +132,7 @@ describe("widgetPlan", () => {
   it("without a catalog nothing is applied", () => {
     const plan = widgetPlan(INLINE, { range: null, compare: "", filters: { owner: "u1" } }, null)
     expect(plan.query.filters).toEqual({ tier: "pro" })
-    expect(plan.ignored).toEqual(["Owner"])
+    expect(plan.ignored).toEqual(["owner"])
   })
 })
 

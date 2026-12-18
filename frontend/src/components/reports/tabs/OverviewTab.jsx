@@ -24,6 +24,8 @@ function kpiCsv(kpis, params) {
   const columns = [
     { header: "Measure", key: "label" },
     { header: "Value", value: (k) => formatValue(k.value, k.format, k.currency) },
+    // Each figure is in its own currency, so it is named per row.
+    ...(kpis.some((k) => k.format === "money") ? [{ header: "Currency", value: (k) => k.currency || "" }] : []),
     { header: "Previous", value: (k) => (k.previous === null ? "" : formatValue(k.previous, k.format, k.currency)) },
     { header: "Change", value: (k) => formatChange(k.value, k.previous) },
   ]

@@ -20,10 +20,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { downloadCsv } from "@/lib/csv.js"
 import { cn } from "@/lib/utils"
+import { exportLabels, ignoredNote, splitFilters } from "./applied.js"
 import { cardConfig, cardSaveBlock, placeNotes } from "./builder.js"
 import { toCsv } from "./csv.js"
 import { formatChange } from "./format.js"
-import { cardBody, filtersLabel, rangeLabel, useReportScope } from "./params.js"
+import { cardBody, useReportScope } from "./params.js"
 import { CardFlows } from "./CardFlows.jsx"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
 import { readCard } from "./readCard.js"
@@ -35,14 +36,14 @@ import { drawing, isListView } from "./views.jsx"
 const TYPE_LABELS = { bar: "Bar", stackedBar: "Stacked bar", line: "Line", area: "Area", donut: "Donut", funnel: "Funnel" }
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "report"
 
-/** The CSV for a card’s rows: title, range and filters on top, then one column per series (and the comparison). */
-export function cardCsv({ title, rows, series, params, compared, firstColumn }) {
+/** The CSV for a card’s rows: title, range, filters and currency on top, then one column per series (and the comparison). */
+export function cardCsv({ title, rows, series, labels, currency, compared, firstColumn }) {
   const columns = [
     { header: firstColumn, key: "label" },
     ...series.map((s) => ({ header: s.label, value: (row) => row[s.key] })),
     ...(compared ? [{ header: "Previous", key: "previous" }, { header: "Change", value: (row) => formatChange(row[series[0].key], row.previous) }] : []),
   ]
-  return toCsv(rows, columns, { title, rangeLabel: rangeLabel(params), filtersLabel: filtersLabel(params) })
+  return toCsv(rows, columns, { title, ...labels, currency })
 }
 
 /**
@@ -113,13 +114,19 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
   const currency = view?.currency ?? null
 
   const first = firstColumn || (meta.dims?.[0] === "date" || meta.interval ? "Period" : "Group")
+  // The page's filters this report has no use for: they are named on the card and left out of its download.
+  const ignored = useMemo(() => splitFilters({ dataset: body.dataset, measure: body.measure, view: viewKey }, scope.base.filters, scope.catalog).ignored, [body, viewKey, scope.base.filters, scope.catalog])
   const params = scope.params
+  const csv = () => cardCsv({
+    title, rows: view.rows, series: view.series, compared: view.compared, firstColumn: first, currency: view.unit === "money" ? currency : null,
+    labels: exportLabels({ dataset: body.dataset, view: viewKey, dateField: body.dateField }, params, ignored),
+  })
   useEffect(() => {
     if (!view || view.empty || !scope.registry) return undefined
-    const entry = { title, csv: () => cardCsv({ title, rows: view.rows, series: view.series, params, compared: view.compared, firstColumn: first }) }
-    scope.registry.current.set(id, entry)
+    scope.registry.current.set(id, { title, csv })
     return () => scope.registry.current.delete(id)
-  }, [view, title, params, first, id, scope.registry])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, title, params, ignored, first, id, scope.registry])
 
   // Notes belong to figures: a card that answers with an access or money message offers none.
   const noteMenu = result?.unavailable ? null : noteFlow
@@ -177,7 +184,7 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
               </DropdownMenuCheckboxItem>
               <DropdownMenuItem
                 disabled={!view || view.empty}
-                onSelect={() => downloadCsv(`${slug(title)}.csv`, cardCsv({ title, rows: view.rows, series: view.series, params, compared: view.compared, firstColumn: first }))}
+                onSelect={() => downloadCsv(`${slug(title)}.csv`, csv())}
               >
                 <Download /> Download CSV
               </DropdownMenuItem>
@@ -241,6 +248,7 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
           )}
         </div>
       )}
+      {ignored.length > 0 && !result?.unavailable && <p className="mt-2 text-xs text-muted-foreground">{ignoredNote(ignored)}</p>}
       {flow && <CardFlows flow={flow} onClose={() => setFlow(null)} title={title} description={description} saved={saved} savedId={savedId} viewChart={chart === "number" ? "number" : showData ? "table" : type} money={isMoney} />}
     </section>
   )

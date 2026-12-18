@@ -11,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { downloadCsv } from "@/lib/csv.js"
+import { filtersForTab, printLine, usedBy } from "@/components/reports/applied.js"
 import { FilterBar } from "@/components/reports/FilterBar.jsx"
 import { FILTER_KEYS, offKeys, readReportParams, ReportScope, resetParams, toQuery, writeReportParams } from "@/components/reports/params.js"
 import { usePeople } from "@/components/reports/usePeople.js"
@@ -84,10 +85,15 @@ export default function Reports() {
   // A report opens from the list on its own settings; leaving it drops whatever was chosen for it.
   const openReport = useCallback((id) => setSearchParams(openReportParams(id)), [setSearchParams])
   const closeReport = useCallback(() => setSearchParams(new URLSearchParams({ tab: "saved" })), [setSearchParams])
+  // Only the filters something on the tab (or the open report) is narrowed by are offered and applied.
+  const used = useMemo(() => {
+    if (tab === "saved") return openConfig ? usedBy(openConfig, catalog) : FILTER_KEYS
+    return filtersForTab(tab, catalog)
+  }, [tab, openConfig, catalog])
   const scope = useMemo(
-    () => ({ params: { ...params, tab, names: people.names }, catalog, base: toQuery(params, ZONE, tab), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change, openReport, closeReport, reset, setOpenConfig }),
+    () => ({ params: { ...params, tab, used: tab === "saved" ? undefined : used, names: people.names }, catalog, base: toQuery(params, ZONE, tab === "saved" ? FILTER_KEYS : used), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change, openReport, closeReport, reset, setOpenConfig }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [searchParams, catalog, tab, change, openReport, closeReport, reset, people.names],
+    [searchParams, catalog, tab, change, openReport, closeReport, reset, people.names, used],
   )
   const viewing = tab === "saved" && Boolean(params.report)
   const openView = viewing && openConfig ? configView(openConfig) : undefined
@@ -152,10 +158,11 @@ export default function Reports() {
         <ReportScope.Provider value={scope}>
           {((tab !== "saved" && tab !== "dashboards") || viewing) && (
             <FilterBar
-              params={barParams} people={people} tab={tab} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset}
+              params={barParams} people={people} used={used} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset}
               {...(viewing && { canReset: asOf ? explicit.filters.length + explicit.off.length > 0 : explicit.any, resetLabel: "Reset to the report’s settings" })}
             />
           )}
+          {tab !== "saved" && tab !== "dashboards" && <p className="mb-3 hidden text-sm print:block">{printLine(scope.params, { seesMoney: catalog.seesMoney })}</p>}
           <Tabs value={tab} onValueChange={(next) => change({ tab: next })}>
             <div className="no-scrollbar overflow-x-auto border-b" data-print-hide>
               <TabsList variant="line" aria-label="Report sections">

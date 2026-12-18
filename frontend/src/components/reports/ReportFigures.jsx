@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 import { KpiCard } from "./KpiCard.jsx"
 import { useReport } from "./useReport.js"
 import { useReportScope } from "./params.js"
+import { ignoredNote, splitFilters } from "./applied.js"
 import { currencyOf } from "./readCard.js"
 
 /**
@@ -12,7 +13,8 @@ import { currencyOf } from "./readCard.js"
  * the page has one. A money figure is left out for a viewer who cannot see money.
  */
 export function ReportFigures({ title, special, query, figures, className }) {
-  const { seesMoney } = useReportScope()
+  const { seesMoney, base, catalog } = useReportScope()
+  const { ignored } = splitFilters({ dataset: special }, base.filters, catalog)
   const [state, retry] = useReport({ special, query })
   const shown = figures.filter((figure) => seesMoney || !figure.money)
   const grid = cn("grid grid-cols-2 gap-3", shown.length >= 4 ? "lg:grid-cols-4" : shown.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2", className)
@@ -31,23 +33,26 @@ export function ReportFigures({ title, special, query, figures, className }) {
   const { result } = state
   const currency = currencyOf(result.meta)
   return (
-    <div className={grid} role="group" aria-label={title}>
-      {shown.map((figure) => (
-        <KpiCard
-          key={figure.key}
-          goodWhen={figure.goodWhen}
-          kpi={{
-            key: figure.key,
-            label: figure.label,
-            format: figure.format,
-            currency,
-            value: figure.pick(result) ?? null,
-            previous: figure.previous?.(result) ?? null,
-            // Where its records are: the report knows, as it depends on the range and the filters.
-            drill: result.drills?.[figure.key] || null,
-          }}
-        />
-      ))}
+    <div role="group" aria-label={title}>
+      <div className={grid}>
+        {shown.map((figure) => (
+          <KpiCard
+            key={figure.key}
+            goodWhen={figure.goodWhen}
+            kpi={{
+              key: figure.key,
+              label: figure.label,
+              format: figure.format,
+              currency,
+              value: figure.pick(result) ?? null,
+              previous: figure.previous?.(result) ?? null,
+              // Where its records are: the report knows, as it depends on the range and the filters.
+              drill: result.drills?.[figure.key] || null,
+            }}
+          />
+        ))}
+      </div>
+      {ignored.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{ignoredNote(ignored)}</p>}
     </div>
   )
 }
