@@ -972,6 +972,143 @@ test('editing an alert’s query clears its old reading; a shorter interval brin
   assert.equal(row.rev, 2);
 });
 
+// ------------------------------------------------------------------ fix round 2: runs that were interrupted
+
+const keysOf = async (scheduleId, who) => (await ReportSnapshot.find({ scheduleId, recipientId: accounts[who].id }).lean()).map((s) => s.runKey).sort();
+const savedBy = (scheduleId, who, runKey) => ReportSnapshot.create({
+  tenantId: workspace._id, scheduleId, recipientId: accounts[who].id, runKey, title: 'Earlier', data: { kind: 'report', config: CLIENTS, result: { rows: [], totals: { value: 0 } } },
+});
+async function deadRun(name, recipients, fields) {
+  await ReportSchedule.deleteMany({ tenantId: workspace._id }); // earlier tests filled the workspace's 20
+  const report = await saveReport('Alice', CLIENTS, { name });
+  const made = await schedule('Alice', { savedReportId: report.id, recipients: ids(...recipients) });
+  await ReportSchedule.updateOne({ _id: made.id }, { $set: { claimToken: 'dead', ...fields } });
+  return made;
+}
+const readyNotices = async (who, name) => (await notes(who, 'report_scheduled')).filter((n) => n.title === `“${name}” is ready`).length;
+
+test('a dead run-now does not make the next scheduled slot skip anyone', async () => {
+  const slot = new Date(Date.now() - DAY);
+  const made = await deadRun('Dead manual then slot', ['Alice', 'Carol', 'Dan'], { claimedAt: new Date(Date.now() - 11 * 60_000), runKey: 'm1000', nextRunAt: slot });
+  await savedBy(made.id, 'Alice', 'm1000'); // the dead run got as far as Alice
+  await runReportJobs(new Date());
+  for (const who of ['Alice', 'Carol', 'Dan']) {
+    assert.ok((await keysOf(made.id, who)).includes(`s${+slot}`), `${who} has the slot's snapshot`);
+    assert.equal(await readyNotices(who, 'Dead manual then slot'), 1, who);
+  }
+  const after = await ReportSchedule.findById(made.id).lean();
+  assert.equal(after.runKey, null); // finishing clears it
+  assert.equal(after.claimToken, null);
+});
+
+test('run-now carries on a dead manual run only inside an hour; and always continues the current slot', async () => {
+  const inside = await deadRun('Inside the hour', ['Alice', 'Carol', 'Dan'], { claimedAt: new Date(Date.now() - 20 * 60_000), runKey: 'm2000' });
+  await savedBy(inside.id, 'Alice', 'm2000');
+  const resumed = await call('Alice', 'POST', `/reports/schedules/${inside.id}/run-now`, {});
+  assert.equal(resumed.sent, 2); // Alice already has this run's snapshot
+  assert.deepEqual(await keysOf(inside.id, 'Alice'), ['m2000']);
+  assert.equal((await keysOf(inside.id, 'Carol')).length, 1);
+
+  const outside = await deadRun('Outside the hour', ['Alice', 'Carol', 'Dan'], { claimedAt: new Date(Date.now() - 2 * HOUR), runKey: 'm3000' });
+  await savedBy(outside.id, 'Alice', 'm3000');
+  const fresh = await call('Alice', 'POST', `/reports/schedules/${outside.id}/run-now`, {});
+  assert.equal(fresh.sent, 3); // too old to be the same work: everyone gets this one
+  assert.equal((await keysOf(outside.id, 'Alice')).length, 2);
+  assert.equal(await readyNotices('Alice', 'Outside the hour'), 1);
+
+  // A dead run of the current slot is the same work, however long ago it died.
+  const slot = new Date(Date.now() + DAY);
+  const same = await deadRun('Same slot', ['Alice', 'Carol'], { claimedAt: new Date(Date.now() - 3 * HOUR), runKey: `s${+slot}`, nextRunAt: slot });
+  await savedBy(same.id, 'Alice', `s${+slot}`);
+  const carried = await call('Alice', 'POST', `/reports/schedules/${same.id}/run-now`, {});
+  assert.equal(carried.sent, 1);
+});
+
+test('a dead scheduled run followed by an edit to the timing sends the new slot to everyone', async () => {
+  const old = new Date(Date.now() - DAY);
+  const made = await deadRun('Dead then edited', ['Alice', 'Carol'], { claimedAt: new Date(Date.now() - 11 * 60_000), runKey: `s${+old}`, nextRunAt: old });
+  await savedBy(made.id, 'Alice', `s${+old}`);
+  const patched = await call('Alice', 'PATCH', `/reports/schedules/${made.id}`, { hour: 13 });
+  const slot = new Date(Date.now() - HOUR);
+  await due(made.id, slot);
+  assert.notEqual(+slot, +old);
+  assert.ok(new Date(patched.nextRunAt) > new Date());
+  await runReportJobs(new Date());
+  assert.deepEqual(await keysOf(made.id, 'Alice'), [`s${+old}`, `s${+slot}`].sort());
+  assert.deepEqual(await keysOf(made.id, 'Carol'), [`s${+slot}`]);
+});
+
+test('a claim that died before anything else was written leaves no key behind to reuse', async () => {
+  // The state an older build left after a crash right after the claim: stale claim, and the last finished run's key.
+  const earlier = new Date(Date.now() - 7 * DAY);
+  const slot = new Date(Date.now() - HOUR);
+  const made = await deadRun('Crash after claim', ['Alice', 'Carol'], { claimedAt: new Date(Date.now() - 30 * 60_000), runKey: `s${+earlier}`, nextRunAt: slot });
+  await savedBy(made.id, 'Alice', `s${+earlier}`);
+  await savedBy(made.id, 'Carol', `s${+earlier}`);
+  await runReportJobs(new Date());
+  for (const who of ['Alice', 'Carol']) assert.deepEqual(await keysOf(made.id, who), [`s${+earlier}`, `s${+slot}`].sort(), who);
+  // And while a run is live its key is already in place, written with the claim.
+  const live = await deadRun('Key with the claim', ['Alice'], { claimedAt: null, claimToken: null, runKey: null });
+  await due(live.id);
+  const gate = slowFirstSnapshot(400);
+  try {
+    const run = runReportJobs(new Date());
+    await until(() => gate.started);
+    const row = await ReportSchedule.findById(live.id).lean();
+    assert.equal(row.runKey, `s${+row.nextRunAt}`);
+    await run;
+  } finally {
+    gate.restore();
+  }
+});
+
+test('items from before `rev` existed still finish, and do not run again at every tick', async () => {
+  const made = await deadRun('No rev', ['Alice'], { claimedAt: null, claimToken: null });
+  await ReportSchedule.collection.updateOne({ _id: new mongoose.Types.ObjectId(made.id) }, { $unset: { rev: '' } });
+  await due(made.id);
+  const now = new Date();
+  await runReportJobs(now);
+  await runReportJobs(now);
+  const row = await ReportSchedule.findById(made.id).lean();
+  assert.ok(row.nextRunAt > now);
+  assert.equal((await snapshotsOf(made.id)).length, 1);
+  const alert = await alertFor('Alice', { name: 'No rev alert', config: MINE, threshold: 1000, recipients: ids('Alice') });
+  await ReportAlert.collection.updateOne({ _id: new mongoose.Types.ObjectId(alert.id) }, { $unset: { rev: '' } });
+  const later = new Date(Date.now() + 5000);
+  await runReportJobs(later);
+  const after = await ReportAlert.findById(alert.id).lean();
+  assert.ok(after.nextRunAt > later);
+  assert.equal(after.claimToken, null);
+  assert.equal(+after.lastCheckedAt, +later);
+});
+
+test('turning a still-broken alert back on lets it tell its owner again', async () => {
+  const made = await alertFor('Alice', { name: 'Still broken', config: MINE, recipients: ids('Alice') });
+  await ReportAlert.updateOne({ _id: made.id }, { $set: { 'config.measure': 'nope' } });
+  const told = async () => (await notes('Alice', 'report_alert')).filter((n) => n.title === 'Couldn’t check “Still broken”').length;
+  await runReportJobs(new Date());
+  assert.equal(await told(), 1);
+  await call('Alice', 'PATCH', `/reports/alerts/${made.id}`, { active: false });
+  const on = await call('Alice', 'PATCH', `/reports/alerts/${made.id}`, { active: true });
+  assert.equal(on.lastError, null);
+  await runReportJobs(new Date(Date.now() + 1000));
+  assert.equal(await told(), 2);
+});
+
+test('the audit text for a pause by run-now names the cause', async () => {
+  await ReportSchedule.deleteMany({ tenantId: workspace._id });
+  const report = await saveReport('Carol', CLIENTS);
+  const made = await schedule('Carol', { savedReportId: report.id, recipients: ids('Carol') });
+  await User.updateOne({ _id: accounts.Carol.id }, { isActive: false });
+  try {
+    const out = await call('Carol', 'POST', `/reports/schedules/${made.id}/run-now`, {});
+    assert.deepEqual([out.paused, out.pausedReason], [true, 'owner-inactive']);
+  } finally {
+    await User.updateOne({ _id: accounts.Carol.id }, { isActive: true });
+  }
+  await until(() => AuditLog.exists({ tenantId: workspace._id, action: 'schedule.run', summary: /because its owner is inactive/ }));
+});
+
 test('the due scans have their indexes', async () => {
   const named = async (model) => (await model.collection.indexes()).map((i) => i.name);
   assert.ok((await named(ReportSchedule)).includes('schedule_due'));

@@ -195,15 +195,46 @@ async function computeFor(recipient, schedule, target, now, tick) {
 const lostClaim = () => Object.assign(new Error('Claim lost'), { claimLost: true });
 const unclaimed = (at) => ({ $or: [{ claimedAt: null }, { claimedAt: { $lt: new Date(at.getTime() - STALE_CLAIM_MS) } }] });
 
+// The key of a schedule's current slot: a scheduled run always uses it, so each slot is sent once to each person.
+const SLOT_KEY = { $concat: ['s', { $toString: { $toLong: '$nextRunAt' } }] };
+// How recent a dead manual run must be for the next run-now to carry on with its key (and skip who already got it).
+export const MANUAL_RESUME_MS = HOUR;
+
+/**
+ * The key a run-now uses, decided inside the claim itself: the stored key only when it belongs to the same
+ * unfinished work (the current slot's key, or an `m` key from a dead run no older than MANUAL_RESUME_MS),
+ * else a new `m` key. A claim that is free carries no key (finishing clears it).
+ */
+const manualKey = (at) => ({
+  $cond: [
+    {
+      $and: [
+        { $gt: ['$claimedAt', null] },
+        { $gt: [{ $strLenBytes: { $ifNull: ['$runKey', ''] } }, 0] },
+        { $or: [
+          { $eq: ['$runKey', SLOT_KEY] },
+          { $and: [{ $eq: [{ $substrBytes: ['$runKey', 0, 1] }, 'm'] }, { $gte: ['$claimedAt', new Date(at.getTime() - MANUAL_RESUME_MS)] }] },
+        ] },
+      ],
+    },
+    '$runKey',
+    { $literal: `m${at.getTime()}` },
+  ],
+});
+
 /**
  * Atomically takes an item: `build(at)` is the filter, with `at` the real time of the claim (never the
- * tick's start, which can be long gone). Returns the item as it was before the claim, and the token that
- * marks this run as the holder.
+ * tick's start, which can be long gone). The claim token, the claim time and (for schedules) the run key
+ * are written in that one update, so a crash can't leave a claim without its key. Returns the item as claimed.
  */
-async function claim(Model, build) {
+async function claim(Model, build, runKey) {
   const at = new Date();
   const token = new mongoose.Types.ObjectId().toString();
-  const original = await Model.findOneAndUpdate(build(at), { $set: { claimedAt: at, claimToken: token } }).lean();
+  const original = await Model.findOneAndUpdate(
+    build(at),
+    [{ $set: { claimedAt: at, claimToken: token, ...(runKey && { runKey: runKey(at) }) } }],
+    { new: true },
+  ).lean();
   return original ? { original, token } : null;
 }
 
@@ -217,8 +248,9 @@ function holder(Model, original, token) {
     },
     // `set` only if the item wasn't edited since the claim; otherwise just `always`, so the user's edit stands. Always releases.
     async finish(set, always = {}) {
-      const release = { claimedAt: null, claimToken: null };
-      const whole = await Model.updateOne({ ...key, rev: original.rev ?? 0 }, { $set: { ...set, ...release } });
+      const release = { claimedAt: null, claimToken: null, ...(original.runKey !== undefined && { runKey: null }) };
+      // A document from before `rev` existed has none, which `{ rev: null }` matches (a stored 0 matches 0).
+      const whole = await Model.updateOne({ ...key, rev: original.rev ?? null }, { $set: { ...set, ...release } });
       if (!whole.matchedCount) await Model.updateOne(key, { $set: { ...always, ...release } });
     },
   };
@@ -278,22 +310,22 @@ async function sendSnapshots(schedule, owner, target, now, runKey, tick) {
  */
 async function runClaimed(schedule, token, now, { manual }) {
   const claimed = holder(ReportSchedule, schedule, token);
-  // A stale claim taken over keeps the dead run's key, so the snapshots it saved are not made again.
-  const runKey = schedule.claimedAt && schedule.runKey ? schedule.runKey : (manual ? `m${Date.now()}` : `s${new Date(schedule.nextRunAt).getTime()}`);
+  const { runKey } = schedule; // written by the claim itself; see manualKey
   const ran = new Date();
   const set = { lastRunAt: ran, lastError: null };
-  const result = { sent: 0, skipped: [], failed: 0, paused: false };
+  const result = { sent: 0, skipped: [], failed: 0, paused: false, pausedReason: null };
   try {
-    await ReportSchedule.updateOne({ _id: schedule._id, tenantId: schedule.tenantId, claimToken: token }, { $set: { runKey } });
     const owner = await actorFor(schedule.tenantId, schedule.ownerId);
     if (!owner) {
       Object.assign(set, { active: false, pausedReason: 'owner-inactive' });
       result.paused = true;
+      result.pausedReason = 'owner-inactive';
     } else {
       const target = await loadTarget(owner, schedule);
       if (!target) {
         Object.assign(set, { active: false, pausedReason: 'report-unavailable' });
         result.paused = true;
+        result.pausedReason = 'report-unavailable';
         await tell(schedule.tenantId, {
           userId: owner.userId, type: 'report_scheduled', title: 'A scheduled report was paused',
           body: 'Its report or dashboard was deleted or is no longer shared with you.', link: '/reports', dedupeKey: `report-paused:${schedule._id}:${runKey}`,
@@ -452,7 +484,7 @@ export async function runReportJobs(now = new Date()) {
   const tally = { schedules: 0, alerts: 0 };
   for (const due of await dueBatch(ReportSchedule, now, inactive)) {
     try {
-      const held = await claim(ReportSchedule, (at) => ({ tenantId: due.tenantId, _id: due._id, active: true, nextRunAt: { $lte: now }, ...unclaimed(at) }));
+      const held = await claim(ReportSchedule, (at) => ({ tenantId: due.tenantId, _id: due._id, active: true, nextRunAt: { $lte: now }, ...unclaimed(at) }), () => SLOT_KEY);
       if (!held) continue; // another run has it
       await runClaimed(held.original, held.token, now, { manual: false });
       tally.schedules += 1;
@@ -600,10 +632,10 @@ export async function runScheduleNow(user, id, { now = new Date() } = {}) {
     tenantId: user.tenantId,
     _id: id,
     $and: [unclaimed(at), { $or: [{ lastRunAt: null }, { lastRunAt: { $lt: new Date(at.getTime() - MANUAL_GAP_MS) } }] }],
-  }));
+  }), manualKey);
   if (!held) throw fail('This report is already being sent. Try again in a moment.', 409);
-  const { sent, skipped, failed, paused } = await runClaimed(held.original, held.token, now, { manual: true });
-  return { sent, skipped, failed, paused };
+  const { sent, skipped, failed, paused, pausedReason } = await runClaimed(held.original, held.token, now, { manual: true });
+  return { sent, skipped, failed, paused, pausedReason };
 }
 
 // ---------------------------------------------------------------- snapshots (API)
@@ -689,6 +721,7 @@ export async function updateAlert(user, id, body, { now = new Date() } = {}) {
   checkThreshold(patch.condition ?? old.condition, patch.threshold ?? old.threshold);
   if (body.recipients) patch.recipients = await checkRecipients(user, body.recipients);
   if (body.active === true || body.config) patch.nextRunAt = now;
+  if (body.active === true) patch.lastError = null; // still broken? it says so once more
   // A new query makes the old reading, trigger and error meaningless.
   if (body.config) Object.assign(patch, { lastValue: null, lastTriggeredAt: null, lastError: null });
   // A shorter interval brings the next check forward; a longer one leaves it where it is.

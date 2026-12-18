@@ -125,8 +125,9 @@ export const deleteSchedule = handle(async (req, res) => {
 });
 export const runSchedule = handle(async (req, res) => {
   const out = await jobs.runScheduleNow(req.user, req.params.id);
+  const why = { 'owner-inactive': 'its owner is inactive', 'report-unavailable': 'its report is unavailable' }[out.pausedReason] || 'it could not run';
   log(req, 'schedule.run', 'schedule', { id: req.params.id, name: 'schedule' }, out.paused
-    ? 'Tried to send a scheduled report now, but paused the schedule because its report is unavailable'
+    ? `Tried to send a scheduled report now, but paused the schedule because ${why}`
     : `Sent a scheduled report now to ${out.sent} ${out.sent === 1 ? 'person' : 'people'}`);
   apiResponse.success(res, out);
 });
