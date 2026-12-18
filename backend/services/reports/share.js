@@ -296,11 +296,12 @@ export async function openLink(token) {
     { $set: { auditedAt: now } },
   );
   const { snapshot } = link;
+  const data = publicData(snapshot.data);
   return {
     payload: {
       title: label(snapshot.title) ?? HIDDEN,
-      range: snapshot.range ?? null,
-      data: publicData(snapshot.data), // again on the way out, whatever was stored
+      range: data.asOf ? null : snapshot.range ?? null, // an as-of report has none, whatever an older copy stored
+      data, // sanitised again on the way out, whatever was stored
       takenAt: snapshot.takenAt,
       expiresAt: link.expiresAt,
     },

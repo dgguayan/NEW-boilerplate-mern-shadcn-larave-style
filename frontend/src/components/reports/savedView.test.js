@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { cardQueryOf, effectiveParams, explicitOf, filterChips, openReportParams, runArgsOf, runBodyOf, viewSummary } from "./savedView.js"
-import { viewNeeds } from "./views.jsx"
+import { cardQueryOf, defaultChips, effectiveParams, explicitOf, filterChips, openReportParams, runArgsOf, runBodyOf, viewSummary } from "./savedView.js"
+import { viewDefaults, viewNeeds } from "./views.jsx"
 import { cardBody, offKeys, rangeLabel, readReportParams, resetParams, writeReportParams } from "./params.js"
 
 const ID = "64b7f0c2a1b2c3d4e5f60718"
@@ -218,5 +218,14 @@ describe("what an open report sends when a saved filter is cleared", () => {
     expect(needing.off).toEqual(["x"])
     expect(runBodyOf(overdue, params, needing).filters).toEqual({ overdue: true })
     expect(runBodyOf(overdue, params, explicit).filters).toEqual({})
+  })
+})
+
+describe("a filter that is back to its default", () => {
+  const entry = { filters: [{ key: "noContactDays", label: "No contact for", kind: "enum", options: [{ value: "30", label: "30 days" }, { value: "14", label: "14 days" }] }] }
+  it("is shown as a fixed chip that says so, once the saved one is cleared", () => {
+    expect(defaultChips(viewDefaults("clients.noContact"), {}, entry)).toEqual([{ key: "noContactDays", label: "No contact for", value: "30 days (default)", fixed: true }])
+    expect(defaultChips(viewDefaults("clients.noContact"), { noContactDays: 14 }, entry)).toEqual([])
+    expect(defaultChips({}, {}, entry)).toEqual([])
   })
 })

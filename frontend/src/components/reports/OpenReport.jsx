@@ -13,10 +13,10 @@ import { VISIBILITY_LABELS } from "./messages.js"
 import { NotesPanel } from "./NotesPanel.jsx"
 import { ReportScope, useReportScope } from "./params.js"
 import { ReportCard } from "./ReportCard.jsx"
-import { cardQueryOf, effectiveParams, explicitOf, filterChips, runArgsOf, runBodyOf, viewSummary } from "./savedView.js"
+import { cardQueryOf, defaultChips, effectiveParams, explicitOf, filterChips, runArgsOf, runBodyOf, viewSummary } from "./savedView.js"
 import { entryOf } from "./builder.js"
 import { offKeys } from "./params.js"
-import { configView, isAsOfView, viewNeeds } from "./views.jsx"
+import { configView, isAsOfView, viewDefaults, viewNeeds } from "./views.jsx"
 
 /** A page-state for a report that is not there: the usual not-found message with the way back. */
 export function ReportNotFound({ to = "/reports?tab=saved" }) {
@@ -70,7 +70,8 @@ export function OpenReport({ id }) {
   const entry = useMemo(() => (report ? entryOf(scope.catalog, report.config.dataset) : null), [report, scope.catalog])
   // The names a saved reference filter (an assignee, say) is shown with: the page's own lists.
   const names = useMemo(() => ({ User: scope.params.names?.owner, Client: scope.params.names?.client, Team: scope.params.names?.team }), [scope.params.names])
-  const chips = useMemo(() => (shown ? filterChips(shown.extra, entry, names) : []), [shown, entry, names])
+  // A filter back on the server's default says so (30 days, not nothing), on screen and in the export.
+  const chips = useMemo(() => (shown ? [...filterChips(shown.extra, entry, names), ...defaultChips(viewDefaults(view), shown.extra, entry, names)] : []), [shown, entry, names, view])
   const clearChip = (key) => scope.setParams({ off: [...offKeys(scope.params.off), key].join(",") })
   const cardScope = useMemo(
     () => run && ({ ...scope, params: { ...shown, extraText: chips.map((c) => `${c.label}: ${c.value}`) }, base: { range: run.range, ...(run.compare && { compare: run.compare }), filters: Object.fromEntries(explicit.filters.map((key) => [key, scope.params[key]])), zone: scope.zone } }),
@@ -109,7 +110,7 @@ export function OpenReport({ id }) {
                 {chips.map((chip) => (
                   <li key={chip.key} className="flex items-center gap-1 rounded-full border bg-muted/50 py-0.5 pr-1 pl-2.5 text-xs">
                     {chip.label}: {chip.value}
-                    {needs.includes(chip.key)
+                    {chip.fixed ? null : needs.includes(chip.key)
                       ? <span className="pr-1.5 text-muted-foreground" title="This report is about it, so it stays on.">(required)</span>
                       : <Button variant="ghost" size="icon-sm" className="size-5" aria-label={`Clear the ${chip.label} filter`} onClick={() => clearChip(chip.key)}><X aria-hidden="true" /></Button>}
                   </li>

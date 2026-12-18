@@ -174,14 +174,24 @@ test('a stored snapshot carries its view and the list that view draws, within th
 test('a long list in a snapshot is cut to the same cap as its rows', async () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ client: { id: String(i), name: `Client ${i}` }, days: i }));
   const { cutResult } = await import('../services/reports/jobs.js');
-  const cut = cutResult({ rows: [], noContact: many, atRisk: many }, 20);
+  const cut = cutResult({ rows: [], noContact: many, atRisk: many }, 20, 'clients.noContact');
   assert.equal(cut.noContact.length, 20);
   assert.equal(cut.atRisk.length, 20);
   assert.equal(cut.rowsTruncated, true); // a list that was cut says so too
   assert.equal(cutResult({ rows: [], noContact: many.slice(0, 5) }, 20).rowsTruncated, false);
+  // Only a cut of something the view draws counts: another view's long list is cut but not reported.
+  assert.equal(cutResult({ rows: [], noContact: many, atRisk: many.slice(0, 5) }, 20, 'clients.noContact').rowsTruncated, true);
+  assert.equal(cutResult({ rows: [], noContact: many, atRisk: many.slice(0, 5) }, 20, 'clients.atRisk').rowsTruncated, false);
+  assert.equal(cutResult({ rows: [], noContact: many, atRisk: many.slice(0, 5) }, 20, 'clients.atRisk').noContact.length, 20);
+  const longRows = Array.from({ length: 30 }, (_, i) => ({ label: String(i) }));
+  assert.equal(cutResult({ rows: longRows, topClients: many.slice(0, 3) }, 20, 'revenue.topClients').rowsTruncated, false); // rows aren't drawn
+  assert.equal(cutResult({ rows: longRows }, 20, 'teams.workload').rowsTruncated, true);
+  assert.equal(cutResult({ rows: longRows }, 20).rowsTruncated, true);
+  assert.equal(cutResult({ rows: [], meta: { perWeekday: many, resources: many } }, 20, 'calendar.weekday').rowsTruncated, true);
+  assert.equal(cutResult({ rows: [], meta: { perWeekday: many.slice(0, 5), resources: many } }, 20, 'calendar.weekday').rowsTruncated, false);
   // The lists a view keeps in `meta` (resources, categories) are cut the same way.
   const resources = Array.from({ length: 30 }, (_, i) => ({ name: `R${i}`, utilization: 0.5 }));
-  const wide = cutResult({ rows: [], meta: { resources, currency: 'USD' } }, 20);
+  const wide = cutResult({ rows: [], meta: { resources, currency: 'USD' } }, 20, 'calendar.resources');
   assert.equal(wide.meta.resources.length, 20);
   assert.equal(wide.meta.currency, 'USD');
   assert.equal(wide.rowsTruncated, true);
@@ -323,18 +333,18 @@ const FAT = () => ({
 // and the extra lists. Anything else is private, so a new field in a result stays private until it is added here.
 const COUNTS = ['stage', 'label', 'count'];
 const MONEY_META = ['currency', 'currencies', 'interval'];
-const AS_OF = { rows: ['keys', 'value'], totals: [], meta: ['format', 'dims'], lists: [] };
+const AS_OF = { rows: ['keys', 'value', 'currency'], totals: [], meta: ['format', 'dims', 'currency', 'currencies'], lists: [] };
 const PUBLIC = {
   'revenue.collectedVsInvoiced': { rows: ['keys', 'invoiced', 'collected'], totals: [], meta: MONEY_META, lists: [] },
   'revenue.outstanding': { rows: ['keys', 'outstanding'], totals: [], meta: MONEY_META, lists: [] },
-  'revenue.topClients': { rows: [], totals: [], meta: ['currency'], lists: ['topClients'] },
-  'revenue.topLifetime': { rows: [], totals: [], meta: ['currency'], lists: ['topLifetime'] },
+  'revenue.topClients': { rows: [], totals: [], meta: ['currency', 'currencies'], lists: ['topClients'] },
+  'revenue.topLifetime': { rows: [], totals: [], meta: ['currency', 'currencies'], lists: ['topLifetime'] },
   'pipeline.funnel': { rows: COUNTS, totals: [], meta: [], lists: [] },
   'pipeline.lostReasons': { rows: [], totals: [], meta: [], lists: ['lostReasons'] },
   'clients.lifecycle': { rows: ['keys', 'new', 'churned', 'reactivated', 'net'], totals: [], meta: ['interval', 'historyStart'], lists: [] },
   'clients.atRisk': { rows: [], totals: [], meta: [], lists: ['atRisk'] },
   'clients.noContact': { rows: [], totals: [], meta: [], lists: ['noContact'] },
-  'projects.budget': { rows: ['project', 'client', 'budget', 'spent', 'usedPct', 'invoiced', 'overBudget'], totals: [], meta: ['currency'], lists: [] },
+  'projects.budget': { rows: ['project', 'client', 'budget', 'spent', 'usedPct', 'invoiced', 'overBudget'], totals: [], meta: ['currency', 'currencies'], lists: [] },
   'teams.workload': { rows: ['label', 'availability', 'open', 'blocked', 'overdue', 'completed'], totals: [], meta: [], lists: [] },
   'calendar.weekday': { rows: [], totals: [], meta: ['perWeekday'], lists: [] },
   'calendar.category': { rows: [], totals: [], meta: ['perCategory'], lists: [] },
@@ -511,4 +521,56 @@ test('a report whose view has since been removed still duplicates, shares, sched
   const fresh = await call('Alice', 'GET', `/reports/dashboards/${board.id}`);
   assert.equal((await raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'Still old', widgets: fresh.widgets })).status, 200);
   assert.equal((await raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: [{ ...fresh.widgets[0], id: 'z', config: { ...HEALTH, view: 'never.was' } }] })).status, 422);
+});
+
+// ---------------------------------------------------------------- fix round 2
+
+test('a shared as-of report on a money measure keeps each row’s currency, and the currencies it has', async () => {
+  // A project's currency is its client's.
+  const owner = async (name, currency) => (await Client.create({ tenantId: workspace._id, name, status: 'active', currency, ownerId: accounts.Alice.id }))._id;
+  const [usd, eur] = [await owner('Dollar client', 'USD'), await owner('Euro client', 'EUR')];
+  const mk = (title, budget, clientId) => Project.create({ tenantId: workspace._id, title, status: 'archived', category: 'research', budget, clientId, createdBy: accounts.Alice.id });
+  await Promise.all([mk('Dollar job', 100, usd), mk('Euro job', 50, eur)]);
+  const cfg = (groupBy) => ({ dataset: 'projects', measure: 'budget', groupBy, view: 'projects.byStatus', filters: { status: 'archived' } });
+  for (const groupBy of [['status'], ['status', 'category']]) {
+    const shared = await sharedData('Alice', cfg(groupBy));
+    const rows = shared.result.rows;
+    assert.deepEqual(rows.map((r) => r.currency).sort(), ['EUR', 'USD']);
+    assert.deepEqual(rows.map((r) => [r.currency, r.value]).sort(), [['EUR', 50], ['USD', 100]]);
+    assert.ok(shared.result.meta.currencies.includes('USD') && shared.result.meta.currencies.includes('EUR'));
+    assert.equal(shared.result.meta.format, 'money');
+  }
+});
+
+test('a stored view is excused only when it is unknown and the dataset has not changed', async () => {
+  const item = await save('Alice', { ...HEALTH, view: 'clients.atRisk' });
+  // The known view stays on its own report only.
+  const toProjects = { dataset: 'projects', measure: 'count', view: 'clients.atRisk' };
+  assert.equal((await raw('Alice', 'PATCH', `/reports/saved/${item.id}`, { config: toProjects })).status, 422);
+  // An unknown stored view is excused for the same dataset, not for another.
+  await SavedReport.updateOne({ _id: item.id }, { $set: { 'config.view': 'removed.view' } });
+  assert.equal((await raw('Alice', 'PATCH', `/reports/saved/${item.id}`, { config: { ...HEALTH, view: 'removed.view' } })).status, 200);
+  assert.equal((await raw('Alice', 'PATCH', `/reports/saved/${item.id}`, { config: { dataset: 'projects', measure: 'count', view: 'removed.view' } })).status, 422);
+});
+
+test('an as-of share or snapshot stored with a date range opens with none', async () => {
+  const as = actorOf('Alice');
+  const item = await save('Alice', { dataset: 'projects', measure: 'count', groupBy: ['status'], view: 'projects.byStatus' });
+  const link = await call('Alice', 'POST', '/reports/share-links', { savedReportId: item.id, days: 7 }, 201);
+  // As an older version stored it: a range, and no marker.
+  await ReportShareLink.updateOne({ token: tokenOf(link) }, { $set: { 'snapshot.range': { start: new Date(), end: new Date(), label: 'Last 90 days' } }, $unset: { 'snapshot.data.asOf': 1 } });
+  const opened = (await open(tokenOf(link))).body.data;
+  assert.equal(opened.range, null);
+  assert.equal(opened.data.asOf, true);
+  const { ReportSnapshot } = await import('../models/Report.model.js');
+  const { getSnapshot, listSnapshots } = await import('../services/reports/jobs.js');
+  const target = await loadTarget(as, { savedReportId: item.id });
+  const computed = await computeFor(as, { timeZone: 'UTC' }, target, new Date(), noTick);
+  const old = await ReportSnapshot.create({ tenantId: workspace._id, recipientId: accounts.Alice.id, title: 'Old', range: { label: 'Last 90 days' }, data: { ...computed.data, asOf: undefined } });
+  assert.equal((await getSnapshot(as, old._id)).range, null);
+  assert.equal((await listSnapshots(as)).find((s) => s.id === String(old._id)).range, null);
+  const plain = await save('Alice', CLIENTS);
+  const plainOut = await computeFor(as, { timeZone: 'UTC' }, await loadTarget(as, { savedReportId: plain.id }), new Date(), noTick);
+  const kept = await ReportSnapshot.create({ tenantId: workspace._id, recipientId: accounts.Alice.id, title: 'Plain', ...plainOut });
+  assert.ok((await getSnapshot(as, kept._id)).range.label);
 });

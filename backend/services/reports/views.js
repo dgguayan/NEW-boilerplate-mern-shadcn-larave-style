@@ -16,19 +16,21 @@
 // A report with no view keeps the general allow-list in share.js.
 const view = (dataset, extra = {}) => Object.freeze({ dataset, rows: [], totals: [], lists: [], meta: [], text: [], ...extra });
 const MONEY = ['currency', 'currencies', 'interval'];
-const AS_OF = { asOf: true, rows: ['keys', 'value'], meta: ['format', 'dims'] };
+// A money measure ("Projects by status" with Budget) has a currency on each row and the list of currencies in meta, or
+// euros would be drawn as dollars and added to them.
+const AS_OF = { asOf: true, rows: ['keys', 'value', 'currency'], meta: ['format', 'dims', 'currency', 'currencies'] };
 
 export const VIEWS = Object.freeze({
   'revenue.collectedVsInvoiced': view('revenueSummary', { rows: ['keys', 'invoiced', 'collected'], meta: MONEY }),
   'revenue.outstanding': view('revenueSummary', { rows: ['keys', 'outstanding'], meta: MONEY }),
-  'revenue.topClients': view('revenueSummary', { lists: ['topClients'], meta: ['currency'] }),
-  'revenue.topLifetime': view('revenueSummary', { lists: ['topLifetime'], meta: ['currency'] }),
+  'revenue.topClients': view('revenueSummary', { lists: ['topClients'], meta: ['currency', 'currencies'] }),
+  'revenue.topLifetime': view('revenueSummary', { lists: ['topLifetime'], meta: ['currency', 'currencies'] }),
   'pipeline.funnel': view('pipelineFunnel', { rows: ['stage', 'label', 'count'] }),
   'pipeline.lostReasons': view('pipelineFunnel', { lists: ['lostReasons'] }),
   'clients.lifecycle': view('clientLifecycle', { rows: ['keys', 'new', 'churned', 'reactivated', 'net'], meta: ['interval', 'historyStart'] }),
   'clients.atRisk': view('clientHealth', { lists: ['atRisk'], text: ['ownerName'] }),
   'clients.noContact': view('clientHealth', { lists: ['noContact'] }),
-  'projects.budget': view('projectBudget', { rows: ['project', 'client', 'budget', 'spent', 'usedPct', 'invoiced', 'overBudget'], meta: ['currency'] }),
+  'projects.budget': view('projectBudget', { rows: ['project', 'client', 'budget', 'spent', 'usedPct', 'invoiced', 'overBudget'], meta: ['currency', 'currencies'] }),
   'teams.workload': view('teamWorkload', { rows: ['label', 'availability', 'open', 'blocked', 'overdue', 'completed'], text: ['availability'] }),
   'calendar.weekday': view('calendar', { meta: ['perWeekday'] }),
   'calendar.category': view('calendar', { meta: ['perCategory'] }),

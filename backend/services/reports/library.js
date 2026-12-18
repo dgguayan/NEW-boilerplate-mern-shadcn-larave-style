@@ -5,7 +5,7 @@ import User from '../../models/User.model.js';
 import { isAdmin } from '../clients/access.js';
 import { currentMember } from '../teams/access.js';
 import { assertAccess, runQuery } from './engine.js';
-import { viewFits } from './views.js';
+import { knownView, viewFits } from './views.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const notFound = () => fail('Not found', 404);
@@ -73,10 +73,11 @@ export function checkConfig(user, config) {
 /**
  * A view that comes in with a request must be one this server knows, and belong to the report. A view a report
  * already stores (even one that has since been removed) is not checked again: it is drawn plain, and the report keeps
- * duplicating, sharing, scheduling and saving. `stored` is the configs the request replaces.
+ * duplicating, sharing, scheduling and saving. `stored` is the configs the request replaces: only an unknown view kept on
+ * the same dataset is excused (a known view moved to another dataset is not).
  */
 export function checkView(config, ...stored) {
-  if (viewFits(config) || stored.some((was) => was?.view !== undefined && was.view === config.view)) return;
+  if (viewFits(config) || stored.some((was) => was?.view !== undefined && was.view === config.view && !knownView(was.view) && was.dataset === config.dataset)) return;
   throw fail('That view doesn’t belong to this report.', 422);
 }
 

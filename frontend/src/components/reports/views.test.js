@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest"
 
 import { VIEWS as SERVER } from "../../../../backend/services/reports/views.js"
 import { cardConfig, cardSaveBlock } from "./builder.js"
+import { pivot, tableOf } from "./format.js"
 import { cardBody } from "./params.js"
-import { configView, drawing, isAsOfView, isListView, viewDef, viewFor, viewLossNote, viewNeeds, VIEWS } from "./views.jsx"
+import { configView, drawing, isAsOfView, isListView, viewDef, viewDefaults, viewFor, viewLossNote, viewNeeds, VIEWS } from "./views.jsx"
 
 describe("the registry", () => {
   it("gives every view a title and something that makes it differ: rows, columns, a series, a value key, or the as-of date", () => {
@@ -264,5 +265,48 @@ describe("filters a view cannot do without", () => {
     expect(viewNeeds("clients.noContact")).toEqual([])
     expect(viewNeeds("gone.view")).toEqual([])
     expect(viewNeeds(undefined)).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------- fix round 2: money on shared as-of reports and lists
+
+describe("an as-of report on a money measure, as a share carries it", () => {
+  const meta = { format: "money", dims: ["status"], currency: "USD", currencies: ["USD", "EUR"] }
+  const active = (currency, value, extra = {}) => ({ keys: { status: { value: "~0", label: "Active" }, ...extra }, value, currency })
+  it("keeps euros apart from dollars with one grouping", () => {
+    const result = { rows: [active("USD", 100), active("EUR", 50)], meta }
+    expect(tableOf(result, { currency: "USD" }).rows.map((r) => r.value)).toEqual([100])
+    expect(tableOf(result, { currency: "EUR" }).rows.map((r) => r.value)).toEqual([50])
+    expect(pivot(result, { currency: "EUR" }).rows.map((r) => r.value)).toEqual([50])
+  })
+  it("never adds them with two groupings", () => {
+    const cat = { category: { value: "~0", label: "Design" } }
+    const result = { rows: [active("USD", 100, cat), active("EUR", 50, cat), active("USD", 7, { category: { value: "~1", label: "Dev" } })], meta: { ...meta, dims: ["status", "category"] } }
+    const usd = pivot(result, { currency: "USD" })
+    expect(usd.rows).toHaveLength(1)
+    expect(usd.rows[0].value).toBe(107)
+    expect(pivot(result, { currency: "EUR" }).rows[0].value).toBe(50)
+  })
+  it("is covered by what the server shares for every as-of view and for the lists that print money", () => {
+    for (const [key, view] of Object.entries(VIEWS)) {
+      if (view.asOf) {
+        expect(SERVER[key].rows, key).toContain("currency")
+        expect(SERVER[key].meta, key).toEqual(expect.arrayContaining(["currency", "currencies", "format", "dims"]))
+      }
+    }
+    // ReportList itself reads meta.currency and meta.currencies ("Also in EUR"): a list that prints money keeps both.
+    for (const key of ["revenue.topClients", "revenue.topLifetime", "projects.budget"]) expect(SERVER[key].meta, key).toEqual(expect.arrayContaining(["currency", "currencies"]))
+    for (const key of ["clients.atRisk", "clients.noContact", "teams.workload", "pipeline.lostReasons"]) expect(SERVER[key].meta, key).not.toContain("currencies")
+  })
+  it("has no other view whose measure the builder can switch: the rest sit on special reports with a fixed measure", () => {
+    for (const [key, view] of Object.entries(VIEWS)) if (!view.asOf) expect(view.special, key).toBe(true)
+  })
+})
+
+describe("a default a view falls back on", () => {
+  it("is named for “No recent contact”, the way the server has it", () => {
+    expect(viewDefaults("clients.noContact")).toEqual({ noContactDays: 30 })
+    expect(viewDefaults("revenue.topClients")).toEqual({})
+    expect(viewDefaults("gone.view")).toEqual({})
   })
 })

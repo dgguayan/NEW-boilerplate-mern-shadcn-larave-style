@@ -12,7 +12,7 @@ import { checkSingleNumber } from './goals.js';
 import { canSeeShared, checkConfig, names, unavailableReason, visibleFilter } from './library.js';
 import { getEntry } from './catalog.js';
 import { resolveRange } from './range.js';
-import { ALL_LISTS, META_LISTS, applyView, isAsOf, viewOf } from './views.js';
+import { ALL_LISTS, META_LISTS, applyView, fieldsOf, isAsOf, knownView, viewOf } from './views.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const notFound = () => fail('Not found', 404);
@@ -124,18 +124,20 @@ const queryFor = (config, { range, filters, zone }) => ({
 
 // Rows are cut to a share of SNAPSHOT_ROWS; if the JSON is still too large, to fewer, then none. The extra lists a view
 // draws (top clients, clients at risk...) are cut to the same cap.
-export function cutResult(result, cap) {
+export function cutResult(result, cap, view) {
+  const spec = fieldsOf(view);
   const rows = (result.rows || []).slice(0, cap);
-  const out = { ...result, rows, rowsTruncated: rows.length < (result.rows || []).length };
-  const shorter = (list) => {
+  // `rowsTruncated` says that something the card draws was cut: its rows (unless it draws a list instead) or its own list.
+  const out = { ...result, rows, rowsTruncated: !(spec && !spec.rows.length) && rows.length < (result.rows || []).length };
+  const shorter = (list, drawn) => {
     if (list.length <= cap) return list;
-    out.rowsTruncated = true; // a list that was cut says so, like rows
+    if (drawn) out.rowsTruncated = true;
     return list.slice(0, cap);
   };
-  for (const list of ALL_LISTS) if (Array.isArray(out[list])) out[list] = shorter(out[list]);
+  for (const list of ALL_LISTS) if (Array.isArray(out[list])) out[list] = shorter(out[list], Boolean(spec?.lists.includes(list)));
   if (result.meta && META_LISTS.some((list) => Array.isArray(result.meta[list]))) {
     out.meta = { ...result.meta };
-    for (const list of META_LISTS) if (Array.isArray(out.meta[list])) out.meta[list] = shorter(out.meta[list]);
+    for (const list of META_LISTS) if (Array.isArray(out.meta[list])) out.meta[list] = shorter(out.meta[list], Boolean(spec?.meta.includes(list)));
   }
   return out;
 }
@@ -170,7 +172,7 @@ export async function computeFor(recipient, schedule, target, now, tick) {
     // stored with no range and says so, so nobody reads "last 90 days" beside figures that are as of today.
     const asOf = isAsOf(view);
     const range = asOf ? null : resolveRange({ ...(applyView(query).range || {}) }, zone, now);
-    return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit((rows) => ({ kind: 'report', name: target.doc.name, chart: target.doc.chart, ...(view && { view }), ...(asOf && { asOf: true }), config: target.doc.config, result: cut(out.result, rows) })) };
+    return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit((rows) => ({ kind: 'report', name: target.doc.name, chart: target.doc.chart, ...(view && { view }), ...(asOf && { asOf: true }), config: target.doc.config, result: cut(out.result, rows, view) })) };
   }
   const { doc } = target;
   const done = [];
@@ -202,7 +204,7 @@ export async function computeFor(recipient, schedule, target, now, tick) {
     kind: 'dashboard',
     name: doc.name,
     widgets: done.map((w) => (!w.result ? w : {
-      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), ...(isAsOf(viewOf(w.entry.config)) && { asOf: true }), config: w.entry.config, result: cut(w.result, Math.min(rows, each)),
+      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), ...(isAsOf(viewOf(w.entry.config)) && { asOf: true }), config: w.entry.config, result: cut(w.result, Math.min(rows, each), viewOf(w.entry.config)),
     })),
   });
   return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit(shape) };
@@ -658,10 +660,12 @@ export async function runScheduleNow(user, id, { now = new Date() } = {}) {
 
 // ---------------------------------------------------------------- snapshots (API)
 
-const summary = (s) => ({ id: String(s._id), title: s.title, range: s.range, scheduleId: s.scheduleId ? String(s.scheduleId) : null, createdAt: s.createdAt });
+// An as-of report has no date range, whatever an older copy stored.
+const asOfCopy = (s) => s.data?.kind === 'report' && isAsOf(knownView(s.data.view));
+const summary = (s) => ({ id: String(s._id), title: s.title, range: asOfCopy(s) ? null : s.range, scheduleId: s.scheduleId ? String(s.scheduleId) : null, createdAt: s.createdAt });
 
 export async function listSnapshots(user) {
-  return (await ReportSnapshot.find({ tenantId: user.tenantId, recipientId: user.userId }).select('-data').sort({ createdAt: -1, _id: -1 }).limit(50).lean()).map(summary);
+  return (await ReportSnapshot.find({ tenantId: user.tenantId, recipientId: user.userId }).select('-data.result -data.config -data.widgets').sort({ createdAt: -1, _id: -1 }).limit(50).lean()).map(summary);
 }
 
 // Why a stored config can't be shown to this person now (money, role, or its dataset no longer exists); null when it can.

@@ -13,6 +13,7 @@
 //   kind         "chart" (default) or "list": a list is a table of records (columns, rowKey, emptyText)
 //   title, description, chart, allowTypes, goodWhen, firstColumn   as on a ReportCard
 //   groupBy      the grouping `firstColumn` names: the column is labelled so only while the card is grouped that way
+//   defaults     what a saved filter falls back on when it is cleared (the server's own default), shown instead of nothing
 //   needs        saved filters the view is about ("overdue" for overdue projects): their chip on an open report can't be cleared
 //   rowsOf(result)  lifts a list out of the result into rows (lost reasons, weekdays, top clients)
 //   series       the lines or bars to draw from the rows; valueKey and unit say which number and how to write it
@@ -139,6 +140,7 @@ export const VIEWS = {
     dataset: "clientHealth", special: true, kind: "list",
     title: "No recent contact", description: "Longest silence first.",
     rowsOf: (result) => result.noContact || [], columns: NO_CONTACT_COLUMNS, rowKey: clientKey, emptyText: "Every client has been contacted recently.",
+    defaults: { noContactDays: 30 },
   },
   // Projects
   "projects.budget": {
@@ -195,6 +197,9 @@ export const viewFor = (key, dataset) => {
 
 /** The saved filters a view cannot be drawn without (their chip is shown but not clearable). */
 export const viewNeeds = (key) => viewDef(key)?.needs || []
+
+/** What the server falls back on for a filter of this view that is not set: `{ key: value }`. */
+export const viewDefaults = (key) => viewDef(key)?.defaults || {}
 
 export const isListView = (key) => viewDef(key)?.kind === "list"
 export const isAsOfView = (key) => Boolean(viewDef(key)?.asOf)

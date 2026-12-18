@@ -62,5 +62,13 @@ export function viewSummary(shown, explicit) {
 /** The saved filters in effect that the filter bar has no field for, as `{ key, label, value }` for a clearable chip. */
 export const filterChips = (extra = {}, entry, names = {}) => Object.entries(extra).map(([key, value]) => ({ key, ...describeFilterParts(entry, key, value, names) }))
 
+/** Filters of a view that are not set (cleared, or never saved) run on the server's default: a fixed chip that says so. */
+export const defaultChips = (defaults = {}, extra = {}, entry, names = {}) => Object.entries(defaults)
+  .filter(([key]) => extra[key] == null || extra[key] === "")
+  .map(([key, value]) => {
+    const part = describeFilterParts(entry, key, value, names)
+    return { key, label: part.label, value: `${part.value} (default)`, fixed: true }
+  })
+
 /** The address for a report opened from the list: none of the range, comparison or filters set on another tab. */
 export const openReportParams = (id) => new URLSearchParams({ tab: "saved", report: id })
