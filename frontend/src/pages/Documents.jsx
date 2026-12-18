@@ -37,6 +37,9 @@ import { ConfirmDialog, ConflictDialog, FolderPickerDialog, NameDialog } from "@
 import { FileViewer } from "@/components/documents/FileViewer"
 import { ACCEPT, ACCESS_OPTIONS, TYPE_OPTIONS, baseName, deriveDetails, downloadItem, extOf, formatFileSize, plural, readError } from "@/components/documents/lib"
 import { UploadPanel, useUploads } from "@/components/documents/uploads"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { DOCUMENT_DRILL_KEYS, documentsDrill, typeOfFile } from "@/components/reports/drill"
+import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
 
 const VIEWS = [
   { key: "all", label: "All documents", icon: FolderOpen },
@@ -67,6 +70,11 @@ export default function Documents() {
   const view = find ? "search" : VIEWS.some((v) => v.key === params.get("view")) ? params.get("view") : "all"
   const folderId = view === "all" ? params.get("folder") || null : null
   const docParam = params.get("doc")
+  // A link from Reports names a file type; the table's own “Type” filter groups files differently, so it is applied here.
+  const drill = useDrill(DOCUMENT_DRILL_KEYS)
+  const drilled = useMemo(() => (drill.raw ? documentsDrill(drill.raw) : null), [drill.raw])
+  useDrillNotice(drill.raw, drilled?.ignored || [])
+  const drillType = drilled?.filters.type
 
   const [library, setLibrary] = useState(null) // { items, usage, truncated }
   const [loadError, setLoadError] = useState(null)
@@ -169,9 +177,13 @@ export default function Documents() {
       return [...local, ...inside].map((i) => (snippets.get(i._id) ? { ...i, snippet: snippets.get(i._id) } : i))
     }
     // Folders first, then files, each by name.
+    if (drillType) {
+      const pool = folderId ? items.filter((i) => (i.parentId ?? null) === folderId) : items
+      return pool.filter((i) => i.kind === "file" && typeOfFile(i.file?.ext) === drillType)
+    }
     const here = items.filter((i) => (i.parentId ?? null) === folderId)
     return [...here.filter((i) => i.kind === "folder"), ...here.filter((i) => i.kind === "file")]
-  }, [view, trash, items, recent, byId, find, hits, folderId])
+  }, [view, trash, items, recent, byId, find, hits, folderId, drillType])
 
   const go = useCallback(
     (next) => {
@@ -688,6 +700,7 @@ export default function Documents() {
           {loadError}
         </p>
       )}
+      <DrillChip active={Boolean(drill.raw)} onClear={drill.clear} />
       {library?.truncated && <p className="mb-3 text-sm text-muted-foreground">Showing the first 5,000 items. Use search to find older ones.</p>}
 
       {missingFolder ? (

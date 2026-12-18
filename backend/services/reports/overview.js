@@ -106,7 +106,7 @@ export async function overview(user, params = {}, { now = new Date() } = {}) {
         spark: lifecycle.rows.map((r) => r.new),
         drill: '/clients',
       }),
-      kpi('atRiskClients', 'At-risk clients', 'number', { value: health.totals.atRisk, drill: drillPath('/clients', { health: 'risk' }) }),
+      kpi('atRiskClients', 'At-risk clients', 'number', { value: health.totals.atRisk, drill: drillPath('/clients', { health: 'at_risk' }) }),
       kpi('activeProjects', 'Active projects', 'number', { value: active.totals.value, drill: drillPath('/projects', { status: 'active' }) }),
       kpi('overdueProjects', 'Overdue projects', 'number', { value: late.totals.value, drill: drillPath('/projects', { status: 'active', overdue: 1 }) }),
       kpi('tasksCompleted', 'Tasks completed', 'number', {

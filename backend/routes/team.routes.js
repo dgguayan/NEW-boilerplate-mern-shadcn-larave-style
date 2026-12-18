@@ -111,7 +111,7 @@ router.post('/:teamId/admissions/:id', write(item(people.resolveAdmission), obje
 
 router.get('/:teamId/tasks', read(work.workPage, object({
   ...paging, status: taskStatus, mine: boolean, q: search, sort: Joi.string().valid('updated', 'due'),
-  filter: Joi.string().valid('overdue', 'unassigned'),
+  filter: Joi.string().valid('overdue', 'unassigned'), assignee: Joi.string().hex().length(24),
 })));
 router.get('/:teamId/project-options', read(work.linkedProjectOptions, boundedLookup));
 router.post('/:teamId/tasks', write((user, team, data) => work.saveTask(user, team, null, data), object({ ...task, title: task.title.required() }), true));

@@ -170,7 +170,7 @@ register({
     const ownerName = new Map(owners.map((o) => [String(o._id), o.name]));
     const ref = (c) => ({ id: String(c._id), name: c.name });
     return {
-      rows: Object.entries(bands).map(([band, count]) => ({ band, label: BAND_LABELS[band], count, value: count, drill: drillPath('/clients', { health: band }) })),
+      rows: Object.entries(bands).map(([band, count]) => ({ band, label: BAND_LABELS[band], count, value: count, drill: drillPath('/clients', { health: band === 'risk' ? 'at_risk' : band }) })),
       totals: { value: clients.length, clients: clients.length, atRisk: atRiskAll.length, noContact: silent.length },
       bands,
       atRisk: atRisk.map(({ c, score }) => ({ client: ref(c), score, ownerName: ownerName.get(String(c.ownerId)) || null })),

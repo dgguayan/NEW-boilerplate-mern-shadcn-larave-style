@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Link } from "react-router-dom"
 import { DateTime } from "luxon"
 import { BarChart3, CalendarDays, CircleCheck, CircleX, Download, Briefcase, FileText, FolderKanban, KeyRound, LoaderCircle, RefreshCw, ScrollText, SearchX, ShieldCheck, Users, Map as MapIcon } from "lucide-react"
 import { toast } from "sonner"
@@ -10,6 +11,9 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { AUDIT_DRILL_KEYS, auditDrill } from "@/components/reports/drill"
+import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
 import { PageHeader, Pagination, ROLE_META, RelativeTime, fieldClass, useDebounced } from "@/components/admin/shared"
 
 const PAGE_SIZE = 25
@@ -123,12 +127,33 @@ export default function Logs() {
   const [page, setPage] = useState(1)
   const [data, setData] = useState(null)
   const [facets, setFacets] = useState(null)
+  const [facetsFailed, setFacetsFailed] = useState(false)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
   const [version, setVersion] = useState(0)
   const [selected, setSelected] = useState(null)
   const search = useDebounced(filters.search)
+
+  // A link from Reports: the people in the log decide whether its person filter can be applied.
+  const drill = useDrill(AUDIT_DRILL_KEYS)
+  const parsed = useMemo(() => {
+    if (!drill.raw || (!facets && !facetsFailed)) return null
+    return auditDrill(drill.raw, { actorIds: facets ? new Set(facets.actors.map((a) => String(a.id))) : null, categories: Object.keys(CATEGORIES) })
+  }, [drill.raw, facets, facetsFailed])
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed))
+  const appliedDrill = useRef(null)
+  useEffect(() => {
+    if (!parsed || appliedDrill.current === drill.raw) return
+    appliedDrill.current = drill.raw
+    setFilters((f) => ({ ...f, ...parsed.filters }))
+  }, [parsed, drill.raw])
+  const clearDrill = () => {
+    const applied = parsed ? Object.keys(parsed.filters) : []
+    setFilters((f) => ({ ...f, ...Object.fromEntries(applied.map((key) => [key, ""])) }))
+    appliedDrill.current = null
+    drill.clear()
+  }
 
   // Dates are picked in local time and sent as instants covering whole days.
   const params = useMemo(() => {
@@ -141,7 +166,7 @@ export default function Logs() {
   useEffect(() => setPage(1), [params])
 
   useEffect(() => {
-    adminApi.getLogFacets().then((res) => setFacets(res.data.data)).catch(() => {})
+    adminApi.getLogFacets().then((res) => setFacets(res.data.data)).catch(() => setFacetsFailed(true))
   }, [version])
 
   useEffect(() => {
@@ -189,12 +214,19 @@ export default function Logs() {
           <RefreshCw className={cn(loading && "animate-spin")} data-icon="inline-start" />
           Refresh
         </Button>
+        <Button asChild variant="outline">
+          <Link to="/reports?tab=activity">
+            <BarChart3 data-icon="inline-start" />
+            Reports
+          </Link>
+        </Button>
         <Button variant="outline" onClick={doExport} disabled={exporting || !data?.pagination.total}>
           {exporting ? <LoaderCircle className="animate-spin" data-icon="inline-start" /> : <Download data-icon="inline-start" />}
           Export CSV
         </Button>
       </PageHeader>
 
+      <DrillChip active={Boolean(drill.raw)} onClear={clearDrill} />
       <div className="rounded-xl border bg-card">
         <div className="grid gap-2 border-b p-3 sm:grid-cols-2 lg:grid-cols-[minmax(12rem,1fr)_repeat(3,minmax(8rem,10rem))_auto_auto_auto]">
           <div>

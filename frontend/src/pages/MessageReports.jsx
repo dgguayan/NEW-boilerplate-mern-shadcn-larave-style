@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useEffect, useMemo, useState } from "react"
+import { Link, useSearchParams } from "react-router-dom"
 import { DateTime } from "luxon"
-import { CircleCheck, Flag, LoaderCircle, RefreshCw, ShieldAlert, Trash2 } from "lucide-react"
+import { BarChart3, CircleCheck, Flag, LoaderCircle, RefreshCw, ShieldAlert, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import * as messagesApi from "@/api/messages.api"
 import { PageHeader, fieldClass } from "@/components/admin/shared"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { MESSAGE_DRILL_KEYS, messageReportsDrill } from "@/components/reports/drill"
+import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
 import { useConfirm } from "@/components/map/ConfirmDialog"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
@@ -112,7 +115,12 @@ function ReportDetails({ report, onClose, onResolve }) {
 /** Reported messages, for administrators. */
 export default function MessageReportsPage() {
   const [params, setParams] = useSearchParams()
-  const [status, setStatus] = useState("open")
+  // A link from Reports names a status and a reason; the status starts the page's own filter.
+  const drill = useDrill(MESSAGE_DRILL_KEYS)
+  const drilled = useMemo(() => (drill.raw ? messageReportsDrill(drill.raw) : null), [drill.raw])
+  useDrillNotice(drill.raw, drilled?.ignored || [])
+  const [status, setStatus] = useState(() => drilled?.filters.status || "open")
+  const reason = drilled?.filters.reason
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -138,8 +146,12 @@ export default function MessageReportsPage() {
     if (selectedId && data && !data.reports.some((r) => r.id === selectedId) && status !== "all") setStatus("all")
   }, [selectedId, data, status])
 
-  const reports = data?.reports || []
-  const selected = reports.find((r) => r.id === selectedId) || null
+  const reports = useMemo(() => (data?.reports || []).filter((r) => !reason || r.reason === reason), [data, reason])
+  const clearDrill = () => {
+    if (drilled?.filters.status) setStatus("open")
+    drill.clear()
+  }
+  const selected = (data?.reports || []).find((r) => r.id === selectedId) || null
   const open = (id) => setParams((p) => { p.set("report", id); return p })
   const close = () => setParams((p) => { p.delete("report"); return p })
 
@@ -158,12 +170,19 @@ export default function MessageReportsPage() {
   return (
     <div className="flex w-full min-w-0 flex-col p-4">
       <PageHeader title="Message reports" description="Messages people reported. You see the reported message and the few before it, never the whole conversation.">
+        <Button asChild variant="outline">
+          <Link to="/reports?tab=messaging">
+            <BarChart3 data-icon="inline-start" />
+            Reports
+          </Link>
+        </Button>
         <Button variant="outline" onClick={() => setVersion((v) => v + 1)} disabled={loading}>
           <RefreshCw className={cn(loading && "animate-spin")} data-icon="inline-start" />
           Refresh
         </Button>
       </PageHeader>
 
+      <DrillChip active={Boolean(drill.raw)} onClear={clearDrill} />
       <div className="rounded-xl border bg-card">
         <div className="flex flex-wrap items-end gap-2 border-b p-3">
           <div>

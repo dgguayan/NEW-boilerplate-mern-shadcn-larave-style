@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CircleCheck, FolderKanban, MoreHorizontal, Pencil, Plus, Target, Trash2 } from 'lucide-react';
+import { BarChart3, CircleCheck, FolderKanban, MoreHorizontal, Pencil, Plus, Target, Trash2 } from 'lucide-react';
 import { teamPath } from '@/api/teams.api';
 import { fieldClass, useDebounced } from '@/components/admin/shared';
+import { DrillChip } from '@/components/reports/DrillChip';
+import { TASK_DRILL_KEYS, tasksDrill } from '@/components/reports/drill';
+import { useDrill, useDrillNotice } from '@/components/reports/useDrill';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Progress } from '@/components/ui/progress';
@@ -129,15 +132,41 @@ export function TeamWork({ id, profile, version, setDialog, chooseTab, run }) {
   const { access } = profile;
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState('');
-  const [scope, setScope] = useState('');
-  const [status, setStatus] = useState('');
   const [sort, setSort] = useState('updated');
+  // A link from Reports names a status, an assignee, or overdue work; they start the filters below.
+  const drill = useDrill(TASK_DRILL_KEYS);
+  const drilled = useMemo(() => (drill.raw ? tasksDrill(drill.raw) : null), [drill.raw]);
+  const [status, setStatus] = useState(() => drilled?.filters.status || '');
+  const [scope, setScope] = useState(() => (drilled?.filters.overdue ? 'overdue' : ''));
+  const [assignee, setAssignee] = useState(() => drilled?.filters.assignee || '');
+  useEffect(() => {
+    if (!drilled) return;
+    const { filters } = drilled;
+    if (filters.status) setStatus(filters.status);
+    if (filters.overdue) setScope('overdue');
+    setAssignee(filters.assignee || '');
+    setPage(1);
+  }, [drilled]);
   const q = useDebounced(query);
   const tasks = useTeamData(teamPath(id, 'tasks'), {
-    page, q, sort, status: status || undefined, mine: scope === 'mine', filter: ['overdue', 'unassigned'].includes(scope) ? scope : undefined,
+    page, q, sort, status: status || undefined, assignee: assignee || undefined, mine: scope === 'mine', filter: ['overdue', 'unassigned'].includes(scope) ? scope : undefined,
   }, version);
+  // The server says when the named person is gone; their tasks are then not filtered out.
+  const unknownAssignee = Boolean(assignee) && Boolean(tasks.value?.assigneeUnknown);
+  useDrillNotice(drill.raw, [...(drilled?.ignored || []), ...(unknownAssignee ? ['assignee'] : [])], Boolean(drilled) && (!assignee || Boolean(tasks.value || tasks.error)));
+  const clearDrill = () => {
+    if (drilled?.filters.status) setStatus('');
+    if (drilled?.filters.overdue) setScope('');
+    setAssignee('');
+    setPage(1);
+    drill.clear();
+  };
   return <div className="space-y-4 pt-2">
-    <Panel title="Team tasks" actions={access.work && <Button size="sm" onClick={() => setDialog(taskAction(id, access))}><Plus /> New task</Button>}>
+    <DrillChip active={Boolean(drill.raw)} onClear={clearDrill} />
+    <Panel title="Team tasks" actions={<>
+      <Button size="sm" variant="outline" asChild><Link to={`/reports?tab=teams&team=${id}`}><BarChart3 /> Reports</Link></Button>
+      {access.work && <Button size="sm" onClick={() => setDialog(taskAction(id, access))}><Plus /> New task</Button>}
+    </>}>
       <div className="flex flex-wrap gap-2">
         <SearchBox value={query} onChange={(value) => { setQuery(value); setPage(1); }} placeholder="Search tasks" className="w-full sm:w-64" />
         <SelectFilter value={status} onChange={(value) => { setStatus(value); setPage(1); }} name="Task status" items={taskStatuses} placeholder="All statuses" />

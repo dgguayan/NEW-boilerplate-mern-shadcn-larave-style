@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Archive, CircleCheck, CircleSlash, FolderPlus, LoaderCircle, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Archive, BarChart3, CircleCheck, CircleSlash, FolderPlus, LoaderCircle, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getProject, getProjects, createProject, updateProject, deleteProject } from '../api/project.api.js';
 import { errorMessage } from '@/api/admin.api';
@@ -12,6 +12,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Skeleton } from '@/components/ui/skeleton';
 import { ProjectsDataTable } from '@/components/projects/projects-data-table.jsx';
 import { projectAccess } from '@/components/projects/access.js';
+import { DrillChip } from '@/components/reports/DrillChip';
+import { PROJECT_DRILL_KEYS, matchProject, projectsDrill } from '@/components/reports/drill';
+import { useDrill, useDrillNotice } from '@/components/reports/useDrill';
 import { ProjectDocumentsSheet } from '@/components/projects/ProjectDocumentsSheet.jsx';
 import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { cn } from '@/lib/utils';
@@ -250,6 +253,7 @@ export default function Projects() {
   const [confirmDelete, setConfirmDelete] = useState(null); // { projects, clear? }
   const [busy, setBusy] = useState(false);
   const [documentsFor, setDocumentsFor] = useState(null);
+  const drill = useDrill(PROJECT_DRILL_KEYS);
 
   useEffect(() => {
     let cancelled = false;
@@ -266,6 +270,19 @@ export default function Projects() {
   }, [version, linkedProject]);
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
+
+  // A link from Reports: the clients that have projects decide which of its filters can be applied.
+  const parsed = useMemo(() => {
+    if (!drill.raw || !projects) return null;
+    return projectsDrill(drill.raw, { clientIds: new Set(projects.map((p) => p.clientId).filter(Boolean).map(String)) });
+  }, [drill.raw, projects]);
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed));
+  const visible = useMemo(() => {
+    const own = linkedProject ? (projects || []).filter((project) => project._id === linkedProject) : projects;
+    if (!own || !parsed) return own;
+    const now = new Date();
+    return own.filter((project) => matchProject(parsed.filters, project, now));
+  }, [projects, parsed, linkedProject]);
 
   const canEdit = useCallback((project) => projectAccess(project, user, can).canEdit, [can, user]);
   const canDelete = useCallback((project) => projectAccess(project, user, can).canDelete, [can, user]);
@@ -331,6 +348,12 @@ export default function Projects() {
   return (
     <div className="flex w-full min-w-0 flex-col p-4">
       <PageHeader title="Projects" description="Track every project’s budget, status and deadlines.">
+        <Button asChild variant="outline">
+          <Link to="/reports?tab=projects">
+            <BarChart3 data-icon="inline-start" />
+            Reports
+          </Link>
+        </Button>
         {can('create_project') && (
           <Button onClick={() => setDialog({})}>
             <FolderPlus data-icon="inline-start" />
@@ -355,8 +378,10 @@ export default function Projects() {
         </div>
       )}
 
+      <DrillChip active={Boolean(drill.raw)} onClear={drill.clear} />
+
       {/* Skeleton only on first load so table state survives refreshes after edits */}
-      {!projects && !error ? (
+      {(!projects || (drill.raw && !parsed)) && !error ? (
         <div className="flex flex-col gap-2" aria-busy="true">
           <Skeleton className="h-14 w-full rounded-lg" />
           {Array.from({ length: 6 }, (_, i) => (
@@ -366,7 +391,7 @@ export default function Projects() {
       ) : (
         projects && (
           <ProjectsDataTable
-            data={linkedProject ? projects.filter((project) => project._id === linkedProject) : projects}
+            data={visible}
             onEdit={openEdit}
             onDelete={openDelete}
             onDocuments={openDocuments}

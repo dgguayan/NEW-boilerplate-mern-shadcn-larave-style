@@ -1,11 +1,12 @@
 import { useMemo } from "react"
 import { Link } from "react-router-dom"
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
-import { CalendarClock, Handshake, HeartPulse, ListChecks, Mail, Phone, UserRound, Users, Wallet } from "lucide-react"
+import { BarChart3, CalendarClock, Handshake, HeartPulse, ListChecks, Mail, Phone, UserRound, Users, Wallet } from "lucide-react"
 
 import * as clientsApi from "@/api/clients.api"
 import { RelativeTime } from "@/components/admin/shared"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { Progress } from "@/components/ui/progress"
@@ -84,6 +85,11 @@ export function ClientOverview({ client, profile, onOpenTab }) {
 
   return (
     <div className="grid gap-4 pt-4">
+      <div className="flex justify-end">
+        <Button asChild variant="outline" size="sm">
+          <Link to={seesMoney ? `/reports?tab=revenue&client=${client._id}` : "/reports?tab=clients"}><BarChart3 data-icon="inline-start" /> See in Reports</Link>
+        </Button>
+      </div>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Metric title="Contacts" value={metrics.contacts ?? 0} icon={Users} />
         <Metric title="Open deals" value={metrics.openDeals ?? 0} icon={Handshake} />

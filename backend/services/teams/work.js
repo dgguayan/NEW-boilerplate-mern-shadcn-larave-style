@@ -45,6 +45,12 @@ export async function workPage(user, teamId, input) {
   const filter = { ...scope(user, teamId), deletedAt: null, ...(input.status && { status: input.status }) };
   if (input.q) filter.title = { $regex: escapeRegex(input.q), $options: 'i' };
   if (input.mine) filter.assigneeId = user.userId;
+  // A report link names one assignee. An account that is gone is not filtered on; the page says so.
+  let assigneeUnknown = false;
+  if (input.assignee) {
+    if (await User.exists({ _id: input.assignee, tenantId: user.tenantId, isActive: true })) filter.assigneeId = input.assignee;
+    else assigneeUnknown = true;
+  }
   if (input.filter === 'overdue') {
     filter.status = { $ne: 'completed' };
     filter.dueAt = { $ne: null, $lt: new Date() };
@@ -62,7 +68,7 @@ export async function workPage(user, teamId, input) {
   const people = new Map(accounts.map((p) => [String(p._id), p]));
   const projectNames = new Map(projects.map((p) => [String(p._id), p.title]));
   const assigned = new Set(assignments.map((m) => String(m.userId)));
-  return { ...result, items: result.items.map((task) => ({
+  return { ...result, ...(assigneeUnknown && { assigneeUnknown }), items: result.items.map((task) => ({
     ...task,
     projectId: projectNames.has(String(task.projectId)) ? task.projectId : null,
     projectName: projectNames.get(String(task.projectId)),
