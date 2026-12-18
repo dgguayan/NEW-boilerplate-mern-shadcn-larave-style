@@ -17,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
+import { VISIBILITY_LABELS } from "./messages.js"
 
 const columnHelper = createColumnHelper()
 const SCOPES = [
@@ -29,7 +30,6 @@ const EMPTY = {
   shared: "Nobody has shared a report with you yet.",
   favorites: "Star a report to find it here.",
 }
-const VISIBILITY = { private: "Private", team: "Team", tenant: "Workspace" }
 const columnLabels = { name: "Name", owner: "Owner", visibility: "Visibility", updatedAt: "Updated", favorite: "Star" }
 
 function RenameDialog({ report, onClose, onRenamed }) {
@@ -172,7 +172,7 @@ export function SavedList({ onOpen }) {
       header: ({ column }) => <SortableHeader column={column} label={columnLabels.owner} />,
       cell: ({ getValue }) => <span className="truncate">{getValue()}</span>,
     }),
-    columnHelper.accessor((row) => VISIBILITY[row.visibility] || row.visibility, {
+    columnHelper.accessor((row) => VISIBILITY_LABELS[row.visibility] || row.visibility, {
       id: "visibility", size: 120, filterFn: "includesString",
       header: ({ column }) => <SortableHeader column={column} label={columnLabels.visibility} />,
       cell: ({ getValue }) => <Badge variant="outline">{getValue()}</Badge>,

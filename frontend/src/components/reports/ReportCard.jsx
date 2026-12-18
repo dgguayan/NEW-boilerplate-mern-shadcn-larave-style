@@ -25,12 +25,11 @@ import { toCsv } from "./csv.js"
 import { formatChange, formatValue, otherCurrencies, pivot } from "./format.js"
 import { cardBody, filtersLabel, rangeLabel, useReportScope } from "./params.js"
 import { CardFlows } from "./CardFlows.jsx"
+import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
 import { ReportChart } from "./ReportChart.jsx"
 import { ReportTable } from "./ReportTable.jsx"
 
 const TYPE_LABELS = { bar: "Bar", stackedBar: "Stacked bar", line: "Line", area: "Area", donut: "Donut", funnel: "Funnel" }
-const MONEY_MESSAGE = "This report needs access to money figures."
-const ACCESS_MESSAGE = "You no longer have access to this report’s data."
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "report"
 
 /** The CSV for a card’s rows: title, range and filters on top, then one column per series (and the comparison). */
@@ -48,7 +47,7 @@ export function cardCsv({ title, rows, series, params, compared, firstColumn }) 
  * result as a chart or table. `query` is the card's own part of the query (dataset, measure, groupBy, interval);
  * `special` names a special report (its measure defaults to "value"). Clicking a mark opens the records behind it.
  */
-export function ReportCard({ title, description, query, special, chart = "bar", allowTypes, goodWhen = "up", series: seriesProp, firstColumn, valueKey = "value", unit: unitProp, rowsOf, footer, extraActions, className, runner = runReport, keepPrevious = false, notes, saveable = true, savedId }) {
+export function ReportCard({ title, description, query, special, chart = "bar", allowTypes, goodWhen = "up", series: seriesProp, firstColumn, valueKey = "value", unit: unitProp, rowsOf, footer, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, saveable = true, savedId }) {
   const scope = useReportScope()
   const navigate = useNavigate()
   const id = useId()
@@ -77,7 +76,10 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
     runner(JSON.parse(bodyKey), { signal: controller.signal })
       .then((result) => setState({ status: "ready", result }))
       .catch((err) => {
-        if (!wasCancelled(err)) setState({ status: "error", message: errorMessage(err, "Couldn’t load this report.") })
+        if (wasCancelled(err)) return
+        const message = errorMessage(err, "Couldn’t load this report.")
+        // A preview that failed keeps its last good picture, under the error.
+        setState((old) => (keepPrevious && old.result ? { ...old, status: "error", message } : { status: "error", message }))
       })
     return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,7 +116,7 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
   // Counts (lost reasons, deals by owner) have no currency to pick, even when the report has money elsewhere.
   const isMoney = view?.unit === "money"
   // The viewer sees the result of the last answer that arrived; a preview keeps it on screen while the next one loads.
-  const shown = result && (state.status === "ready" || (keepPrevious && state.status === "loading"))
+  const shown = result && (state.status === "ready" || keepPrevious)
   const timeSeries = view && !view.empty && !showData && chart !== "number" && ["line", "area", "bar", "stackedBar"].includes(type) && Boolean(meta.interval)
   const placed = useMemo(() => (timeSeries && notes?.length ? placeNotes(notes, view.rows, meta.interval) : null), [timeSeries, notes, view, meta.interval])
   // What the card would save as a report: its own query as it is on screen, or nothing when the API cannot take it.
@@ -200,7 +202,7 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
         </div>
       )}
       {shown && view && !view.empty && (
-        <div className={cn(state.status === "loading" && "opacity-60 transition-opacity")}>
+        <div className={cn((state.status !== "ready" || dimmed) && "opacity-60 transition-opacity")}>
           {chart === "number" ? (
             <p className="py-4 text-3xl font-semibold tabular-nums">{formatValue(result.totals?.[valueKey], view.unit, currency)}</p>
           ) : showData ? (

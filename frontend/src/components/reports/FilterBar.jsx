@@ -40,7 +40,7 @@ function Pick({ label, value, options, all, onChange, disabled, className = "w-3
 }
 
 /** Range, comparison and filters for the whole page. The values live in the address bar; `onChange(patch)` writes them. */
-export function FilterBar({ params, tab, zone, seesMoney, onChange, onReset }) {
+export function FilterBar({ params, tab, zone, seesMoney, onChange, onReset, canReset, resetLabel = "Reset" }) {
   const [members, setMembers] = useState([])
   const [clients, setClients] = useState([])
   const [teams, setTeams] = useState([])
@@ -57,7 +57,7 @@ export function FilterBar({ params, tab, zone, seesMoney, onChange, onReset }) {
   useEffect(() => setTag(params.tag), [params.tag])
 
   const used = FILTERS_BY_TAB[tab] || []
-  const dirty = params.range !== "last90" || params.compare || params.owner || params.team || params.client || params.tag || params.currency
+  const dirty = canReset ?? (params.range !== "last90" || params.compare || params.owner || params.team || params.client || params.tag || params.currency)
   const commitTag = () => tag.trim() !== params.tag && onChange({ tag: tag.trim() })
 
   return (
@@ -106,7 +106,7 @@ export function FilterBar({ params, tab, zone, seesMoney, onChange, onReset }) {
       {dirty && (
         <Button variant="ghost" size="sm" onClick={onReset}>
           <RotateCcw data-icon="inline-start" />
-          Reset
+          {resetLabel}
         </Button>
       )}
       <span className="text-xs text-muted-foreground">Times in {zone}</span>

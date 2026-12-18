@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import { Link } from "react-router-dom"
 import { ArrowLeft, SquarePen } from "lucide-react"
 
@@ -8,11 +9,11 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cardChart } from "./builder.js"
+import { VISIBILITY_LABELS } from "./messages.js"
 import { NotesPanel } from "./NotesPanel.jsx"
-import { useReportScope } from "./params.js"
+import { ReportScope, useReportScope } from "./params.js"
 import { ReportCard } from "./ReportCard.jsx"
-
-const VISIBILITY = { private: "Private", team: "Team", tenant: "Workspace" }
+import { effectiveParams, explicitOf, runBodyOf, viewSummary } from "./savedView.js"
 
 /** A page-state for a report that is not there: the usual not-found message with the way back. */
 export function ReportNotFound({ to = "/reports?tab=saved" }) {
@@ -28,6 +29,7 @@ export function ReportNotFound({ to = "/reports?tab=saved" }) {
 /** One saved report, full width. It runs as this viewer with the page's range and filters, and carries its notes. */
 export function OpenReport({ id }) {
   const scope = useReportScope()
+  const [searchParams] = useSearchParams()
   const [state, setState] = useState({})
   const [notes, setNotes] = useState([])
   const [version, setVersion] = useState(0)
@@ -36,10 +38,13 @@ export function OpenReport({ id }) {
   useEffect(() => {
     const controller = new AbortController()
     setState({})
+    // Another report's notes are not this one's, even if this one's request fails.
+    setNotes([])
     getSaved(id, { signal: controller.signal })
-      .then((report) => setState({ report }))
+      .then((report) => { setState({ report }); scope.setOpenConfig?.(report.config) })
       .catch((err) => { if (!wasCancelled(err)) setState({ error: err?.response?.status === 404 ? "missing" : errorMessage(err, "Couldn’t open this report.") }) })
-    return () => controller.abort()
+    return () => { controller.abort(); scope.setOpenConfig?.(null) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
   useEffect(() => {
@@ -49,12 +54,22 @@ export function OpenReport({ id }) {
   }, [id, version])
 
   const report = state.report
-  const runner = useCallback((body, options) => runSaved(id, { range: body.range, filters: body.filters, zone: body.zone }, options), [id])
+  // The report runs with its own range, comparison and filters, and the reader's choices (the ones in the address) laid over them.
+  const explicit = useMemo(() => explicitOf(searchParams), [searchParams])
+  const shown = useMemo(() => (report ? effectiveParams(report.config, scope.params, explicit) : null), [report, scope.params, explicit])
+  const run = useMemo(() => (report ? runBodyOf(report.config, scope.params, explicit) : null), [report, scope.params, explicit])
+  const cardScope = useMemo(
+    () => run && ({ ...scope, params: shown, base: { range: run.range, ...(run.compare && { compare: run.compare }), filters: Object.fromEntries(explicit.filters.map((key) => [key, scope.params[key]])), zone: scope.zone } }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scope, run, shown, explicit],
+  )
+  // Takes the zone and the figures from what is in effect, so a card and its export always agree.
+  const runner = useCallback((body, options) => runSaved(id, { range: run.range, compare: run.compare, filters: body.filters, zone: body.zone }, options), [id, run])
   const query = useMemo(() => report && ({
     dataset: report.config.dataset, measure: report.config.measure, groupBy: report.config.groupBy, dateField: report.config.dateField, interval: report.config.interval,
     limit: report.config.limit, sort: report.config.sort, filters: report.config.filters,
   }), [report])
-  const back = () => scope.setParams({ report: "" })
+  const back = () => scope.closeReport()
 
   if (state.error === "missing") return <ReportNotFound />
   return (
@@ -74,10 +89,11 @@ export function OpenReport({ id }) {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-semibold">{report.name}</h2>
-              <Badge variant="outline">{VISIBILITY[report.visibility]}</Badge>
+              <Badge variant="outline">{VISIBILITY_LABELS[report.visibility]}</Badge>
             </div>
-            <p className="text-xs text-muted-foreground">{report.mine ? "Saved by you" : `Saved by ${report.ownerName || "a former account"}`}. It runs with the range and filters above.</p>
+            <p className="text-xs text-muted-foreground">{report.mine ? "Saved by you" : `Saved by ${report.ownerName || "a former account"}`}. {viewSummary(shown, explicit)}</p>
           </div>
+          <ReportScope.Provider value={cardScope}>
           <ReportCard
             key={report.id}
             title={report.name}
@@ -90,6 +106,7 @@ export function OpenReport({ id }) {
             notes={notes}
             className="w-full"
           />
+          </ReportScope.Provider>
           <NotesPanel reportId={report.id} notes={notes} onChanged={reloadNotes} />
         </>
       )}

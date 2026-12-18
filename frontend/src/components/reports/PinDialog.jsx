@@ -8,7 +8,7 @@ import { ErrorNotice, Field } from "@/components/clients/shared.jsx"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
-import { appendWidget, newWidgetId } from "./builder.js"
+import { appendWidget, newWidgetId, pinChoices } from "./builder.js"
 
 const NEW = "__new"
 
@@ -28,9 +28,9 @@ export function PinDialog({ widget, onClose }) {
     const controller = new AbortController()
     listDashboards({ signal: controller.signal })
       .then((items) => {
-        const mine = items.filter((d) => d.canEdit)
-        setDashboards(mine)
-        setChoice((mine.find((d) => d.isDefault) || mine[0])?.id || NEW)
+        const { options, initial } = pinChoices(items.filter((d) => d.canEdit))
+        setDashboards(options)
+        setChoice(initial || NEW)
       })
       .catch((err) => { if (!controller.signal.aborted) setError(errorMessage(err, "Couldn’t load your dashboards.")) })
     return () => controller.abort()
@@ -52,10 +52,10 @@ export function PinDialog({ widget, onClose }) {
         const current = await getDashboard(choice)
         target = await updateDashboard(choice, { widgets: appendWidget(current.widgets, entry) })
       }
-      toast.success(`Pinned to “${target.name}”`, { description: "You’ll be able to open dashboards from Reports soon." })
+      toast.success(`Pinned to “${target.name}”`)
       onClose()
     } catch (err) {
-      setError(err instanceof Error && !err.response ? err.message : errorMessage(err, "Couldn’t pin this report."))
+      setError(err?.code === "dashboard-full" ? err.message : errorMessage(err, "Couldn’t pin this report."))
       setBusy(false)
     }
   }
@@ -74,14 +74,14 @@ export function PinDialog({ widget, onClose }) {
               <Field label="Dashboard">
                 {(id) => (
                   <select id={id} className={fieldClass} value={choice} onChange={(e) => setChoice(e.target.value)}>
-                    {dashboards.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    {dashboards.map((d) => <option key={d.id} value={d.id} disabled={d.full}>{d.full ? `${d.name} (full)` : d.name}</option>)}
                     <option value={NEW}>New dashboard…</option>
                   </select>
                 )}
               </Field>
             )}
             {creating && (
-              <Field label="Dashboard name" hint={dashboards.length === 0 ? "You have no dashboards yet. This creates a private one." : "Private until you share it."}>
+              <Field label="Dashboard name" hint={dashboards.length === 0 ? "You have no dashboards yet. This creates a private one." : dashboards.every((d) => d.full) ? "Your dashboards are full (24 widgets each). This creates a new private one." : "Private until you share it."}>
                 {(id) => <input id={id} className={fieldClass} value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} autoFocus />}
               </Field>
             )}

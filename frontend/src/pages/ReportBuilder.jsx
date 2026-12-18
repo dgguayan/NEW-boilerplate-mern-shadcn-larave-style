@@ -6,15 +6,15 @@ import { toast } from "sonner"
 import { listClients, listMembers } from "@/api/clients.api"
 import { createSaved, errorMessage, getCatalog, getSaved, runSaved, updateSaved, wasCancelled } from "@/api/reports.api"
 import { readTeamDirectory } from "@/api/teams.api"
-import { fieldClass, PageHeader, useDebounced } from "@/components/admin/shared"
+import { fieldClass, PageHeader } from "@/components/admin/shared"
 import { ErrorNotice } from "@/components/clients/shared.jsx"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { cn } from "@/lib/utils"
 import {
-  CHART_LABELS, INTERVAL_OPTIONS, cardChart, changeDraft, chartOptions, configToDraft, datasetGroups, dateFieldLabel, dateFieldOptions, dimensionOptions, emptyDraft, entryOf,
-  filterOptions, hintFor, isMoneyDraft, measureOptions, queryOf, sameDraft,
+  CHART_LABELS, INTERVAL_OPTIONS, cardChart, changeDraft, chartOptions, configToDraft, datasetGroups, dateFieldLabel, dateFieldOptions, describeFilter, dimensionOptions, emptyDraft, entryOf,
+  filterOptions, hintFor, isMoneyDraft, measureOptions, queryOf, sameDraft, settleDelay,
 } from "@/components/reports/builder.js"
+import { ACCESS_MESSAGE, MONEY_MESSAGE } from "@/components/reports/messages.js"
 import { LeaveGuard } from "@/components/reports/LeaveGuard.jsx"
 import { ReportNotFound } from "@/components/reports/OpenReport.jsx"
 import { COMPARES, PRESETS, ReportScope, readReportParams } from "@/components/reports/params.js"
@@ -22,11 +22,8 @@ import { ReportCard } from "@/components/reports/ReportCard.jsx"
 import { SaveReportDialog } from "@/components/reports/SaveReportDialog.jsx"
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
-const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "PHP", "SGD"]
 const PRESET_OPTIONS = PRESETS.filter((p) => p.value !== "custom")
-const MONEY_MESSAGE = "This report needs access to money figures."
-const ACCESS_MESSAGE = "You no longer have access to this report’s data."
-const FILTER_LABELS = { owner: "Owner", team: "Team", client: "Client", tag: "Tag", currency: "Currency" }
+const OUT_OF_DATE_MESSAGE = "This report uses something that has changed since it was saved, so it can’t be edited here. You can still open it from Reports."
 const noop = () => {}
 
 const dayOf = (offset = 0) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString("en-CA")
@@ -62,13 +59,14 @@ function Select({ id, label, value, onChange, disabled, children }) {
   )
 }
 
-/** The reason this saved report can't be built from: the run's own answer, or the plain "no access" one. */
+/** Why this saved report can't be built from: the run's own answer. A report that runs but doesn't fit the builder is merely out of date. */
 async function unavailableReason(id) {
   try {
     const out = await runSaved(id, { zone: ZONE })
-    return out?.reason === "money" ? MONEY_MESSAGE : ACCESS_MESSAGE
-  } catch {
-    return ACCESS_MESSAGE
+    if (out?.unavailable) return out.reason === "money" ? MONEY_MESSAGE : ACCESS_MESSAGE
+    return OUT_OF_DATE_MESSAGE
+  } catch (err) {
+    return errorMessage(err, "Couldn’t check this report.")
   }
 }
 
@@ -125,9 +123,18 @@ function Builder({ id }) {
   const money = catalog ? isMoneyDraft(catalog, draft) : false
 
   // The preview waits for 400 ms of quiet, and keeps the last good picture on screen while the next one loads.
-  const settled = useDebounced(config ? JSON.stringify(config) : "", 400)
-  const preview = useMemo(() => (settled ? JSON.parse(settled) : null), [settled])
+  // The chart type travels with the query, so a settled picture is never drawn as a chart type chosen after it.
+  const current = config ? JSON.stringify({ config, chart: draft.chart }) : ""
+  const [settled, setSettled] = useState("")
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(current), settleDelay(settled, current))
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current])
+  const shownPreview = useMemo(() => (settled ? JSON.parse(settled) : null), [settled])
+  const preview = shownPreview?.config || null
   const { range, compare, ...query } = preview || {}
+  const stale = settled !== current
   const scope = useMemo(() => {
     if (!preview) return null
     const custom = Boolean(range?.from)
@@ -171,14 +178,42 @@ function Builder({ id }) {
     )
   }
 
-  const carried = Object.entries(draft.filters).filter(([key]) => !filterOptions(entry).some((d) => d.key === key))
-  const filterPick = (key, label, options, any) => (
-    <Select key={key} id={`builder-filter-${key}`} label={label} value={draft.filters[key] || ""} onChange={(value) => change({ filters: { ...draft.filters, [key]: value } })}>
-      <option value="">{any}</option>
-      {draft.filters[key] && !options.some((o) => o.value === draft.filters[key]) && <option value={draft.filters[key]}>{draft.filters[key]}</option>}
-      {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-    </Select>
-  )
+  const offered = filterOptions(entry, draft).filter((f) => !f.moneyOnly || catalog.seesMoney)
+  const carried = Object.entries(draft.filters).filter(([key]) => !offered.some((f) => f.key === key))
+  const names = {
+    User: new Map(people.owners.map((m) => [m.id, m.name])),
+    Client: new Map(people.clients.map((c) => [c._id, c.name])),
+    Team: new Map(people.teams.map((t) => [t._id, t.name])),
+  }
+  const referenceOptions = { User: people.owners.map((m) => ({ value: m.id, label: m.name })), Client: people.clients.map((c) => ({ value: c._id, label: c.name })), Team: people.teams.map((t) => ({ value: t._id, label: t.name })) }
+  const setFilter = (key, value) => change({ filters: { ...draft.filters, [key]: value } })
+  const filterField = (f) => {
+    const id = `builder-filter-${f.key}`
+    const value = draft.filters[f.key]
+    if (f.kind === "flag") {
+      return (
+        <label key={f.key} htmlFor={id} className="flex items-center gap-2 text-sm">
+          <input id={id} type="checkbox" className="size-4" checked={value === true || value === "true"} onChange={(e) => setFilter(f.key, e.target.checked ? true : "")} />
+          {f.label}
+        </label>
+      )
+    }
+    if (f.kind === "enum" || f.kind === "reference") {
+      const options = f.kind === "enum" ? f.options : referenceOptions[f.ref] || []
+      return (
+        <Select key={f.key} id={id} label={f.label} value={value ? String(value) : ""} onChange={(next) => setFilter(f.key, next)}>
+          <option value="">Any</option>
+          {value && !options.some((o) => o.value === String(value)) && <option value={String(value)}>{describeFilter(entry, f.key, value, names).split(": ")[1]}</option>}
+          {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </Select>
+      )
+    }
+    return (
+      <Labeled key={f.key} id={id} label={f.label}>
+        <input id={id} type={f.kind === "number" ? "number" : "text"} className={fieldClass} value={value ?? ""} maxLength={100} onChange={(e) => setFilter(f.key, e.target.value)} />
+      </Labeled>
+    )
+  }
 
   return (
     <>
@@ -255,24 +290,14 @@ function Builder({ id }) {
               {INTERVAL_OPTIONS.map((o) => <option key={o.value} value={o.value}>By {o.label.toLowerCase()}</option>)}
             </Select>
           </Step>
-          <Step number={5} title="Filters" hint={filterOptions(entry).length || carried.length ? undefined : "This dataset has no filters here."}>
-            {filterOptions(entry).map((d) => {
-              if (d.key === "owner") return filterPick("owner", "Owner", people.owners.map((m) => ({ value: m.id, label: m.name })), "Any owner")
-              if (d.key === "team") return filterPick("team", "Team", people.teams.map((t) => ({ value: t._id, label: t.name })), "Any team")
-              if (d.key === "client") return filterPick("client", "Client", people.clients.map((c) => ({ value: c._id, label: c.name })), "Any client")
-              if (d.key === "currency") return catalog.seesMoney ? filterPick("currency", "Currency", CURRENCIES.map((c) => ({ value: c, label: c })), "Any currency") : null
-              return (
-                <Labeled key={d.key} id={`builder-filter-${d.key}`} label={FILTER_LABELS[d.key] || d.label}>
-                  <input id={`builder-filter-${d.key}`} className={fieldClass} value={draft.filters[d.key] || ""} maxLength={100} onChange={(e) => change({ filters: { ...draft.filters, [d.key]: e.target.value } })} />
-                </Labeled>
-              )
-            })}
+          <Step number={5} title="Filters" hint={offered.length || carried.length ? undefined : "This dataset has no filters here."}>
+            {offered.map(filterField)}
             {carried.length > 0 && (
               <ul className="flex flex-wrap gap-1.5" aria-label="Other filters on this report">
                 {carried.map(([key, value]) => (
                   <li key={key} className="flex items-center gap-1 rounded-full border bg-muted/50 py-0.5 pr-1 pl-2.5 text-xs">
-                    {FILTER_LABELS[key] || key.replace(/([A-Z])/g, " $1").toLowerCase()}: {String(value)}
-                    <Button variant="ghost" size="icon-sm" className="size-5" aria-label={`Remove the ${key} filter`} onClick={() => change({ filters: Object.fromEntries(Object.entries(draft.filters).filter(([k]) => k !== key)) })}><X aria-hidden="true" /></Button>
+                    {describeFilter(entry, key, value, names)}
+                    <Button variant="ghost" size="icon-sm" className="size-5" aria-label={`Remove the ${describeFilter(entry, key, value, names).split(":")[0]} filter`} onClick={() => change({ filters: Object.fromEntries(Object.entries(draft.filters).filter(([k]) => k !== key)) })}><X aria-hidden="true" /></Button>
                   </li>
                 ))}
               </ul>
@@ -295,7 +320,7 @@ function Builder({ id }) {
             </div>
           ) : (
             <ReportScope.Provider value={scope}>
-              <ReportCard title={name.trim() || "Preview"} query={query} chart={cardChart(draft.chart)} keepPrevious saveable={false} className={cn(!config && "opacity-60")} />
+              <ReportCard key={query.dataset} title={name.trim() || "Preview"} query={query} chart={cardChart(shownPreview.chart)} keepPrevious dimmed={stale || !config} saveable={false} />
             </ReportScope.Provider>
           )}
           {scope && hint && <p role="status" className="mt-2 text-sm text-muted-foreground">{hint}</p>}

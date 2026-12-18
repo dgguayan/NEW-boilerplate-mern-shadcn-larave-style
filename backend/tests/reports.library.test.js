@@ -174,6 +174,19 @@ test('running a saved report applies the viewer’s range and filters', async ()
   await call('Bob', 'POST', `/reports/saved/${item.id}/run`, { filters: { _asOf: 'x' } }, 422);
 });
 
+test('a saved comparison runs unless the reader sends another, or null for none', async () => {
+  const item = await save('Alice', { name: 'Compared', visibility: 'tenant', config: { ...CLIENTS, compare: 'previous' } });
+  const own = await call('Bob', 'POST', `/reports/saved/${item.id}/run`, {});
+  assert.ok(own.previousTotals, 'the saved comparison applies when none is sent');
+  const year = await call('Bob', 'POST', `/reports/saved/${item.id}/run`, { compare: 'year' });
+  assert.ok(year.previousTotals);
+  const none = await call('Bob', 'POST', `/reports/saved/${item.id}/run`, { compare: null });
+  assert.equal(none.previousTotals, undefined);
+  await call('Bob', 'POST', `/reports/saved/${item.id}/run`, { compare: 'sideways' }, 422);
+  const plain = await save('Alice', { name: 'Uncompared', visibility: 'tenant' });
+  assert.ok((await call('Bob', 'POST', `/reports/saved/${plain.id}/run`, { compare: 'previous' })).previousTotals);
+});
+
 test('only the owner or an administrator can change or delete a report', async () => {
   const item = await save('Alice', { name: 'Alice’s', visibility: 'tenant' });
   await call('Bob', 'PATCH', `/reports/saved/${item.id}`, { name: 'Hacked' }, 403);

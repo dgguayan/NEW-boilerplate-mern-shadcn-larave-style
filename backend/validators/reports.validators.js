@@ -81,6 +81,8 @@ export const savedListSchema = Joi.object({
 export const favoriteSchema = Joi.object({ favorite: Joi.boolean().required() });
 export const runSchema = Joi.object({
   range: dashRange,
+  // `null` runs the report without the comparison it was saved with.
+  compare: Joi.string().valid('previous', 'year').allow(null),
   filters: filterMap,
   zone: zone.default('UTC'),
 }).custom((q, helpers) => (Object.keys(q.filters || {}).some((k) => k.startsWith('_')) ? helpers.message('Fields starting with an underscore are reserved.') : q));

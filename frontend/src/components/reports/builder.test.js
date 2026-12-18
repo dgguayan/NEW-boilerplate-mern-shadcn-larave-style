@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
-  appendWidget, cardConfig, dateFieldLabel, noteDay, cardSaveBlock, changeDraft, chartOptions, configToDraft, datasetGroups, emptyDraft, hintFor, isMoneyDraft,
+  appendWidget, cardConfig, dateFieldLabel, describeFilter, filterOptions, noteDay, pinChoices, settleDelay, unknownName, cardSaveBlock, changeDraft, chartOptions, configToDraft, datasetGroups, emptyDraft, hintFor, isMoneyDraft,
   placeNotes, queryOf, sameDraft, visibilityNote, widgetsForSave,
 } from "./builder.js"
 
@@ -12,11 +12,18 @@ const catalog = {
       key: "deals", label: "Deals", module: "clients", kind: "dataset", dateFields: ["createdAt", "closedAt"], defaultDateField: "createdAt",
       dimensions: [{ key: "stage", label: "Stage", kind: "enum" }, { key: "owner", label: "Owner", kind: "ref" }, { key: "client", label: "Client", kind: "ref" }],
       measures: [{ key: "count", label: "Deals", format: "number", money: false }, { key: "value", label: "Deal value", format: "money", money: true }],
+      filters: [
+        { key: "stage", label: "Stage", kind: "enum", options: [{ value: "lead", label: "Lead" }, { value: "won", label: "Won" }] },
+        { key: "owner", label: "Owner", kind: "reference", ref: "User" },
+        { key: "client", label: "Client", kind: "reference", ref: "Client" },
+        { key: "currency", label: "Currency", kind: "enum", options: [{ value: "USD", label: "USD" }], moneyOnly: true },
+      ],
     },
     {
       key: "projects", label: "Projects", module: "projects", kind: "dataset", dateFields: ["createdAt"], defaultDateField: "createdAt",
       dimensions: [{ key: "status", label: "Status", kind: "enum" }],
       measures: [{ key: "count", label: "Projects", format: "number", money: false }],
+      filters: [{ key: "overdue", label: "Overdue", kind: "flag" }, { key: "client", label: "Client", kind: "reference", ref: "Client" }],
     },
     { key: "forecast", label: "Forecast", module: "clients", kind: "special", dateFields: [], defaultDateField: null, dimensions: [], measures: [] },
   ],
@@ -76,6 +83,68 @@ describe("changeDraft", () => {
   })
   it("forgets an unknown dataset", () => {
     expect(changeDraft(noMoney, changeDraft(catalog, emptyDraft(), { dataset: "deals", measure: "value" }), {}).dataset).toBe("")
+  })
+})
+
+describe("filters from the catalog", () => {
+  const deals = (patch) => changeDraft(catalog, emptyDraft(), { dataset: "deals", measure: "count", ...patch })
+  it("offers what the entry lists", () => {
+    expect(filterOptions(catalog.datasets[0], deals({})).map((f) => f.key)).toEqual(["stage", "owner", "client"])
+    expect(filterOptions(catalog.datasets[1], changeDraft(catalog, emptyDraft(), { dataset: "projects" })).map((f) => f.key)).toEqual(["overdue", "client"])
+    expect(filterOptions(null, emptyDraft())).toEqual([])
+  })
+  it("offers a money-only filter only with a money measure, and clears it when the measure stops being money", () => {
+    const money = deals({ measure: "value", filters: { currency: "USD", stage: "won" } })
+    expect(filterOptions(catalog.datasets[0], money).map((f) => f.key)).toContain("currency")
+    expect(money.filters).toEqual({ currency: "USD", stage: "won" })
+    const count = changeDraft(catalog, money, { measure: "count" })
+    expect(filterOptions(catalog.datasets[0], count).map((f) => f.key)).not.toContain("currency")
+    expect(count.filters).toEqual({ stage: "won" })
+  })
+  it("keeps a flag as true and writes nothing for an unchecked one", () => {
+    const base = changeDraft(catalog, emptyDraft(), { dataset: "projects" })
+    expect(queryOf(catalog, changeDraft(catalog, base, { filters: { overdue: true } })).filters).toEqual({ overdue: true })
+    expect(queryOf(catalog, changeDraft(catalog, base, { filters: { overdue: "" } })).filters).toEqual({})
+  })
+})
+
+describe("describeFilter", () => {
+  const entry = catalog.datasets[0]
+  const names = { User: new Map([["u1", "Maria Santos"]]), Client: new Map([["c1", "Acme"]]), Team: new Map() }
+  it("uses the catalog's labels, never the raw value", () => {
+    expect(describeFilter(entry, "stage", "won", names)).toBe("Stage: Won")
+    expect(describeFilter(entry, "owner", "u1", names)).toBe("Owner: Maria Santos")
+    expect(describeFilter(catalog.datasets[1], "overdue", true, names)).toBe("Overdue: Yes")
+  })
+  it("names a person or client that is not in the loaded list neutrally", () => {
+    expect(describeFilter(entry, "client", "6b24ed680aba027a53db2e90", names)).toBe("Client: Unknown client")
+    expect(describeFilter(entry, "owner", "6b24ed680aba027a53db2e90", names)).toBe("Owner: Unknown owner")
+    expect(unknownName("Assignee")).toBe("Unknown assignee")
+  })
+  it("tidies a key the entry does not list", () => {
+    expect(describeFilter(entry, "noContactDays", 30, names)).toBe("No contact days: 30")
+  })
+})
+
+describe("settleDelay", () => {
+  it("waits 400 ms between previews, but not for the first one or when there is nothing to show", () => {
+    expect(settleDelay("", '{"a":1}')).toBe(0)
+    expect(settleDelay('{"a":1}', "")).toBe(0)
+    expect(settleDelay('{"a":1}', '{"a":2}')).toBe(400)
+  })
+})
+
+describe("pinChoices", () => {
+  const list = [{ id: "a", name: "Full one", widgetCount: 24, isDefault: true }, { id: "b", name: "Roomy", widgetCount: 3 }]
+  it("marks a full dashboard and starts on one with room", () => {
+    const { options, initial } = pinChoices(list)
+    expect(options).toEqual([{ id: "a", name: "Full one", full: true }, { id: "b", name: "Roomy", full: false }])
+    expect(initial).toBe("b")
+  })
+  it("starts on the default when it has room, and on a new dashboard when all are full", () => {
+    expect(pinChoices([{ id: "a", name: "A", widgetCount: 1, isDefault: true }, { id: "b", name: "B", widgetCount: 0 }]).initial).toBe("a")
+    expect(pinChoices([list[0]]).initial).toBe("")
+    expect(pinChoices([]).initial).toBe("")
   })
 })
 
@@ -215,6 +284,7 @@ describe("appendWidget", () => {
   it("refuses a full dashboard", () => {
     const full = Array.from({ length: 24 }, (_, i) => ({ id: `w${i}`, x: 0, y: i, w: 12, h: 1, savedReportId: "r1", chart: "bar" }))
     expect(() => appendWidget(full, { id: "n", savedReportId: "r1", chart: "bar" })).toThrow(/24 widgets/)
+    try { appendWidget(full, { id: "n", savedReportId: "r1", chart: "bar" }) } catch (err) { expect(err.code).toBe("dashboard-full") }
   })
   it("leaves the dashboard's own list alone", () => {
     const copy = JSON.stringify(saved)

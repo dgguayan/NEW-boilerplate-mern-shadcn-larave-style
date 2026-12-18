@@ -13,9 +13,6 @@ const INTERVALS = INTERVAL_OPTIONS.map((o) => o.value)
 
 export const CHART_LABELS = { bar: "Bar", stackedBar: "Stacked bar", line: "Line", area: "Area", donut: "Donut", funnel: "Funnel", table: "Table", kpi: "Number" }
 
-/** The filters the builder offers, when the dataset has the matching dimension. They are the ones the Reports bar has pickers for. */
-export const FILTER_KEYS = ["owner", "team", "client", "tag", "currency"]
-
 export const MAX_WIDGETS = 24
 export const WIDGET_SIZE = { w: 6, h: 3 }
 
@@ -44,7 +41,11 @@ export function datasetGroups(catalog) {
 /** The measures to pick from. A special report has one figure, which the engine calls "value". */
 export const measureOptions = (entry) => (!entry ? [] : isSpecial(entry) ? [{ key: "value", label: entry.label, format: "number", money: false }] : entry.measures || [])
 export const dateFieldOptions = (entry) => (entry && !isSpecial(entry) ? entry.dateFields || [] : [])
-export const filterOptions = (entry) => (entry && !isSpecial(entry) ? (entry.dimensions || []).filter((d) => FILTER_KEYS.includes(d.key)) : [])
+
+const measureIsMoney = (entry, key) => Boolean(measureOptions(entry).find((m) => m.key === key)?.money)
+
+/** The filters the catalog lists for this entry. A money-only one (currency on deals) narrows only a money measure, so it waits for one. */
+export const filterOptions = (entry, draft) => (entry?.filters || []).filter((f) => !f.moneyOnly || measureIsMoney(entry, draft?.measure))
 /** The groupings still free for one of the two slots: not the one already taken by the other slot. */
 export const dimensionOptions = (entry, draft, slot) => (isSpecial(entry) ? [] : (entry?.dimensions || []).filter((d) => draft.groupBy[1 - slot] !== d.key))
 
@@ -72,7 +73,10 @@ function normalize(catalog, draft) {
   const dateField = fields.length ? (fields.includes(draft.dateField) ? draft.dateField : entry.defaultDateField || fields[0]) : ""
   const interval = dateField && INTERVALS.includes(draft.interval) ? draft.interval : ""
   // Filters a curated card brought along (a status, "overdue") have no picker here but still count; a new dataset drops them.
-  const next = { ...draft, measure, groupBy, dateField, interval, filters: clean(draft.filters) }
+  const kept = clean(draft.filters)
+  // A money-only filter does nothing to a count, so it goes when the measure is not money.
+  if (measure && !measureIsMoney(entry, measure)) for (const f of entry.filters || []) if (f.moneyOnly) delete kept[f.key]
+  const next = { ...draft, measure, groupBy, dateField, interval, filters: kept }
   const charts = chartOptions(catalog, next)
   return { ...next, chart: charts.includes(draft.chart) ? draft.chart : charts[0] }
 }
@@ -195,7 +199,7 @@ export const newWidgetId = () => `w${Date.now().toString(36)}${Math.random().toS
 
 /** The dashboard's widgets with a new one at the bottom of the grid. `widget` is `{ id, savedReportId | config, chart, title }`. */
 export function appendWidget(widgets, widget) {
-  if (widgets.length >= MAX_WIDGETS) throw new Error(`This dashboard already has ${MAX_WIDGETS} widgets.`)
+  if (widgets.length >= MAX_WIDGETS) throw Object.assign(new Error(`This dashboard already has ${MAX_WIDGETS} widgets.`), { code: "dashboard-full" })
   const bottom = widgets.reduce((max, w) => Math.max(max, w.y + w.h), 0)
   return [...widgetsForSave(widgets), { ...widget, x: 0, y: bottom, ...WIDGET_SIZE }]
 }
@@ -232,4 +236,30 @@ export function placeNotes(notes, rows, interval) {
     byKey.get(hit.key).notes.push(note)
   }
   return { placed: rows.filter((r) => byKey.has(r.key)).map((r) => byKey.get(r.key)), outside }
+}
+
+// ---------------------------------------------------------------- copy for filters, previews and pinning
+
+/** "Unknown client": what a record that is not in the loaded list is called. Never its id. */
+export const unknownName = (label) => `Unknown ${String(label).toLowerCase()}`
+
+/** "Stage: Won" for a filter on an entry: the catalog's labels, and a neutral name for a person, client or team that is not in the loaded lists. */
+export function describeFilter(entry, key, value, names = {}) {
+  const filter = (entry?.filters || []).find((f) => f.key === key)
+  const label = filter?.label || titleCase(key.replace(/([A-Z])/g, " $1").toLowerCase())
+  let shown = String(value)
+  if (filter?.kind === "enum") shown = filter.options.find((o) => o.value === value)?.label || shown
+  else if (filter?.kind === "reference") shown = names[filter.ref]?.get(String(value)) || unknownName(label)
+  else if (filter?.kind === "flag" || value === true) shown = value === true || value === "true" ? "Yes" : "No"
+  return `${label}: ${shown}`
+}
+
+/** How long the preview waits before it asks: none for the first picture or when there is nothing to ask, else 400 ms. */
+export const settleDelay = (settled, current) => (!settled || !current ? 0 : 400)
+
+/** The dashboards to pick from when pinning: full ones are marked, and the start choice is the default or first with room ("" for a new dashboard). */
+export function pinChoices(dashboards) {
+  const options = dashboards.map((d) => ({ id: d.id, name: d.name, full: (d.widgetCount || 0) >= MAX_WIDGETS }))
+  const open = dashboards.filter((d) => (d.widgetCount || 0) < MAX_WIDGETS)
+  return { options, initial: (open.find((d) => d.isDefault) || open[0])?.id || "" }
 }

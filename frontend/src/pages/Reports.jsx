@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { downloadCsv } from "@/lib/csv.js"
 import { FilterBar } from "@/components/reports/FilterBar.jsx"
 import { readReportParams, ReportScope, resetParams, toQuery, writeReportParams } from "@/components/reports/params.js"
+import { effectiveParams, explicitOf, openReportParams } from "@/components/reports/savedView.js"
 import { ActivityTab } from "@/components/reports/tabs/ActivityTab.jsx"
 import { CalendarTab } from "@/components/reports/tabs/CalendarTab.jsx"
 import { ClientsTab } from "@/components/reports/tabs/ClientsTab.jsx"
@@ -47,6 +48,8 @@ export default function Reports() {
   const [error, setError] = useState("")
   const [version, setVersion] = useState(0)
   const [exports, setExports] = useState([])
+  // The settings of the saved report that is open, so the filter bar can show them.
+  const [openConfig, setOpenConfig] = useState(null)
   const registry = useRef(new Map())
 
   useEffect(() => {
@@ -65,11 +68,18 @@ export default function Reports() {
   const change = useCallback((patch) => setSearchParams((current) => writeReportParams(current, patch), { replace: true }), [setSearchParams])
   const reset = useCallback(() => setSearchParams((current) => resetParams(current), { replace: true }), [setSearchParams])
 
+  // A report opens from the list on its own settings; leaving it drops whatever was chosen for it.
+  const openReport = useCallback((id) => setSearchParams(openReportParams(id)), [setSearchParams])
+  const closeReport = useCallback(() => setSearchParams(new URLSearchParams({ tab: "saved" })), [setSearchParams])
   const scope = useMemo(
-    () => ({ params: { ...params, tab }, base: toQuery(params, ZONE, tab), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change }),
+    () => ({ params: { ...params, tab }, base: toQuery(params, ZONE, tab), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change, openReport, closeReport, reset, setOpenConfig }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [searchParams, catalog, tab, change],
+    [searchParams, catalog, tab, change, openReport, closeReport, reset],
   )
+  const viewing = tab === "saved" && Boolean(params.report)
+  const explicit = explicitOf(searchParams)
+  // On an open saved report the bar shows what the report runs with, not the page's defaults.
+  const barParams = viewing && openConfig ? effectiveParams(openConfig, params, explicit) : params
 
   const exportAll = () => {
     for (const entry of registry.current.values()) downloadCsv(`${slug(entry.title)}.csv`, entry.csv())
@@ -124,7 +134,12 @@ export default function Reports() {
       )}
       {catalog && (
         <ReportScope.Provider value={scope}>
-          <FilterBar params={params} tab={tab} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset} />
+          {(tab !== "saved" || viewing) && (
+            <FilterBar
+              params={barParams} tab={tab} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset}
+              {...(viewing && { canReset: explicit.any, resetLabel: "Reset to the report’s settings" })}
+            />
+          )}
           <Tabs value={tab} onValueChange={(next) => change({ tab: next })}>
             <div className="no-scrollbar overflow-x-auto border-b" data-print-hide>
               <TabsList variant="line" aria-label="Report sections">

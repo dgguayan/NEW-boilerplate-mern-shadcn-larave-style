@@ -92,6 +92,10 @@ register({
   kind: 'special',
   dateFields: [],
   filters: CLIENT_FILTERS,
+  filterMeta: {
+    tier: { label: 'Tier', kind: 'enum', options: CLIENT_TIERS.map((v) => ({ value: v, label: labels(CLIENT_TIERS)[v] })) },
+    source: { label: 'Source', kind: 'enum', options: CLIENT_SOURCES.map((v) => ({ value: v, label: labels(CLIENT_SOURCES)[v] })) },
+  },
   run: async ({ user, range, filters, zone, query }) => {
     const interval = query.interval || 'month';
     if (!INTERVALS.includes(interval)) throw fail('Unknown interval.');

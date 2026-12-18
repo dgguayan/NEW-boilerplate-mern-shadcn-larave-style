@@ -6,5 +6,5 @@ import { SavedList } from "../SavedList.jsx"
 export function SavedTab() {
   const scope = useReportScope()
   const id = scope.params.report
-  return id ? <OpenReport id={id} /> : <SavedList onOpen={(next) => scope.setParams({ report: next })} />
+  return id ? <OpenReport id={id} /> : <SavedList onOpen={(next) => scope.openReport(next)} />
 }

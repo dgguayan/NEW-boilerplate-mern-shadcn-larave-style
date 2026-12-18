@@ -114,6 +114,39 @@ test('the catalog hides money from role user and lists tabs by role', async () =
   assert.ok(admin.tabs.includes('messaging') && admin.tabs.includes('activity'));
 });
 
+test('the catalog lists each entry’s filters, only ones the engine applies, and no money filters for role user', async () => {
+  const { getEntry } = await import('../services/reports/catalog.js');
+  const admin = await call('Admin', 'GET', '/reports/catalog');
+  const by = (key) => Object.fromEntries(admin.datasets.find((d) => d.key === key).filters.map((f) => [f.key, f]));
+  const deals = by('deals');
+  assert.equal(deals.stage.kind, 'enum');
+  assert.ok(deals.stage.options.some((o) => o.value === 'won' && o.label === 'Won'));
+  assert.deepEqual([deals.owner.kind, deals.owner.ref, deals.client.ref], ['reference', 'User', 'Client']);
+  assert.equal(deals.currency.moneyOnly, true);
+  assert.equal(by('invoices').currency.moneyOnly, undefined, 'currency is a real dimension on invoices');
+  assert.deepEqual([by('projects').overdue.kind, by('projects').client.kind], ['flag', 'reference']);
+  assert.equal(by('teamTasks').assignee.ref, 'User');
+  assert.deepEqual(by('clientHealth').noContactDays.options.map((o) => o.value), ['14', '30', '60', '90']);
+  assert.equal(by('clients').tag.kind, 'text');
+  assert.ok(by('clientLifecycle').tier.options.length > 0);
+  assert.equal(by('messages').conversationType.kind, 'enum');
+  // A reference to a document or folder has no picker, so it is not offered.
+  assert.equal(by('docActivity').doc, undefined);
+  assert.equal(by('documents').folder, undefined);
+  assert.deepEqual(Object.keys(by('docActivity')), ['action']);
+  for (const dataset of admin.datasets) {
+    const entry = getEntry(dataset.key);
+    for (const f of dataset.filters) {
+      assert.ok(entry.filters.includes(f.key), `${dataset.key}.${f.key} is not a filter the entry declares`);
+      assert.ok(f.label && f.kind, `${dataset.key}.${f.key} needs a label and a kind`);
+    }
+    // A dataset applies a filter through its own dimension, except the ones it reads itself (currency on a money measure).
+    if (dataset.kind === 'dataset') for (const f of dataset.filters) assert.ok(dataset.dimensions.some((d) => d.key === f.key) || f.key === 'currency', `${dataset.key}.${f.key} would be ignored`);
+  }
+  const bob = await call('Bob', 'GET', '/reports/catalog');
+  assert.ok(bob.datasets.every((d) => d.filters.every((f) => f.key !== 'currency')), 'no money-only filters for role user');
+});
+
 test('role user querying money gets 403 with the money message; others get through', async () => {
   const denied = await raw('Bob', 'POST', '/reports/query', { dataset: 'test-money', measure: 'total', range: { preset: 'last90' } });
   assert.equal(denied.status, 403);
