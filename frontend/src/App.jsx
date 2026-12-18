@@ -50,6 +50,7 @@ const MapPage = lazy(() => import("./pages/MapPage.jsx"))
 const UserManagementPage = lazy(() => import("./pages/UserManagement.jsx"))
 const RolesPermissionsPage = lazy(() => import("./pages/RolesPermissions.jsx"))
 const LogsPage = lazy(() => import("./pages/Logs.jsx"))
+const ReportsPage = lazy(() => import("./pages/Reports.jsx"))
 const ClientsPage = lazy(() => import("./pages/Clients.jsx"))
 const ClientPipelinePage = lazy(() => import("./pages/ClientPipeline.jsx"))
 const ClientInvoicesPage = lazy(() => import("./pages/ClientInvoices.jsx"))
@@ -64,7 +65,6 @@ const adminPages = [
 ]
 
 const temporaryPages = [
-  ["reports", "Reports"],
   ["resources", "Resources"],
   ["help", "Help Center"],
 ]
@@ -118,6 +118,7 @@ export default function App() {
                 <Route path="/map" element={<Suspense fallback={null}><MapPage /></Suspense>} />
                 <Route path="/messages" element={<Suspense fallback={null}><MessagesPage /></Suspense>} />
                 <Route path="/messages/:conversationId" element={<Suspense fallback={null}><MessagesPage /></Suspense>} />
+                <Route path="/reports" element={<Suspense fallback={null}><ReportsPage /></Suspense>} />
                 <Route path="/calendar/insights" element={<ProtectedRoute requiredRole="manager"><Suspense fallback={null}><CalendarInsightsPage /></Suspense></ProtectedRoute>} />
                 {adminPages.map(([path, Page]) => (
                   <Route

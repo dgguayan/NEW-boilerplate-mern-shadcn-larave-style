@@ -1,0 +1,121 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "react-router-dom"
+import { ChevronDown, Download, Printer } from "lucide-react"
+
+import { errorMessage, getCatalog, wasCancelled } from "@/api/reports.api"
+import { PageHeader } from "@/components/admin/shared"
+import { label } from "@/components/clients/format.js"
+import { ErrorNotice } from "@/components/clients/shared.jsx"
+import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { downloadCsv } from "@/lib/csv.js"
+import { FilterBar } from "@/components/reports/FilterBar.jsx"
+import { readReportParams, ReportScope, resetParams, toQuery, writeReportParams } from "@/components/reports/params.js"
+import { OverviewTab } from "@/components/reports/tabs/OverviewTab.jsx"
+
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+const TABS = { overview: OverviewTab }
+const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+
+export default function Reports() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [catalog, setCatalog] = useState(null)
+  const [error, setError] = useState("")
+  const [version, setVersion] = useState(0)
+  const [exports, setExports] = useState([])
+  const registry = useRef(new Map())
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getCatalog({ signal: controller.signal })
+      .then((data) => { setCatalog(data); setError("") })
+      .catch((err) => { if (!wasCancelled(err)) setError(errorMessage(err, "Couldn’t load reports.")) })
+    return () => controller.abort()
+  }, [version])
+
+  const params = readReportParams(searchParams)
+  const tabs = catalog?.tabs || []
+  // A tab this viewer cannot see (a link from someone with more access) falls back to the overview.
+  const tab = tabs.includes(params.tab) ? params.tab : "overview"
+  const change = useCallback((patch) => setSearchParams((current) => writeReportParams(current, patch), { replace: true }), [setSearchParams])
+  const reset = useCallback(() => setSearchParams((current) => resetParams(current), { replace: true }), [setSearchParams])
+
+  const scope = useMemo(
+    () => ({ params: { ...params, tab }, base: toQuery(params, ZONE), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [searchParams, catalog, tab, change],
+  )
+
+  const exportAll = () => {
+    for (const entry of registry.current.values()) downloadCsv(`${slug(entry.title)}.csv`, entry.csv())
+  }
+
+  return (
+    <div className="reports-page flex w-full min-w-0 flex-col p-4">
+      <PageHeader title="Reports" description="Revenue, pipeline, clients, projects and more, with every figure linked to its records.">
+        <div className="flex flex-wrap items-center gap-2" data-print-hide>
+          <DropdownMenu onOpenChange={(open) => open && setExports([...registry.current.values()])}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" disabled={!catalog}>
+                <Download data-icon="inline-start" />
+                Export
+                <ChevronDown data-icon="inline-end" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {exports.length === 0 && <DropdownMenuItem disabled>No tables on this tab yet</DropdownMenuItem>}
+              {exports.map((entry) => (
+                <DropdownMenuItem key={entry.title} onSelect={() => downloadCsv(`${slug(entry.title)}.csv`, entry.csv())}>{entry.title} (CSV)</DropdownMenuItem>
+              ))}
+              {exports.length > 1 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={exportAll}>All tables (CSV)</DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button variant="outline" size="sm" onClick={() => window.print()}>
+            <Printer data-icon="inline-start" />
+            Print
+          </Button>
+        </div>
+      </PageHeader>
+
+      {error && (
+        <div className="grid gap-2">
+          <ErrorNotice message={error} />
+          <div><Button size="sm" variant="outline" onClick={() => setVersion((v) => v + 1)}>Retry</Button></div>
+        </div>
+      )}
+      {!catalog && !error && (
+        <div className="grid gap-3" aria-busy="true">
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      )}
+      {catalog && (
+        <ReportScope.Provider value={scope}>
+          <FilterBar params={params} tab={tab} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset} />
+          <Tabs value={tab} onValueChange={(next) => change({ tab: next })}>
+            <div className="no-scrollbar overflow-x-auto border-b" data-print-hide>
+              <TabsList variant="line" aria-label="Report sections">
+                {tabs.map((key) => <TabsTrigger key={key} value={key} className="px-3">{label(key)}</TabsTrigger>)}
+              </TabsList>
+            </div>
+            {tabs.map((key) => {
+              const Content = TABS[key]
+              return (
+                <TabsContent key={key} value={key}>
+                  {Content ? <Content /> : <p className="py-6 text-center text-sm text-muted-foreground">This report is on its way.</p>}
+                </TabsContent>
+              )
+            })}
+          </Tabs>
+        </ReportScope.Provider>
+      )}
+    </div>
+  )
+}

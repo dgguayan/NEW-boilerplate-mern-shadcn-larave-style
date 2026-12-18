@@ -207,3 +207,23 @@
   .invoice-print-sheet .text-muted-foreground { color: #555 !important; }
   .invoice-print-sheet tr { break-inside: avoid; }
 }
+
+/* Reports page: print the report itself, without the sidebar, header, filters and tab strip. */
+@media print {
+  body:has(.reports-page) [data-slot="sidebar"],
+  body:has(.reports-page) [data-slot="sidebar-gap"],
+  body:has(.reports-page) header,
+  .reports-page [data-print-hide] {
+    display: none !important;
+  }
+  .reports-page {
+    height: auto !important;
+    padding: 0 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .reports-page section,
+  .reports-page [data-slot="card"] {
+    break-inside: avoid;
+  }
+}

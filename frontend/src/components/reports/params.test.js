@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest"
+
+import { readReportParams, toOverviewParams, toQuery, writeReportParams } from "./params.js"
+
+describe("readReportParams", () => {
+  it("falls back to the defaults", () => {
+    expect(readReportParams(new URLSearchParams("tab=bogus&range=nope&compare=x"))).toMatchObject({ tab: "overview", range: "last90", compare: "" })
+    expect(readReportParams(new URLSearchParams(""))).toMatchObject({ tab: "overview", range: "last90", owner: "", currency: "" })
+  })
+  it("reads what is set", () => {
+    const params = readReportParams(new URLSearchParams("tab=revenue&range=custom&from=2026-01-01&to=2026-01-31&compare=year&owner=u1&currency=EUR"))
+    expect(params).toMatchObject({ tab: "revenue", range: "custom", from: "2026-01-01", to: "2026-01-31", compare: "year", owner: "u1", currency: "EUR" })
+  })
+})
+
+describe("writeReportParams", () => {
+  it("drops defaults and empty values", () => {
+    const next = writeReportParams(new URLSearchParams("tab=revenue&owner=u1"), { range: "last90", owner: "", tab: "overview" })
+    expect(next.toString()).toBe("")
+  })
+  it("keeps the rest and clears a custom pair when the preset changes", () => {
+    const start = new URLSearchParams("range=custom&from=2026-01-01&to=2026-01-31&tag=vip")
+    expect(writeReportParams(start, { range: "last30" }).toString()).toBe("range=last30&tag=vip")
+  })
+})
+
+describe("toQuery", () => {
+  it("sends a custom range as a pair", () => {
+    const query = toQuery(readReportParams(new URLSearchParams("range=custom&from=2026-01-01&to=2026-01-31")), "UTC")
+    expect(query.range).toEqual({ from: "2026-01-01", to: "2026-01-31" })
+    expect(query.zone).toBe("UTC")
+  })
+  it("sends a preset, the comparison and only the filters that are set", () => {
+    const query = toQuery(readReportParams(new URLSearchParams("range=last30&compare=previous&owner=u1&tag=vip")), "Asia/Manila")
+    expect(query).toEqual({ range: { preset: "last30" }, compare: "previous", filters: { owner: "u1", tag: "vip" }, zone: "Asia/Manila" })
+  })
+  it("treats a custom range with missing dates as the default", () => {
+    expect(toQuery(readReportParams(new URLSearchParams("range=custom")), "UTC").range).toEqual({ preset: "last90" })
+  })
+})
+
+describe("toOverviewParams", () => {
+  it("flattens the range for the overview endpoint", () => {
+    expect(toOverviewParams(readReportParams(new URLSearchParams("range=custom&from=2026-01-01&to=2026-01-31&currency=EUR")), "UTC"))
+      .toEqual({ from: "2026-01-01", to: "2026-01-31", currency: "EUR", zone: "UTC" })
+    expect(toOverviewParams(readReportParams(new URLSearchParams("compare=year")), "UTC")).toEqual({ range: "last90", compare: "year", zone: "UTC" })
+  })
+})
