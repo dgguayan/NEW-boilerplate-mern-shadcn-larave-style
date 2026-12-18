@@ -9,7 +9,7 @@ const range = Joi.alternatives().try(
 ).default({ preset: 'last90' });
 
 const zone = Joi.string().max(60).custom((value, helpers) => (IANAZone.isValidZone(value) ? value : helpers.error('any.invalid'))).messages({ 'any.invalid': 'Unknown time zone.' });
-const filterMap = Joi.object().pattern(Joi.string().max(40), Joi.alternatives().try(Joi.string().max(100).allow(''), Joi.boolean(), Joi.number()));
+const filterMap = Joi.object().pattern(Joi.string().max(40), Joi.alternatives().try(Joi.string().max(100).allow(''), Joi.boolean(), Joi.number())).custom((value, helpers) => (Object.keys(value).some((k) => k.startsWith('_')) ? helpers.message('Fields starting with an underscore are reserved.') : value));
 const filters = filterMap.default({});
 const queryKeys = {
   dataset: Joi.string().max(60).required(),
@@ -95,7 +95,10 @@ const widget = Joi.object({
   y: Joi.number().integer().min(0).max(1000).required(),
   w: Joi.number().integer().min(1).max(12).required(),
   h: Joi.number().integer().min(1).max(8).required(),
-}).xor('savedReportId', 'config');
+  // A widget the viewer couldn't use, sent back as it was read: only its id and position count.
+  unavailable: Joi.boolean().valid(true),
+  reason: Joi.any().strip(),
+}).xor('savedReportId', 'config', 'unavailable').custom((w, helpers) => (w.x + w.w > 12 ? helpers.message('A widget can’t extend past the right edge of the grid.') : w));
 const widgets = Joi.array().items(widget).max(24).unique('id');
 export const dashboardSchema = Joi.object({
   name: name.required(),

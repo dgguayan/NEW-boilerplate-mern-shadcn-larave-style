@@ -12,7 +12,7 @@ const { default: Tenant } = await import('../models/Tenant.model.js');
 const { default: User } = await import('../models/User.model.js');
 const { Client } = await import('../models/Client.model.js');
 const { Team, TeamMember } = await import('../models/Team.model.js');
-const { SavedReport, ReportDashboard, ReportNote } = await import('../models/Report.model.js');
+const { SavedReport, ReportFavorite, ReportDashboard, ReportPref, ReportNote } = await import('../models/Report.model.js');
 const { default: AuditLog } = await import('../models/AuditLog.model.js');
 const { register } = await import('../services/reports/catalog.js');
 const { signAccessToken } = await import('../utils/jwt.js');
@@ -30,7 +30,7 @@ const CLIENTS = { dataset: 'clients', measure: 'count', groupBy: ['status'], ran
 before(async () => {
   await mongoose.connect(uri.toString());
   await mongoose.connection.db.dropDatabase();
-  await Promise.all([SavedReport, ReportDashboard, ReportNote, Tenant, User, TeamMember].map((model) => model.createIndexes()));
+  await Promise.all([SavedReport, ReportFavorite, ReportDashboard, ReportPref, ReportNote, Tenant, User, TeamMember].map((model) => model.createIndexes()));
   workspace = await Tenant.create({ name: 'Acme', slug: 'acme-library-test' });
   const external = await Tenant.create({ name: 'Other', slug: 'other-library-test' });
   for (const [name, role, tenant] of [['Alice', 'manager', workspace], ['Bob', 'user', workspace], ['Carol', 'manager', workspace], ['Dan', 'manager', workspace],
@@ -183,11 +183,11 @@ test('only the owner or an administrator can change or delete a report', async (
   assert.equal(seen.name, 'Alice’s');
   const edited = await call('Admin', 'PATCH', `/reports/saved/${item.id}`, { name: 'Renamed' });
   assert.equal(edited.name, 'Renamed');
-  const priv = await save('Alice', { name: 'Hidden' });
-  await call('Admin', 'GET', `/reports/saved/${priv.id}`, undefined, 404);
-  await call('Admin', 'DELETE', `/reports/saved/${priv.id}`);
-  await call('Alice', 'DELETE', `/reports/saved/${item.id}`);
+  await call('Admin', 'DELETE', `/reports/saved/${item.id}`);
   await call('Alice', 'GET', `/reports/saved/${item.id}`, undefined, 404);
+  const again = await save('Alice', { name: 'Alice’s again', visibility: 'tenant' });
+  await call('Alice', 'DELETE', `/reports/saved/${again.id}`);
+  await call('Alice', 'GET', `/reports/saved/${again.id}`, undefined, 404);
 });
 
 test('favorites list, and deleted reports vanish from every list', async () => {
@@ -309,7 +309,8 @@ test('dashboards: visibility, edits, default and soft delete', async () => {
   await dash('Alice', { visibility: 'team' }, 422);
   await call('Bob', 'PATCH', `/reports/dashboards/${team.id}`, { name: 'No' }, 403);
   await call('Bob', 'DELETE', `/reports/dashboards/${team.id}`, undefined, 403);
-  const moved = await call('Alice', 'PATCH', `/reports/dashboards/${team.id}`, { visibility: 'private' });
+  await call('Admin', 'PATCH', `/reports/dashboards/${team.id}`, { name: 'No' }, 404);
+  const moved = await call('Alice', 'PATCH', `/reports/dashboards/${team.id}`, { visibility: 'tenant' });
   assert.equal(moved.teamId, null);
   assert.equal((await call('Admin', 'PATCH', `/reports/dashboards/${team.id}`, { name: 'Admin edit', widgets: [widget('a', { config: CLIENTS })] })).widgets.length, 1);
   const kept = await call('Alice', 'PATCH', `/reports/dashboards/${team.id}`, { range: { preset: 'last30' } });
@@ -382,4 +383,97 @@ test('saves, updates and deletes are audited under "reports"', async () => {
   const actions = new Set(rows.map((r) => r.action));
   for (const action of ['report.saved', 'report.updated', 'report.deleted', 'dashboard.saved', 'dashboard.updated', 'dashboard.deleted']) assert.ok(actions.has(action), action);
   assert.ok(rows.some((r) => r.action === 'report.saved' && r.target.id === copy.id));
+});
+
+test('admins see only what anyone else would: another user’s private items are 404 for every verb', async () => {
+  const report = await save('Alice', { name: 'Alice private report', config: MONEY });
+  const board = await dash('Alice', { name: 'Alice private board', widgets: [widget('a', { config: CLIENTS })] });
+  const teamReport = await save('Alice', { name: 'Team A only', visibility: 'team', teamId: String(teamA._id) });
+  const note = await call('Alice', 'POST', `/reports/saved/${report.id}/notes`, { date: '2026-03-01', text: 'n' }, 201);
+  const before = [await SavedReport.findById(report.id).lean(), await ReportDashboard.findById(board.id).lean()];
+  const calls = [
+    ['GET', `/reports/saved/${report.id}`], ['PATCH', `/reports/saved/${report.id}`, { visibility: 'tenant', name: 'Published' }], ['DELETE', `/reports/saved/${report.id}`],
+    ['POST', `/reports/saved/${report.id}/duplicate`], ['PUT', `/reports/saved/${report.id}/favorite`, { favorite: true }], ['POST', `/reports/saved/${report.id}/run`, {}],
+    ['GET', `/reports/saved/${report.id}/notes`], ['POST', `/reports/saved/${report.id}/notes`, { date: '2026-03-01', text: 'x' }], ['DELETE', `/reports/notes/${note.id}`],
+    ['GET', `/reports/saved/${teamReport.id}`], ['DELETE', `/reports/saved/${teamReport.id}`],
+    ['GET', `/reports/dashboards/${board.id}`], ['PATCH', `/reports/dashboards/${board.id}`, { visibility: 'tenant' }], ['DELETE', `/reports/dashboards/${board.id}`],
+    ['PUT', `/reports/dashboards/${board.id}/default`, {}],
+  ];
+  for (const [method, path, body] of calls) assert.equal((await raw('Admin', method, path, body)).status, 404, `${method} ${path}`);
+  assert.deepEqual(await SavedReport.findById(report.id).lean(), before[0]);
+  assert.deepEqual(await ReportDashboard.findById(board.id).lean(), before[1]);
+  assert.equal(await ReportNote.countDocuments({ savedReportId: report.id }), 1);
+  assert.equal(await ReportFavorite.countDocuments({ savedReportId: report.id }), 0);
+  assert.equal(await ReportPref.countDocuments({ userId: accounts.Admin.id }), 0);
+});
+
+test('an admin edits and deletes any item they can see', async () => {
+  const report = await save('Alice', { name: 'Tenant report', visibility: 'tenant' });
+  const board = await dash('Alice', { name: 'Tenant board', visibility: 'tenant' });
+  assert.equal((await call('Admin', 'PATCH', `/reports/saved/${report.id}`, { name: 'Edited' })).name, 'Edited');
+  assert.equal((await call('Admin', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'Edited board' })).name, 'Edited board');
+  await call('Admin', 'DELETE', `/reports/saved/${report.id}`);
+  await call('Admin', 'DELETE', `/reports/dashboards/${board.id}`);
+  await call('Alice', 'GET', `/reports/saved/${report.id}`, undefined, 404);
+  await call('Alice', 'GET', `/reports/dashboards/${board.id}`, undefined, 404);
+});
+
+test('resaving a dashboard keeps an unavailable widget’s reference and leaks nothing', async () => {
+  const secret = await save('Dan', { name: 'Dan secret report' });
+  // Alice owns the board; Dan's private report is put in by a widget Alice could once see.
+  const shared = await save('Alice', { name: 'Was shared', visibility: 'tenant' });
+  const board = await dash('Alice', { visibility: 'tenant', widgets: [widget('u', { savedReportId: shared.id, title: 'Keep me' }), widget('k', { config: CLIENTS })] });
+  await SavedReport.updateOne({ _id: shared.id }, { visibility: 'private', ownerId: accounts.Dan.id });
+  const read = await call('Admin', 'GET', `/reports/dashboards/${board.id}`);
+  assert.equal(read.widgets[0].unavailable, true);
+  // Echo the widgets back as read, moving the unavailable one.
+  const echoed = read.widgets.map((w) => (w.id === 'u' ? { ...w, x: 6, y: 2 } : w));
+  const saved = await call('Admin', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: echoed });
+  assert.deepEqual(saved.widgets[0], { id: 'u', x: 6, y: 2, w: 4, h: 3, unavailable: true, reason: 'access' });
+  for (const leak of ['Was shared', 'Keep me', shared.id, 'Dan']) assert.ok(!JSON.stringify(saved).includes(leak), leak);
+  const stored = (await ReportDashboard.findById(board.id).lean()).widgets[0];
+  assert.equal(String(stored.savedReportId), shared.id);
+  assert.equal(stored.title, 'Keep me');
+  assert.equal(stored.x, 6);
+  // The same works for the owner; a client-sent reference they can't see is still refused.
+  await call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: echoed });
+  await call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: [widget('u', { savedReportId: shared.id })] }, 422);
+  await call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: [widget('nope', { unavailable: true })] }, 422);
+  await dash('Alice', { widgets: [widget('nope', { unavailable: true })] }, 422);
+  void secret;
+});
+
+test('a patch can’t change the owner, workspace or deleted state', async () => {
+  const report = await save('Alice', { name: 'Fixed owner', visibility: 'tenant' });
+  const board = await dash('Alice', { name: 'Fixed board', visibility: 'tenant' });
+  const hostile = { ownerId: accounts.Bob.id, tenantId: String(accounts.Outsider.tenantId), deletedAt: new Date().toISOString() };
+  await call('Alice', 'PATCH', `/reports/saved/${report.id}`, { name: 'Still mine', ...hostile });
+  await call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'Still mine', ...hostile });
+  for (const doc of [await SavedReport.findById(report.id).lean(), await ReportDashboard.findById(board.id).lean()]) {
+    assert.equal(String(doc.ownerId), accounts.Alice.id);
+    assert.equal(String(doc.tenantId), String(workspace._id));
+    assert.equal(doc.deletedAt, null);
+    assert.equal(doc.name, 'Still mine');
+  }
+});
+
+test('role user opens a tenant dashboard with a money report and gets no figures', async () => {
+  const money = await save('Alice', { name: 'Revenue', config: MONEY, visibility: 'tenant' });
+  const board = await dash('Alice', { visibility: 'tenant', widgets: [widget('r', { savedReportId: money.id })] });
+  const seen = await call('Bob', 'GET', `/reports/dashboards/${board.id}`);
+  const text = JSON.stringify(seen);
+  for (const key of ['"rows"', '"totals"', '"currencies"']) assert.ok(!text.includes(key), key);
+  assert.deepEqual(await call('Bob', 'POST', `/reports/saved/${money.id}/run`, {}), { unavailable: true, reason: 'money' });
+});
+
+test('dashboard filters refuse underscore keys, and widgets can’t overflow the 12-column grid', async () => {
+  assert.equal((await raw('Alice', 'POST', '/reports/dashboards', { name: 'x', filters: { _x: 'y' } })).status, 422);
+  const board = await dash('Alice', { filters: { status: 'active' } });
+  assert.equal((await raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { filters: { _x: 'y' } })).status, 422);
+  const overflow = (x, w) => raw('Alice', 'POST', '/reports/dashboards', { name: 'x', widgets: [widget('a', { config: CLIENTS, x, w })] });
+  assert.equal((await overflow(9, 4)).status, 422);
+  assert.equal((await overflow(11, 2)).status, 422);
+  assert.equal((await overflow(8, 4)).status, 201);
+  assert.equal((await overflow(11, 1)).status, 201);
+  assert.equal((await overflow(0, 12)).status, 201);
 });

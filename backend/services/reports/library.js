@@ -106,11 +106,11 @@ async function presentSaved(user, items) {
   }));
 }
 
-/** A saved report the caller can see, else 404. `write` also lets admins reach any item in the workspace. */
+/** A saved report the caller can see, else 404 (admins included). `write` also needs the owner or an administrator (403). */
 async function loadSaved(user, id, { write = false } = {}) {
   const item = await SavedReport.findOne({ _id: id, tenantId: user.tenantId, deletedAt: null }).lean();
   if (!item) throw notFound();
-  if (!(await canSeeShared(user, item)) && !(write && isAdmin(user))) throw notFound();
+  if (!(await canSeeShared(user, item))) throw notFound();
   if (write && !canManage(user, item)) throw fail('Only the owner or an administrator can change this report.', 403);
   return item;
 }
@@ -202,13 +202,14 @@ export async function runSaved(user, id, { range, filters, zone } = {}) {
 async function loadDashboard(user, id, { write = false } = {}) {
   const item = await ReportDashboard.findOne({ _id: id, tenantId: user.tenantId, deletedAt: null }).lean();
   if (!item) throw notFound();
-  if (!(await canSeeShared(user, item)) && !(write && isAdmin(user))) throw notFound();
+  if (!(await canSeeShared(user, item))) throw notFound();
   if (write && !canManage(user, item)) throw fail('Only the owner or an administrator can change this dashboard.', 403);
   return item;
 }
 
 /** Every widget's saved report must be one the caller can see; inline configs must be ones the caller may run. */
 async function checkWidgets(user, widgets = []) {
+  widgets = widgets.filter((w) => !w.unavailable);
   const ids = [...new Set(widgets.filter((w) => w.savedReportId).map((w) => String(w.savedReportId)))];
   if (ids.length) {
     const visible = new Set((await SavedReport.find({ ...(await visibleFilter(user)), _id: { $in: ids } }).select('_id').lean()).map((r) => String(r._id)));
@@ -257,7 +258,18 @@ async function presentDashboard(user, item) {
   };
 }
 
+/** An unavailable widget echoed back by id keeps the stored reference and takes the new position. */
+function mergeEchoed(widgets, stored) {
+  return widgets.map((w) => {
+    if (!w.unavailable) return w;
+    const old = stored.find((s) => s.id === w.id);
+    if (!old) throw fail('A widget that isn’t available can’t be added.', 422);
+    return { ...old, x: w.x, y: w.y, w: w.w, h: w.h };
+  });
+}
+
 export async function createDashboard(user, body) {
+  mergeEchoed(body.widgets, []);
   await checkWidgets(user, body.widgets);
   const share = await resolveSharing(user, body.visibility, body.teamId);
   const item = await ReportDashboard.create({ tenantId: user.tenantId, ownerId: user.userId, name: body.name, widgets: body.widgets, range: body.range ?? null, filters: body.filters ?? {}, ...share });
@@ -274,7 +286,7 @@ export async function updateDashboard(user, id, body) {
   for (const key of ['name', 'range', 'filters']) if (body[key] !== undefined) patch[key] = body[key];
   if (body.widgets) {
     await checkWidgets(user, body.widgets);
-    patch.widgets = body.widgets;
+    patch.widgets = mergeEchoed(body.widgets, item.widgets);
   }
   if (body.visibility !== undefined || body.teamId !== undefined) {
     Object.assign(patch, await resolveSharing(user, body.visibility ?? item.visibility, body.teamId ?? item.teamId));
