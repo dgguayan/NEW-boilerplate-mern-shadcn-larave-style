@@ -91,9 +91,12 @@ const names = async (model, tenantId, ids, field) => {
   return new Map(rows.map((r) => [String(r._id), r[field]]));
 };
 
+// Which clients the directory shows this viewer. Everyone in the workspace sees every client.
+export const clientScope = (user, { trash = false } = {}) => ({ tenantId: user.tenantId, deletedAt: trash ? { $ne: null } : null });
+
 export async function listClients({ user, query = {} }) {
   const trash = query.trash === true;
-  const filter = { tenantId: user.tenantId, deletedAt: trash ? { $ne: null } : null };
+  const filter = clientScope(user, { trash });
   if (query.status) filter.status = query.status;
   if (query.tier) filter.tier = query.tier;
   if (query.ownerId) filter.ownerId = query.ownerId;
