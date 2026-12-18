@@ -8,7 +8,7 @@ import { isAdmin } from '../clients/access.js';
 import { assertAccess } from './engine.js';
 import { checkTarget, computeFor, loadTarget } from './jobs.js';
 import { canSeeShared, names } from './library.js';
-import { knownView, listsOf, metaOf } from './views.js';
+import { fieldsOf, isAsOf, knownView } from './views.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const same = (a, b) => a != null && b != null && String(a) === String(b);
@@ -23,8 +23,9 @@ const noTick = async () => {};
 
 // ---------------------------------------------------------------- what the public may see
 
-// Text is kept only under these keys: labels the chart draws. Anything else that is a string is dropped.
-const TEXT = new Set(['label', 'name', 'ownerName', 'availability', 'title', 'band', 'key', 'stage', 'bucket', 'status', 'month', 'week', 'date', 'reason', 'currency', 'currencies', 'chart', 'measure', 'format', 'interval', 'dims']);
+// Text is kept only under these keys: labels the chart draws. Anything else that is a string is dropped. A view can add
+// a few of its own (a person's name, their availability) for its card only.
+const TEXT = new Set(['label', 'name', 'title', 'band', 'key', 'stage', 'bucket', 'status', 'month', 'week', 'date', 'reason', 'currency', 'currencies', 'chart', 'measure', 'format', 'interval', 'dims']);
 const DENIED_KEY = /^(?:drill|config|filters|token|_?id|ids)$|^(?:email|tenant|report|widget)|[a-z0-9]Ids?$/; // case-sensitive on purpose: `userId` goes, `paid` stays
 // A record id, or an email address. `logo@2x.png` and `a@3x.jpg` are file names, not emails.
 const INTERNAL_TEXT = /\b[a-f0-9]{24}\b|[^\s@]+@(?!\d+x\b)(?:[a-z0-9-]+\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|bmp|tiff?|avif)\b)[a-z]{2,}\b/i;
@@ -36,24 +37,26 @@ const OPAQUE = /^~\d+$/;
 /** A label the page may draw: itself, or "Hidden" when it looks like an id or an email. */
 const label = (text) => (typeof text === 'string' ? (INTERNAL_TEXT.test(text) ? HIDDEN : text.slice(0, 200)) : null);
 
-// A day a list shows (the last contact with a client), kept as an ISO string; no other date leaves.
-const DAY_KEYS = new Set(['lastContactAt']);
+// A day a card shows (the last contact with a client, when status history starts), kept as `YYYY-MM-DD` without the
+// time; no other date leaves.
+const DAY_KEYS = new Set(['lastContactAt', 'historyStart']);
+const NO_TEXT = new Set();
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z)?$/;
 
-function clean(value, key, depth = 0, seen = {}) {
+function clean(value, key, depth = 0, seen = {}, extra = NO_TEXT) {
   if (depth > DEPTH) return undefined;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'boolean' || value === null) return value;
-  if (value instanceof Date && DAY_KEYS.has(key)) return Number.isNaN(value.getTime()) ? null : value.toISOString();
-  if (typeof value === 'string' && DAY_KEYS.has(key)) return ISO_DAY.test(value) ? value : undefined;
-  if (typeof value === 'string') return TEXT.has(key) && !INTERNAL_TEXT.test(value) ? value.slice(0, 200) : undefined;
-  if (Array.isArray(value)) return value.map((v) => clean(v, key, depth + 1, seen)).filter((v) => v !== undefined);
+  if (value instanceof Date && DAY_KEYS.has(key)) return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
+  if (typeof value === 'string' && DAY_KEYS.has(key)) return ISO_DAY.test(value) ? value.slice(0, 10) : undefined;
+  if (typeof value === 'string') return (TEXT.has(key) || extra.has(key)) && !INTERNAL_TEXT.test(value) ? value.slice(0, 200) : undefined;
+  if (Array.isArray(value)) return value.map((v) => clean(v, key, depth + 1, seen, extra)).filter((v) => v !== undefined);
   if (!value || typeof value !== 'object' || value instanceof Date || value._bsontype) return undefined;
   const out = {};
   for (const [k, v] of Object.entries(value)) {
     if (DENIED_KEY.test(k)) continue;
     // A group's key is `{ value, label }`: the value can be a record id, so it is swapped for an opaque one.
-    const next = key === 'keys' ? cleanKey(k, v, seen) : clean(v, k, depth + 1, seen);
+    const next = key === 'keys' ? cleanKey(k, v, seen) : clean(v, k, depth + 1, seen, extra);
     if (next !== undefined) out[k] = next;
   }
   return out;
@@ -78,21 +81,32 @@ function cleanKey(dim, entry, seen) {
   return { value, label: label(entry?.label) ?? HIDDEN };
 }
 
-// What the page reads of a result: rows (keys, label, key, stage, bucket, value, previous, change, currency, numbers
-// and per-currency maps), totals, previousTotals, truncated, and meta.{measure, format, dims, interval, currency, currencies}.
-// Dropped: drill (internal links), ids, config, anything else a report happens to carry.
-const PICK = ['rows', 'totals', 'previousTotals', 'truncated', 'rowsTruncated'];
+// What the page reads of a result. With no view (a report built in the builder, or one stored before views): rows,
+// totals, previousTotals, truncated, and meta.{measure, format, dims, interval, currency, currencies}; a special report's
+// extra lists are not let through. With a known view: only the fields that view's card draws (see views.js), so a card
+// that draws one list sends no rows or totals, and a list is sent only to the card that draws it.
+// Dropped always: drill (internal links), ids, config, anything else a report happens to carry.
+const PICK = ['rows', 'totals', 'previousTotals'];
 const META = ['measure', 'format', 'dims', 'interval', 'currency', 'currencies'];
-// A special report's result carries more than its rows (top clients, clients at risk, the calendar's weekdays...). A list is
-// let through only when the report's own view draws it, and then as labels and numbers like rows.
+const FLAGS = ['truncated', 'rowsTruncated'];
+const only = (value, fields) => (value && typeof value === 'object' ? Object.fromEntries(fields.filter((f) => f in value).map((f) => [f, value[f]])) : {});
+
 function cleanResult(result, view) {
   if (!result || typeof result !== 'object') return null;
   const out = {};
   const seen = {};
-  for (const key of PICK) if (result[key] !== undefined) out[key] = clean(result[key], key, 0, seen);
-  for (const key of listsOf(view)) if (Array.isArray(result[key])) out[key] = clean(result[key], key, 0, seen);
+  const spec = fieldsOf(view);
+  const extra = spec ? new Set(spec.text) : NO_TEXT;
+  if (spec) {
+    out.rows = spec.rows.length && Array.isArray(result.rows) ? clean(result.rows.map((row) => only(row, spec.rows)), 'rows', 0, seen, extra) : [];
+    out.totals = clean(only(result.totals, spec.totals), 'totals', 0, seen, extra);
+  } else {
+    for (const key of PICK) if (result[key] !== undefined) out[key] = clean(result[key], key, 0, seen);
+  }
+  for (const key of FLAGS) if (result[key] !== undefined) out[key] = clean(result[key], key, 0, seen);
+  for (const key of spec?.lists || []) if (Array.isArray(result[key])) out[key] = clean(result[key], key, 0, seen, extra);
   const meta = {};
-  for (const key of [...META, ...metaOf(view)]) if (result.meta?.[key] !== undefined) meta[key] = clean(result.meta[key], key);
+  for (const key of spec ? spec.meta : META) if (result.meta?.[key] !== undefined) meta[key] = clean(result.meta[key], key, 0, undefined, extra);
   out.meta = meta;
   return out;
 }
@@ -111,13 +125,13 @@ export function publicData(data) {
   if (data?.kind === 'dashboard') {
     const widgets = (data.widgets || []).filter((w) => w?.result).map((w) => {
       const view = knownView(w.view);
-      return { x: w.x, y: w.y, w: w.w, h: w.h, chart: clean(w.chart, 'chart') ?? null, title: w.title == null ? null : label(w.title), ...(view && { view }), result: cleanResult(w.result, view) };
+      return { x: w.x, y: w.y, w: w.w, h: w.h, chart: clean(w.chart, 'chart') ?? null, title: w.title == null ? null : label(w.title), ...(view && { view }), ...(isAsOf(view) && { asOf: true }), result: cleanResult(w.result, view) };
     });
     return { kind: 'dashboard', widgets };
   }
   // A view the server doesn't know (a removed one) is dropped, and the report is drawn plain.
   const view = knownView(data?.view);
-  return { kind: 'report', chart: clean(data?.chart, 'chart') ?? null, ...(view && { view }), result: cleanResult(data?.result, view) };
+  return { kind: 'report', chart: clean(data?.chart, 'chart') ?? null, ...(view && { view }), ...(isAsOf(view) && { asOf: true }), result: cleanResult(data?.result, view) };
 }
 
 // ---------------------------------------------------------------- creating, listing, revoking

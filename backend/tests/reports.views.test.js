@@ -17,6 +17,7 @@ const { signAccessToken } = await import('../utils/jwt.js');
 const { VIEWS, viewOf, listsOf } = await import('../services/reports/views.js');
 const { computeFor, loadTarget } = await import('../services/reports/jobs.js');
 const { publicData } = await import('../services/reports/share.js');
+const { ReportDashboard, SavedReport } = await import('../models/Report.model.js');
 
 const accounts = {};
 let workspace;
@@ -173,10 +174,17 @@ test('a stored snapshot carries its view and the list that view draws, within th
 test('a long list in a snapshot is cut to the same cap as its rows', async () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ client: { id: String(i), name: `Client ${i}` }, days: i }));
   const { cutResult } = await import('../services/reports/jobs.js');
-  const cut = cutResult({ rows: [], noContact: many, atRisk: many }, 20, 'clients.noContact');
+  const cut = cutResult({ rows: [], noContact: many, atRisk: many }, 20);
   assert.equal(cut.noContact.length, 20);
   assert.equal(cut.atRisk.length, 20);
-  assert.equal(cut.rowsTruncated, false);
+  assert.equal(cut.rowsTruncated, true); // a list that was cut says so too
+  assert.equal(cutResult({ rows: [], noContact: many.slice(0, 5) }, 20).rowsTruncated, false);
+  // The lists a view keeps in `meta` (resources, categories) are cut the same way.
+  const resources = Array.from({ length: 30 }, (_, i) => ({ name: `R${i}`, utilization: 0.5 }));
+  const wide = cutResult({ rows: [], meta: { resources, currency: 'USD' } }, 20);
+  assert.equal(wide.meta.resources.length, 20);
+  assert.equal(wide.meta.currency, 'USD');
+  assert.equal(wide.rowsTruncated, true);
 });
 
 test('a share link carries only the list its own view draws, in both directions', async () => {
@@ -249,10 +257,10 @@ test('the public lists hold labels and numbers only: no ids, emails, drill links
   };
   const out = publicData(dirty);
   const text = JSON.stringify(out);
-  assert.deepEqual(Object.keys(out.result).sort(), ['meta', 'noContact', 'rows']);
+  assert.deepEqual(Object.keys(out.result).sort(), ['meta', 'noContact', 'rows', 'totals']);
   assert.equal(out.result.noContact[0].client.name, 'Acme');
   assert.equal(out.result.noContact[0].days, 9);
-  assert.equal(out.result.noContact[0].lastContactAt, '2026-03-01T00:00:00.000Z');
+  assert.equal(out.result.noContact[0].lastContactAt, '2026-03-01');
   assert.ok(!/[a-f0-9]{24}|@|drill|tenant|"id"/i.test(text), text);
   // Again over its own output: unchanged.
   assert.deepEqual(publicData(out), out);
@@ -277,4 +285,230 @@ test('a share stored before views existed still opens, and a stored unknown view
   const res = await open(token);
   assert.equal(res.status, 200);
   assert.ok(!('view' in res.body.data.data));
+});
+
+// ---------------------------------------------------------------- fix round: a share carries what its card draws
+
+const ID = 'abcdef0123456789abcdef01';
+const FAT_ROW = {
+  keys: { date: { value: '2026-01-01', label: 'Jan' } }, label: 'Label', key: 'k', stage: 'lead', band: 'risk', week: '2026-01-05',
+  count: 1, value: 2, values: { USD: 3 }, conversion: 4, previous: 5, change: 6, currency: 'USD', byCurrency: { USD: { invoiced: 1 } },
+  invoiced: 7, collected: 8, outstanding: 9, new: 1, churned: 2, reactivated: 3, net: -1,
+  project: { id: ID, title: 'Project' }, client: { id: ID, name: 'Client' }, budget: 10, spent: 11, usedPct: 12, overBudget: true,
+  user: { id: ID, name: 'Person' }, availability: 'available', open: 1, blocked: 2, overdue: 3, completed: 4, drill: '/x',
+};
+const FAT = () => ({
+  rows: [FAT_ROW],
+  totals: {
+    value: 1, deals: 2, winRate: 3, avgCycleDays: 4, avgDealValue: 5, avgDealValueByCurrency: { USD: 5 }, invoiced: 6, collected: 7, outstanding: 8,
+    avgDaysToPay: 9, byCurrency: { USD: 1 }, clients: 10, atRisk: 11, noContact: 12, budget: 13, spent: 14, projects: 15, open: 16, change: 17, events: 18,
+  },
+  previousTotals: { value: 1, invoiced: 2 },
+  truncated: true,
+  rowsTruncated: false,
+  topClients: [{ client: { id: ID, name: 'Top' }, revenue: 1 }],
+  topLifetime: [{ client: { id: ID, name: 'Life' }, revenue: 2 }],
+  lostReasons: [{ reason: 'Price', count: 3 }],
+  atRisk: [{ client: { id: ID, name: 'Risky' }, score: 4, ownerName: 'Owner Name' }],
+  noContact: [{ client: { id: ID, name: 'Quiet' }, lastContactAt: new Date('2026-03-01T13:45:00Z'), days: 9 }],
+  bands: { risk: 1 },
+  meta: {
+    measure: 'count', format: 'number', dims: ['status'], interval: 'month', currency: 'USD', currencies: ['USD'], noContactDays: 30,
+    historyStart: new Date('2025-11-05T09:30:00Z'), perWeekday: [{ weekday: 1, count: 2 }], perCategory: [{ name: 'Cat', count: 1 }],
+    resources: [{ id: ID, name: 'Room', type: 'room', utilization: 0.5, bookedHours: 3 }], insights: '/calendar/insights', secret: 'x',
+  },
+});
+
+// What each view's public payload holds, written out on its own: the fields of a row, of the totals and of the meta,
+// and the extra lists. Anything else is private, so a new field in a result stays private until it is added here.
+const COUNTS = ['stage', 'label', 'count'];
+const MONEY_META = ['currency', 'currencies', 'interval'];
+const AS_OF = { rows: ['keys', 'value'], totals: [], meta: ['format', 'dims'], lists: [] };
+const PUBLIC = {
+  'revenue.collectedVsInvoiced': { rows: ['keys', 'invoiced', 'collected'], totals: [], meta: MONEY_META, lists: [] },
+  'revenue.outstanding': { rows: ['keys', 'outstanding'], totals: [], meta: MONEY_META, lists: [] },
+  'revenue.topClients': { rows: [], totals: [], meta: ['currency'], lists: ['topClients'] },
+  'revenue.topLifetime': { rows: [], totals: [], meta: ['currency'], lists: ['topLifetime'] },
+  'pipeline.funnel': { rows: COUNTS, totals: [], meta: [], lists: [] },
+  'pipeline.lostReasons': { rows: [], totals: [], meta: [], lists: ['lostReasons'] },
+  'clients.lifecycle': { rows: ['keys', 'new', 'churned', 'reactivated', 'net'], totals: [], meta: ['interval', 'historyStart'], lists: [] },
+  'clients.atRisk': { rows: [], totals: [], meta: [], lists: ['atRisk'] },
+  'clients.noContact': { rows: [], totals: [], meta: [], lists: ['noContact'] },
+  'projects.budget': { rows: ['project', 'client', 'budget', 'spent', 'usedPct', 'invoiced', 'overBudget'], totals: [], meta: ['currency'], lists: [] },
+  'teams.workload': { rows: ['label', 'availability', 'open', 'blocked', 'overdue', 'completed'], totals: [], meta: [], lists: [] },
+  'calendar.weekday': { rows: [], totals: [], meta: ['perWeekday'], lists: [] },
+  'calendar.category': { rows: [], totals: [], meta: ['perCategory'], lists: [] },
+  'calendar.resources': { rows: [], totals: [], meta: ['resources'], lists: [] },
+  'projects.byStatus': AS_OF,
+  'projects.byCategory': AS_OF,
+  'projects.overdue': AS_OF,
+};
+const present = (want, row) => want.filter((k) => k in row).sort();
+
+test('every view has a row in the table of public fields, and the table has no extra view', () => {
+  assert.deepEqual(Object.keys(PUBLIC).sort(), Object.keys(VIEWS).sort());
+});
+
+for (const [view, want] of Object.entries(PUBLIC)) {
+  test(`share payload of ${view} holds exactly the fields its card draws`, () => {
+    const out = publicData({ kind: 'report', chart: 'table', view, result: FAT() });
+    const result = out.result;
+    // Rows: only the listed fields of a row; none at all for a card that draws a list instead.
+    assert.deepEqual(result.rows.length ? Object.keys(result.rows[0]).sort() : [], present(want.rows, FAT_ROW));
+    if (!want.rows.length) assert.deepEqual(result.rows, []);
+    assert.deepEqual(result.totals, {}, 'totals');
+    assert.equal(result.previousTotals, undefined);
+    assert.deepEqual(Object.keys(result.meta).sort(), [...want.meta].sort(), 'meta');
+    assert.deepEqual(Object.keys(result).sort(), ['meta', 'rows', 'rowsTruncated', 'totals', 'truncated', ...want.lists].sort(), 'result keys');
+    // Whatever the view, no id, link or address leaves.
+    assert.ok(!/[a-f0-9]{24}|"drill"|"id"|@/.test(JSON.stringify(out)), JSON.stringify(out));
+    // Safe to run twice: the second pass applies the same rules.
+    assert.deepEqual(publicData(out), out);
+    const again = publicData({ kind: 'dashboard', widgets: [{ x: 0, y: 0, w: 4, h: 3, chart: 'table', view, result: FAT() }] });
+    assert.deepEqual(again.widgets[0].result, result);
+    assert.deepEqual(publicData(again), again);
+  });
+}
+
+test('named figures a card does not draw stay out of its share', () => {
+  const share = (view) => publicData({ kind: 'report', view, result: FAT() }).result;
+  const reasons = share('pipeline.lostReasons');
+  assert.ok(!('avgDealValue' in reasons.totals) && !('avgDealValueByCurrency' in reasons.totals) && reasons.rows.length === 0, 'deal values');
+  assert.ok(share('pipeline.funnel').rows.every((r) => !('value' in r) && !('values' in r) && !('conversion' in r)), 'funnel deal values');
+  const top = share('revenue.topClients');
+  assert.ok(top.rows.length === 0 && !('invoiced' in top.totals) && !('collected' in top.totals) && !('outstanding' in top.totals), 'monthly money');
+  const risk = share('clients.atRisk');
+  assert.ok(!('noContact' in risk) && !('noContact' in risk.totals) && !('atRisk' in risk.totals), 'counts of the other list');
+  const silent = share('clients.noContact');
+  assert.ok(!('atRisk' in silent) && !('noContact' in silent.totals) && !('atRisk' in silent.totals) && silent.meta.noContactDays === undefined);
+  assert.equal(risk.atRisk[0].ownerName, 'Owner Name'); // drawn by that card only
+  assert.ok(!JSON.stringify(share('clients.noContact')).includes('Owner Name'));
+  assert.ok(!JSON.stringify(share('teams.workload')).includes('Owner Name'));
+});
+
+test('ownerName and availability go out only with the views that draw them', () => {
+  const noView = publicData({ kind: 'report', result: FAT() });
+  const text = JSON.stringify(noView);
+  assert.ok(!text.includes('Owner Name') && !text.includes('available'), text);
+  assert.ok(!('atRisk' in noView.result) && !('noContact' in noView.result));
+  // A team-workload share with no view is what it was before views: the same rows, no availability.
+  const row = noView.result.rows[0];
+  assert.equal(row.availability, undefined);
+  assert.equal(row.user.name, 'Person');
+  assert.equal(row.open, 1);
+  assert.equal(noView.result.totals.value, 1);
+  assert.deepEqual(noView.result.previousTotals, { value: 1, invoiced: 2 });
+  assert.deepEqual(Object.keys(noView.result.meta).sort(), ['currencies', 'currency', 'dims', 'format', 'interval', 'measure']);
+});
+
+test('“new, churned and reactivated” keeps the day its history starts, and nothing else of the clock', () => {
+  const out = publicData({ kind: 'report', view: 'clients.lifecycle', result: FAT() });
+  assert.equal(out.result.meta.historyStart, '2025-11-05');
+  assert.deepEqual(publicData(out).result.meta.historyStart, '2025-11-05');
+  const none = publicData({ kind: 'report', view: 'clients.lifecycle', result: { ...FAT(), meta: { interval: 'month', historyStart: null } } });
+  assert.equal(none.result.meta.historyStart, null);
+  // Another view does not carry it; a stored copy that held the full time is shortened on the way out.
+  assert.equal(publicData({ kind: 'report', view: 'clients.atRisk', result: FAT() }).result.meta.historyStart, undefined);
+  const stored = publicData({ kind: 'report', view: 'clients.lifecycle', result: { ...FAT(), meta: { historyStart: '2025-11-05T09:30:00.000Z' } } });
+  assert.equal(stored.result.meta.historyStart, '2025-11-05');
+});
+
+test('the last contact is published as a day, without the time', () => {
+  const out = publicData({ kind: 'report', view: 'clients.noContact', result: FAT() });
+  assert.equal(out.result.noContact[0].lastContactAt, '2026-03-01');
+  assert.equal(publicData(out).result.noContact[0].lastContactAt, '2026-03-01');
+  const stored = publicData({ kind: 'report', view: 'clients.noContact', result: { ...FAT(), noContact: [{ client: { name: 'Q' }, lastContactAt: '2026-03-01T13:45:00.000Z', days: 1 }, { client: { name: 'N' }, lastContactAt: null, days: null }] } });
+  assert.deepEqual(stored.result.noContact.map((r) => r.lastContactAt), ['2026-03-01', null]);
+});
+
+const BOARD_RANGE = { preset: 'last7' };
+const noTick = async () => {};
+
+test('an as-of report is stored with no range and a marker, and a plain one keeps the range it ran with', async () => {
+  const as = actorOf('Alice');
+  const item = await save('Alice', { dataset: 'projects', measure: 'count', groupBy: ['status'], view: 'projects.byStatus' });
+  const out = await computeFor(as, { timeZone: 'UTC' }, await loadTarget(as, { savedReportId: item.id }), new Date(), noTick);
+  assert.equal(out.range, null);
+  assert.equal(out.data.asOf, true);
+  // A config with no range of its own and no view really does run over the last 90 days.
+  const plain = await save('Alice', { dataset: 'clients', measure: 'count', groupBy: ['status'] });
+  const outPlain = await computeFor(as, { timeZone: 'UTC' }, await loadTarget(as, { savedReportId: plain.id }), new Date(), noTick);
+  assert.ok(outPlain.range.start && outPlain.range.end && /90|Sep|Oct|Nov|Dec/.test(outPlain.range.label || 'last 90 days'));
+  assert.ok(!('asOf' in outPlain.data));
+  // A dashboard's range is not shown over an as-of widget: the widget says so itself.
+  const board = await call('Alice', 'POST', '/reports/dashboards', { name: 'Mixed', range: BOARD_RANGE, widgets: [
+    { id: 'a', x: 0, y: 0, w: 4, h: 3, config: { dataset: 'projects', measure: 'count', groupBy: ['status'], view: 'projects.byStatus' } },
+    { id: 'b', x: 4, y: 0, w: 4, h: 3, config: CLIENTS },
+  ] }, 201);
+  const dash = await computeFor(as, { timeZone: 'UTC' }, await loadTarget(as, { dashboardId: board.id }), new Date(), noTick);
+  assert.ok(dash.range);
+  assert.deepEqual(dash.data.widgets.map((w) => w.asOf), [true, undefined]);
+});
+
+test('a share of an as-of report has no range and says it is as of now; so does a dashboard widget', async () => {
+  const item = await save('Alice', { dataset: 'projects', measure: 'count', groupBy: ['status'], view: 'projects.byStatus' });
+  const link = await call('Alice', 'POST', '/reports/share-links', { savedReportId: item.id, days: 7 }, 201);
+  const stored = await ReportShareLink.findOne({ token: tokenOf(link) }).select('+token').lean();
+  assert.equal(stored.snapshot.range, null);
+  const opened = (await open(tokenOf(link))).body.data;
+  assert.equal(opened.range, null);
+  assert.equal(opened.data.asOf, true);
+  // Not just on the way in: a stored copy that says as-of without the marker still opens with it.
+  await ReportShareLink.updateOne({ token: tokenOf(link) }, { $unset: { 'snapshot.data.asOf': 1 } });
+  assert.equal((await open(tokenOf(link))).body.data.data.asOf, true);
+
+  const board = await call('Alice', 'POST', '/reports/dashboards', { name: 'Mixed', visibility: 'tenant', range: BOARD_RANGE, widgets: [
+    { id: 'a', x: 0, y: 0, w: 4, h: 3, config: { dataset: 'projects', measure: 'count', groupBy: ['status'], view: 'projects.byStatus' } },
+    { id: 'b', x: 4, y: 0, w: 4, h: 3, config: CLIENTS },
+  ] }, 201);
+  const dashLink = await call('Alice', 'POST', '/reports/share-links', { dashboardId: board.id, days: 7 }, 201);
+  const shared = (await open(tokenOf(dashLink))).body.data;
+  assert.ok(shared.range && shared.range.start, 'the dashboard keeps its own range');
+  assert.deepEqual(shared.data.widgets.map((w) => w.asOf), [true, undefined]);
+  // A plain share is unchanged: a range, no marker.
+  const plainLink = await call('Alice', 'POST', '/reports/share-links', { savedReportId: (await save('Alice', CLIENTS)).id, days: 7 }, 201);
+  const plain = (await open(tokenOf(plainLink))).body.data;
+  assert.ok(plain.range.start);
+  assert.ok(!('asOf' in plain.data));
+});
+
+test('a goal or an alert cannot use an “as of now” view, or one that is not this report’s', async () => {
+  const asOf = { dataset: 'projects', measure: 'count', view: 'projects.byStatus' };
+  const goal = { name: 'G', config: asOf, target: 5, period: 'month' };
+  assert.equal((await raw('Alice', 'POST', '/reports/goals', goal)).status, 422);
+  assert.equal((await raw('Alice', 'POST', '/reports/goals', { ...goal, config: { ...asOf, view: 'revenue.topClients' } })).status, 422);
+  const alert = { name: 'A', config: { ...asOf, range: { preset: 'last7' } }, condition: 'above', threshold: 1 };
+  assert.equal((await raw('Alice', 'POST', '/reports/alerts', alert)).status, 422);
+  // The same number without the view is fine, so the 422 is about the view.
+  const plain = { dataset: 'projects', measure: 'count' };
+  const made = await call('Alice', 'POST', '/reports/goals', { ...goal, config: plain }, 201);
+  assert.equal((await raw('Alice', 'PATCH', `/reports/goals/${made.goal.id}`, { config: asOf })).status, 422);
+  const watch = await call('Alice', 'POST', '/reports/alerts', { ...alert, config: { ...plain, range: { preset: 'last7' } } }, 201);
+  assert.equal((await raw('Alice', 'PATCH', `/reports/alerts/${watch.id}`, { config: { ...asOf, range: { preset: 'last7' } } })).status, 422);
+});
+
+test('a report whose view has since been removed still duplicates, shares, schedules and saves; a new unknown view is refused', async () => {
+  const item = await save('Alice', { ...HEALTH, view: 'clients.atRisk' });
+  await SavedReport.updateOne({ _id: item.id }, { $set: { 'config.view': 'removed.view' } });
+  const stored = (await call('Alice', 'GET', `/reports/saved/${item.id}`)).config;
+  assert.equal(stored.view, 'removed.view');
+  assert.ok(Array.isArray((await call('Alice', 'POST', `/reports/saved/${item.id}/run`, {})).rows));
+  assert.equal((await call('Alice', 'POST', `/reports/saved/${item.id}/duplicate`, undefined, 201)).config.dataset, 'clientHealth');
+  const link = await call('Alice', 'POST', '/reports/share-links', { savedReportId: item.id, days: 1 }, 201);
+  const shared = (await open(tokenOf(link))).body.data.data;
+  assert.ok(!('view' in shared), 'drawn plain');
+  assert.ok(!('atRisk' in shared.result));
+  await call('Alice', 'POST', '/reports/schedules', { savedReportId: item.id, frequency: 'daily', hour: 8, recipients: [accounts.Alice.id] }, 201);
+  // Saving it again (a rename, or the whole config sent back as it was) works; changing it to another unknown view does not.
+  assert.equal((await raw('Alice', 'PATCH', `/reports/saved/${item.id}`, { name: 'Renamed' })).status, 200);
+  assert.equal((await raw('Alice', 'PATCH', `/reports/saved/${item.id}`, { config: stored })).status, 200);
+  assert.equal((await raw('Alice', 'PATCH', `/reports/saved/${item.id}`, { config: { ...stored, view: 'another.gone' } })).status, 422);
+  assert.equal((await raw('Alice', 'POST', '/reports/saved', { name: 'New', config: { ...HEALTH, view: 'removed.view' } })).status, 422);
+  assert.equal((await raw('Alice', 'POST', '/reports/query', { ...HEALTH, view: 'removed.view' })).status, 422);
+  // The same on a dashboard: a widget with the removed view keeps saving, a new one with it does not.
+  const board = await call('Alice', 'POST', '/reports/dashboards', { name: 'Old', widgets: [{ id: 'w', x: 0, y: 0, w: 4, h: 3, config: { ...HEALTH, view: 'clients.atRisk' } }] }, 201);
+  await ReportDashboard.updateOne({ _id: board.id }, { $set: { 'widgets.0.config.view': 'removed.view' } });
+  const fresh = await call('Alice', 'GET', `/reports/dashboards/${board.id}`);
+  assert.equal((await raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'Still old', widgets: fresh.widgets })).status, 200);
+  assert.equal((await raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: [{ ...fresh.widgets[0], id: 'z', config: { ...HEALTH, view: 'never.was' } }] })).status, 422);
 });

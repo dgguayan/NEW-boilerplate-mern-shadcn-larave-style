@@ -59,7 +59,6 @@ export async function resolveSharing(user, visibility, teamId) {
 /** A config the caller may save: the engine's own access gate (403), then the dataset's measures and fields (422). */
 export function checkConfig(user, config) {
   const entry = assertAccess(user, config);
-  if (!viewFits(config)) throw fail('That view doesn’t belong to this report.', 422);
   if (entry.kind === 'special') return;
   if (!entry.measures?.[config.measure]) throw fail('Unknown measure.', 422);
   for (const key of config.groupBy || []) if (!entry.dimensions?.[key]) throw fail(`“${key}” isn’t something this dataset can be grouped by.`, 422);
@@ -69,6 +68,16 @@ export function checkConfig(user, config) {
     const dim = entry.dimensions?.[key];
     if (dim?.kind === 'ref' && (entry.filters || []).includes(key) && value != null && value !== '' && !mongoose.isValidObjectId(value)) throw fail(`The “${key}” filter isn’t valid.`, 422);
   }
+}
+
+/**
+ * A view that comes in with a request must be one this server knows, and belong to the report. A view a report
+ * already stores (even one that has since been removed) is not checked again: it is drawn plain, and the report keeps
+ * duplicating, sharing, scheduling and saving. `stored` is the configs the request replaces.
+ */
+export function checkView(config, ...stored) {
+  if (viewFits(config) || stored.some((was) => was?.view !== undefined && was.view === config.view)) return;
+  throw fail('That view doesn’t belong to this report.', 422);
 }
 
 /** `null` when the viewer may run this config, else 'money' or 'access'. */
@@ -139,6 +148,7 @@ export async function listSaved(user, { scope = 'mine', q } = {}) {
 
 export async function createSaved(user, body) {
   checkConfig(user, body.config);
+  checkView(body.config);
   const share = await resolveSharing(user, body.visibility, body.teamId);
   const item = await SavedReport.create({ tenantId: user.tenantId, ownerId: user.userId, name: body.name, description: body.description, config: body.config, chart: body.chart, ...share });
   return (await presentSaved(user, [item.toObject()]))[0];
@@ -154,6 +164,7 @@ export async function updateSaved(user, id, body) {
   for (const key of ['name', 'description', 'chart']) if (body[key] !== undefined) patch[key] = body[key];
   if (body.config) {
     checkConfig(user, body.config);
+    checkView(body.config, item.config);
     patch.config = body.config;
   }
   if (body.visibility !== undefined || body.teamId !== undefined) {
@@ -215,14 +226,15 @@ async function loadDashboard(user, id, { write = false } = {}) {
 }
 
 /** Every widget's saved report must be one the caller can see; inline configs must be ones the caller may run. */
-async function checkWidgets(user, widgets = []) {
+async function checkWidgets(user, widgets = [], before = []) {
   widgets = widgets.filter((w) => !w.unavailable);
   const ids = [...new Set(widgets.filter((w) => w.savedReportId).map((w) => String(w.savedReportId)))];
   if (ids.length) {
     const visible = new Set((await SavedReport.find({ ...(await visibleFilter(user)), _id: { $in: ids } }).select('_id').lean()).map((r) => String(r._id)));
     if (ids.some((x) => !visible.has(x))) throw fail('A widget uses a saved report you can’t see.', 422);
   }
-  for (const w of widgets) if (w.config) checkConfig(user, w.config);
+  const was = before.map((w) => w.config).filter(Boolean);
+  for (const w of widgets) if (w.config) { checkConfig(user, w.config); checkView(w.config, ...was); }
 }
 
 export async function listDashboards(user) {
@@ -292,7 +304,7 @@ export async function updateDashboard(user, id, body) {
   const patch = {};
   for (const key of ['name', 'range', 'filters']) if (body[key] !== undefined) patch[key] = body[key];
   if (body.widgets) {
-    await checkWidgets(user, body.widgets);
+    await checkWidgets(user, body.widgets, item.widgets);
     patch.widgets = mergeEchoed(body.widgets, item.widgets);
   }
   if (body.visibility !== undefined || body.teamId !== undefined) {

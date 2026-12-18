@@ -58,7 +58,7 @@ export function ReportCard(props) {
  * (its measure defaults to "value"). Clicking a mark opens the records behind it.
  */
 function ChartCard({ view: viewKey, title: titleProp, description: descriptionProp, query, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, saveable = true, savedId }) {
-  const draw = drawing(viewKey, { title: titleProp, description: descriptionProp, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp })
+  const draw = drawing(viewKey, { title: titleProp, description: descriptionProp, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, groupBy: query?.groupBy })
   const { title, description, special, allowTypes, series: seriesProp, firstColumn, unit: unitProp, rowsOf, footer } = draw
   const chart = draw.chart ?? "bar"
   const goodWhen = draw.goodWhen ?? "up"

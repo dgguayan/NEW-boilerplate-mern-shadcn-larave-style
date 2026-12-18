@@ -7,32 +7,41 @@
 // `asOf` view ("projects by status, right now") supplies the hidden `_asOf` date field and a fixed "today" range
 // itself, so the reader can neither change that nor send a hidden field of their own.
 //
-// `lists` are the extra top-level lists of a special report's result the view draws, and `meta` the extra keys of
-// its `meta`. A stored copy or a share link keeps exactly those for the view it carries, and no others.
-const view = (dataset, extra = {}) => Object.freeze({ dataset, lists: [], meta: [], ...extra });
+// What a stored copy or a share link keeps of a result is decided per view, from what that card draws and nothing
+// more (a share carries only what its card shows):
+//   rows, totals   the fields of a row and of the totals the card reads ([] when it draws none: rows and totals go out empty)
+//   lists          the extra top-level lists of a special report's result the card draws (top clients, clients at risk...)
+//   meta           the keys of `meta` the card reads (the currency, the interval, the weekday counts...)
+//   text           the fields whose text is let through for this card only (a person's name, their availability)
+// A report with no view keeps the general allow-list in share.js.
+const view = (dataset, extra = {}) => Object.freeze({ dataset, rows: [], totals: [], lists: [], meta: [], text: [], ...extra });
+const MONEY = ['currency', 'currencies', 'interval'];
+const AS_OF = { asOf: true, rows: ['keys', 'value'], meta: ['format', 'dims'] };
 
 export const VIEWS = Object.freeze({
-  'revenue.collectedVsInvoiced': view('revenueSummary'),
-  'revenue.outstanding': view('revenueSummary'),
-  'revenue.topClients': view('revenueSummary', { lists: ['topClients'] }),
-  'revenue.topLifetime': view('revenueSummary', { lists: ['topLifetime'] }),
-  'pipeline.funnel': view('pipelineFunnel'),
+  'revenue.collectedVsInvoiced': view('revenueSummary', { rows: ['keys', 'invoiced', 'collected'], meta: MONEY }),
+  'revenue.outstanding': view('revenueSummary', { rows: ['keys', 'outstanding'], meta: MONEY }),
+  'revenue.topClients': view('revenueSummary', { lists: ['topClients'], meta: ['currency'] }),
+  'revenue.topLifetime': view('revenueSummary', { lists: ['topLifetime'], meta: ['currency'] }),
+  'pipeline.funnel': view('pipelineFunnel', { rows: ['stage', 'label', 'count'] }),
   'pipeline.lostReasons': view('pipelineFunnel', { lists: ['lostReasons'] }),
-  'clients.lifecycle': view('clientLifecycle'),
-  'clients.atRisk': view('clientHealth', { lists: ['atRisk'] }),
-  'clients.noContact': view('clientHealth', { lists: ['noContact'], meta: ['noContactDays'] }),
-  'projects.budget': view('projectBudget'),
-  'teams.workload': view('teamWorkload'),
+  'clients.lifecycle': view('clientLifecycle', { rows: ['keys', 'new', 'churned', 'reactivated', 'net'], meta: ['interval', 'historyStart'] }),
+  'clients.atRisk': view('clientHealth', { lists: ['atRisk'], text: ['ownerName'] }),
+  'clients.noContact': view('clientHealth', { lists: ['noContact'] }),
+  'projects.budget': view('projectBudget', { rows: ['project', 'client', 'budget', 'spent', 'usedPct', 'invoiced', 'overBudget'], meta: ['currency'] }),
+  'teams.workload': view('teamWorkload', { rows: ['label', 'availability', 'open', 'blocked', 'overdue', 'completed'], text: ['availability'] }),
   'calendar.weekday': view('calendar', { meta: ['perWeekday'] }),
   'calendar.category': view('calendar', { meta: ['perCategory'] }),
   'calendar.resources': view('calendar', { meta: ['resources'] }),
-  'projects.byStatus': view('projects', { asOf: true }),
-  'projects.byCategory': view('projects', { asOf: true }),
-  'projects.overdue': view('projects', { asOf: true }),
+  'projects.byStatus': view('projects', AS_OF),
+  'projects.byCategory': view('projects', AS_OF),
+  'projects.overdue': view('projects', AS_OF),
 });
 
 /** Every extra list any view draws: what a stored copy cuts to its row cap. */
 export const ALL_LISTS = Object.freeze([...new Set(Object.values(VIEWS).flatMap((v) => v.lists))]);
+/** The lists a view keeps in `meta` (weekday counts, resources...), cut to the same cap. */
+export const META_LISTS = Object.freeze(['perWeekday', 'perCategory', 'resources']);
 
 const known = (key) => (typeof key === 'string' && Object.hasOwn(VIEWS, key) ? VIEWS[key] : null);
 
@@ -46,7 +55,8 @@ export const viewOf = (config) => (config?.view !== undefined && known(config.vi
 export const knownView = (key) => (known(key) ? key : undefined);
 
 export const listsOf = (key) => known(key)?.lists || [];
-export const metaOf = (key) => known(key)?.meta || [];
+/** What a share carries of a view's result: `{ rows, totals, lists, meta, text }`, or null for none or a view this server doesn't know. */
+export const fieldsOf = (key) => known(key) || null;
 export const isAsOf = (key) => Boolean(known(key)?.asOf);
 
 /**

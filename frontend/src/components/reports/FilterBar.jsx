@@ -50,21 +50,26 @@ export function FilterBar({ params, tab, zone, seesMoney, onChange, onReset, can
 
   return (
     <div className="mb-4 flex flex-wrap items-center gap-2" data-print-hide>
-      <Select value={params.range} onValueChange={(range) => onChange({ range })}>
-        <SelectTrigger id="reports-range" size="sm" className="w-40" aria-label="Date range">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {PRESETS.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
-        </SelectContent>
-      </Select>
-      {params.range === "custom" && (
+      {params.asOf ? (
+        // An "as of now" report reads every record as it stands today: there is no range or comparison to choose.
+        <span id="reports-range" tabIndex={0} className="inline-flex h-7 items-center rounded-lg border px-2.5 text-sm text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none" title="This report shows figures as they are now, so a date range doesn’t apply.">As of now</span>
+      ) : (
+        <Select value={params.range} onValueChange={(range) => onChange({ range })}>
+          <SelectTrigger id="reports-range" size="sm" className="w-40" aria-label="Date range">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PRESETS.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      )}
+      {!params.asOf && params.range === "custom" && (
         <>
           <Input type="date" className="h-7 w-36" aria-label="From date" value={params.from} max={params.to || undefined} onChange={(e) => onChange({ from: e.target.value })} />
           <Input type="date" className="h-7 w-36" aria-label="To date" value={params.to} min={params.from || undefined} onChange={(e) => onChange({ to: e.target.value })} />
         </>
       )}
-      <Pick label="Compare with" value={params.compare} all="No comparison" options={COMPARES} onChange={(compare) => onChange({ compare })} className="w-48" />
+      {!params.asOf && <Pick label="Compare with" value={params.compare} all="No comparison" options={COMPARES} onChange={(compare) => onChange({ compare })} className="w-48" />}
       <Gate used={used.includes("owner")}>
         <Pick label="Owner" value={params.owner} all="All owners" options={members.map((m) => ({ value: m.id, label: m.name }))} onChange={(owner) => onChange({ owner })} disabled={!used.includes("owner")} />
       </Gate>

@@ -4,11 +4,12 @@ import { describeFilterParts } from "./builder.js"
 import { COMPARES, FILTER_KEYS, offKeys, rangeLabel } from "./params.js"
 
 /** Which of the page's settings the address carries (a default range or `compare=none` counts: the reader picked it). */
-export function explicitOf(searchParams) {
+export function explicitOf(searchParams, locked = []) {
   const range = searchParams.has("range") || searchParams.has("from") || searchParams.has("to")
   const compare = searchParams.has("compare")
   const filters = FILTER_KEYS.filter((key) => (searchParams.get(key) || "").trim())
-  const off = offKeys(searchParams.get("off") || "")
+  // A filter the report is about (overdue, for overdue projects) can't be switched off, even by a hand-written address.
+  const off = offKeys(searchParams.get("off") || "").filter((key) => !locked.includes(key))
   return { range, compare, filters, off, any: range || compare || filters.length > 0 || off.length > 0 }
 }
 
@@ -39,6 +40,15 @@ export function runBodyOf(config, params, explicit) {
   const omit = explicit.off.filter((key) => key in (config.filters || {}) && !(key in filters))
   return { range: rangeOf(shown), compare: shown.compare || null, filters, ...(omit.length && { omit }) }
 }
+
+/** The query the card of an open saved report is drawn from: the report's own, with the filters in effect (switched-off ones left out). */
+export const cardQueryOf = (config, run) => ({
+  dataset: config.dataset, measure: config.measure, groupBy: config.groupBy, dateField: config.dateField, interval: config.interval,
+  limit: config.limit, sort: config.sort, filters: run.filters,
+})
+
+/** What `runSaved` is called with for a card body: the filters of that body (so a cleared one stays out), and `omit` for the server. */
+export const runArgsOf = (run, body) => ({ range: run.range, compare: run.compare, filters: body.filters, ...(run.omit && { omit: run.omit }), zone: body.zone })
 
 /** "Last 7 days, compared with the previous period. The report’s own settings." */
 export function viewSummary(shown, explicit) {

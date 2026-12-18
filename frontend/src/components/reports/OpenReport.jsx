@@ -13,10 +13,10 @@ import { VISIBILITY_LABELS } from "./messages.js"
 import { NotesPanel } from "./NotesPanel.jsx"
 import { ReportScope, useReportScope } from "./params.js"
 import { ReportCard } from "./ReportCard.jsx"
-import { effectiveParams, explicitOf, filterChips, runBodyOf, viewSummary } from "./savedView.js"
+import { cardQueryOf, effectiveParams, explicitOf, filterChips, runArgsOf, runBodyOf, viewSummary } from "./savedView.js"
 import { entryOf } from "./builder.js"
 import { offKeys } from "./params.js"
-import { configView, isAsOfView } from "./views.jsx"
+import { configView, isAsOfView, viewNeeds } from "./views.jsx"
 
 /** A page-state for a report that is not there: the usual not-found message with the way back. */
 export function ReportNotFound({ to = "/reports?tab=saved" }) {
@@ -58,10 +58,12 @@ export function OpenReport({ id }) {
 
   const report = state.report
   // The report runs with its own range, comparison and filters, and the reader's choices (the ones in the address) laid over them.
-  const explicit = useMemo(() => explicitOf(searchParams), [searchParams])
   // A view this build doesn't know is drawn plain. An "as of now" view has no range: the server fixes it to today.
   const view = report ? configView(report.config) : undefined
   const asOf = isAsOfView(view)
+  // A filter the view is about (overdue, for overdue projects) stays on: its chip can't be cleared, whatever the address says.
+  const needs = useMemo(() => viewNeeds(view), [view])
+  const explicit = useMemo(() => explicitOf(searchParams, needs), [searchParams, needs])
   const shown = useMemo(() => (report ? { ...effectiveParams(report.config, scope.params, explicit), asOf } : null), [report, scope.params, explicit, asOf])
   const run = useMemo(() => (report ? runBodyOf(report.config, scope.params, explicit) : null), [report, scope.params, explicit])
   // The saved filters in effect that the bar has no field for, each one clearable.
@@ -76,11 +78,9 @@ export function OpenReport({ id }) {
     [scope, run, shown, explicit, chips],
   )
   // Takes the zone and the figures from what is in effect, so a card and its export always agree.
-  const runner = useCallback((body, options) => runSaved(id, { range: run.range, compare: run.compare, filters: body.filters, ...(run.omit && { omit: run.omit }), zone: body.zone }, options), [id, run])
-  const query = useMemo(() => report && ({
-    dataset: report.config.dataset, measure: report.config.measure, groupBy: report.config.groupBy, dateField: report.config.dateField, interval: report.config.interval,
-    limit: report.config.limit, sort: report.config.sort, filters: report.config.filters,
-  }), [report])
+  const runner = useCallback((body, options) => runSaved(id, runArgsOf(run, body), options), [id, run])
+  // The filters in effect, not the saved ones: a cleared chip changes the request, so the report is asked again.
+  const query = useMemo(() => report && run && cardQueryOf(report.config, run), [report, run])
   const back = () => scope.closeReport()
 
   if (state.error === "missing") return <ReportNotFound />
@@ -109,7 +109,9 @@ export function OpenReport({ id }) {
                 {chips.map((chip) => (
                   <li key={chip.key} className="flex items-center gap-1 rounded-full border bg-muted/50 py-0.5 pr-1 pl-2.5 text-xs">
                     {chip.label}: {chip.value}
-                    <Button variant="ghost" size="icon-sm" className="size-5" aria-label={`Clear the ${chip.label} filter`} onClick={() => clearChip(chip.key)}><X aria-hidden="true" /></Button>
+                    {needs.includes(chip.key)
+                      ? <span className="pr-1.5 text-muted-foreground" title="This report is about it, so it stays on.">(required)</span>
+                      : <Button variant="ghost" size="icon-sm" className="size-5" aria-label={`Clear the ${chip.label} filter`} onClick={() => clearChip(chip.key)}><X aria-hidden="true" /></Button>}
                   </li>
                 ))}
               </ul>

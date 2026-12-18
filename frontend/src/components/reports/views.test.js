@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { VIEWS as SERVER } from "../../../../backend/services/reports/views.js"
 import { cardConfig, cardSaveBlock } from "./builder.js"
 import { cardBody } from "./params.js"
-import { configView, drawing, isAsOfView, isListView, viewDef, viewFor, viewLossNote, VIEWS } from "./views.jsx"
+import { configView, drawing, isAsOfView, isListView, viewDef, viewFor, viewLossNote, viewNeeds, VIEWS } from "./views.jsx"
 
 describe("the registry", () => {
   it("gives every view a title and something that makes it differ: rows, columns, a series, a value key, or the as-of date", () => {
@@ -166,5 +166,103 @@ describe("the save rule for the cards that were hidden", () => {
   it("asks the server the same question a tab does", () => {
     const base = { range, zone: "UTC", filters: {} }
     expect(cardBody({ special: "revenueSummary", query: { interval: "month" }, base })).toMatchObject({ dataset: "revenueSummary", measure: "value", interval: "month" })
+  })
+})
+
+// ---------------------------------------------------------------- what a card reads must be what the server shares
+
+// A result that notes every field read from it, so a view that reads something the server does not share is caught here
+// rather than drawn wrongly on a shared page (a footer that reads a date the share dropped, for one).
+function watched(shape, reads, path = "") {
+  return new Proxy(shape, {
+    get(target, name) {
+      if (typeof name !== "string") return target[name]
+      const next = path ? `${path}.${name}` : name
+      reads.add(next)
+      const value = target[name]
+      return value && typeof value === "object" ? watched(value, reads, next) : value
+    },
+  })
+}
+const ROW = (fields) => Object.fromEntries(fields.map((f) => [f, f === "keys" ? { date: { value: "2026-01-01", label: "Jan" } } : f === "project" || f === "client" ? { id: "1", name: "A", title: "A" } : f === "availability" ? "available" : 1]))
+// A result holding exactly what the server shares for a view.
+function sharedResult(key) {
+  const spec = SERVER[key]
+  const result = { rows: [ROW(spec.rows)], totals: {}, truncated: true, rowsTruncated: false, meta: {} }
+  for (const list of spec.lists) result[list] = [{ client: { name: "A" }, reason: "R", count: 1, revenue: 2, score: 3, ownerName: "O", lastContactAt: "2026-03-01", days: 4 }]
+  for (const name of spec.meta) result.meta[name] = ["perWeekday", "perCategory", "resources"].includes(name) ? [{ weekday: 1, name: "A", count: 1, utilization: 0.5 }] : name === "historyStart" ? "2026-01-01" : name === "currencies" || name === "dims" ? ["USD"] : "USD"
+  return result
+}
+
+const ROW_LISTS = ["projects.budget", "teams.workload"] // lists drawn from the result's own rows, not from an extra list
+
+describe("what each view reads is what the server shares for it", () => {
+  const reading = (key) => {
+    const view = VIEWS[key]
+    const reads = new Set()
+    const result = watched(sharedResult(key), reads)
+    const rowReads = new Set()
+    if (view.rowsOf) {
+      const rows = view.rowsOf(result)
+      for (const row of rows) for (const column of view.columns || []) {
+        const seen = watched(row, rowReads)
+        column.cell(seen, { currency: "USD", meta: {} })
+        column.csv(watched(row, rowReads), { currency: "USD", meta: {} })
+      }
+    }
+    view.footer?.(result)
+    return { reads, rowReads }
+  }
+
+  for (const key of Object.keys(VIEWS)) {
+    it(`${key}: reads no result field, meta key or row field the share drops`, () => {
+      const spec = SERVER[key]
+      const { reads, rowReads } = reading(key)
+      const top = [...reads].filter((r) => !r.includes(".")).sort()
+      const allowed = ["rows", "truncated", "rowsTruncated", "meta", ...spec.lists]
+      for (const name of top) expect(allowed, `${key} reads result.${name}`).toContain(name)
+      expect(reads.has("totals"), `${key} reads totals`).toBe(false)
+      for (const name of [...reads].filter((r) => r.startsWith("meta.")).map((r) => r.split(".")[1])) expect(spec.meta, `${key} reads meta.${name}`).toContain(name)
+      // A list that draws the result's rows themselves reads only the row fields the share keeps. `drill` is the one
+      // field it may ask for and not get: a link is private, and the row is drawn as plain text without it.
+      if (ROW_LISTS.includes(key)) {
+        for (const field of [...rowReads].map((r) => r.split(".")[0]).filter((f) => f !== "drill")) expect(spec.rows, `${key} reads row.${field}`).toContain(field)
+      }
+    })
+  }
+
+  it("keeps every series, value key and as-of value on a row field the share keeps", () => {
+    for (const [key, view] of Object.entries(VIEWS)) {
+      if (view.kind === "list" || (view.rowsOf && !ROW_LISTS.includes(key))) continue // a lifted list has its own fields
+      const spec = SERVER[key]
+      for (const s of view.series || []) expect(spec.rows, `${key} series ${s.key}`).toContain(s.key)
+      if (view.valueKey) expect(spec.rows, `${key} valueKey`).toContain(view.valueKey)
+      if (view.asOf) expect(spec.rows).toContain("value")
+    }
+  })
+
+  it("shows the “no history” note only when the share really has no history start", () => {
+    const note = VIEWS["clients.lifecycle"].footer
+    expect(JSON.stringify(note(sharedResult("clients.lifecycle")))).toMatch(/start on/)
+    expect(JSON.stringify(note({ meta: { historyStart: null } }))).toMatch(/No status changes/)
+  })
+})
+
+describe("a view's first column follows its own grouping", () => {
+  it("is used only while the card is grouped the way the view is", () => {
+    expect(drawing("projects.overdue", { groupBy: ["client"] }).firstColumn).toBe("Client")
+    expect(drawing("projects.overdue", {}).firstColumn).toBe("Client")
+    expect(drawing("projects.overdue", { groupBy: ["status"] }).firstColumn).toBe(undefined)
+    expect(drawing("projects.overdue", { groupBy: [] }).firstColumn).toBe(undefined)
+    expect(drawing("projects.overdue", { groupBy: ["status"], firstColumn: "Mine" }).firstColumn).toBe("Mine")
+  })
+})
+
+describe("filters a view cannot do without", () => {
+  it("names them, so the chip for one cannot be cleared", () => {
+    expect(viewNeeds("projects.overdue")).toEqual(["overdue"])
+    expect(viewNeeds("clients.noContact")).toEqual([])
+    expect(viewNeeds("gone.view")).toEqual([])
+    expect(viewNeeds(undefined)).toEqual([])
   })
 })

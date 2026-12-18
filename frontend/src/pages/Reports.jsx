@@ -15,6 +15,7 @@ import { FilterBar } from "@/components/reports/FilterBar.jsx"
 import { FILTER_KEYS, offKeys, readReportParams, ReportScope, resetParams, toQuery, writeReportParams } from "@/components/reports/params.js"
 import { usePeople } from "@/components/reports/usePeople.js"
 import { effectiveParams, explicitOf, openReportParams } from "@/components/reports/savedView.js"
+import { configView, isAsOfView, viewNeeds } from "@/components/reports/views.jsx"
 import { ActivityTab } from "@/components/reports/tabs/ActivityTab.jsx"
 import { CalendarTab } from "@/components/reports/tabs/CalendarTab.jsx"
 import { ClientsTab } from "@/components/reports/tabs/ClientsTab.jsx"
@@ -87,9 +88,12 @@ export default function Reports() {
     [searchParams, catalog, tab, change, openReport, closeReport, reset, people.names],
   )
   const viewing = tab === "saved" && Boolean(params.report)
-  const explicit = explicitOf(searchParams)
+  const openView = viewing && openConfig ? configView(openConfig) : undefined
+  const explicit = explicitOf(searchParams, viewNeeds(openView))
+  // An "as of now" report has no range or comparison to pick: the bar says so instead.
+  const asOf = isAsOfView(openView)
   // On an open saved report the bar shows what the report runs with, not the page's defaults.
-  const barParams = viewing && openConfig ? effectiveParams(openConfig, params, explicit) : params
+  const barParams = viewing && openConfig ? { ...effectiveParams(openConfig, params, explicit), asOf } : params
 
   const exportAll = () => {
     for (const entry of registry.current.values()) downloadCsv(`${slug(entry.title)}.csv`, entry.csv())
@@ -147,7 +151,7 @@ export default function Reports() {
           {(tab !== "saved" || viewing) && (
             <FilterBar
               params={barParams} people={people} tab={tab} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset}
-              {...(viewing && { canReset: explicit.any, resetLabel: "Reset to the report’s settings" })}
+              {...(viewing && { canReset: asOf ? explicit.filters.length + explicit.off.length > 0 : explicit.any, resetLabel: "Reset to the report’s settings" })}
             />
           )}
           <Tabs value={tab} onValueChange={(next) => change({ tab: next })}>

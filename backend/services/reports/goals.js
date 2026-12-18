@@ -4,7 +4,8 @@ import { ReportGoal } from '../../models/Report.model.js';
 import { canCreate } from '../clients/access.js';
 import { assertAccess, runQuery } from './engine.js';
 import { getEntry } from './catalog.js';
-import { canManage, canSeeShared, checkConfig, names, resolveSharing, visibleFilter } from './library.js';
+import { canManage, canSeeShared, checkConfig, checkView, names, resolveSharing, visibleFilter } from './library.js';
+import { isAsOf } from './views.js';
 
 const fail = (message, status, code) => Object.assign(new Error(message), { status, ...(code && { code }) });
 const notFound = () => fail('Not found', 404);
@@ -24,6 +25,9 @@ const CONCURRENCY = 4;
  */
 export function checkSingleNumber(user, config, { keepRange = false } = {}) {
   checkConfig(user, config);
+  checkView(config);
+  // "As of now" has no period to measure a target or a change over, so a goal or an alert can't use one.
+  if (isAsOf(config.view)) throw fail('A goal or an alert needs a date range, so it can’t use a report that shows figures as of now.', 422);
   const entry = getEntry(config.dataset);
   if (entry.kind === 'special') throw fail('Pick a measure that gives one number, not a report with several rows.', 422);
   if (config.groupBy?.length) throw fail('A single number can’t be grouped.', 422);

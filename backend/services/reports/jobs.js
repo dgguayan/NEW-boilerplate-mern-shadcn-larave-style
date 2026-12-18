@@ -12,7 +12,7 @@ import { checkSingleNumber } from './goals.js';
 import { canSeeShared, checkConfig, names, unavailableReason, visibleFilter } from './library.js';
 import { getEntry } from './catalog.js';
 import { resolveRange } from './range.js';
-import { ALL_LISTS, viewOf } from './views.js';
+import { ALL_LISTS, META_LISTS, applyView, isAsOf, viewOf } from './views.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const notFound = () => fail('Not found', 404);
@@ -127,7 +127,16 @@ const queryFor = (config, { range, filters, zone }) => ({
 export function cutResult(result, cap) {
   const rows = (result.rows || []).slice(0, cap);
   const out = { ...result, rows, rowsTruncated: rows.length < (result.rows || []).length };
-  for (const list of ALL_LISTS) if (Array.isArray(out[list])) out[list] = out[list].slice(0, cap);
+  const shorter = (list) => {
+    if (list.length <= cap) return list;
+    out.rowsTruncated = true; // a list that was cut says so, like rows
+    return list.slice(0, cap);
+  };
+  for (const list of ALL_LISTS) if (Array.isArray(out[list])) out[list] = shorter(out[list]);
+  if (result.meta && META_LISTS.some((list) => Array.isArray(result.meta[list]))) {
+    out.meta = { ...result.meta };
+    for (const list of META_LISTS) if (Array.isArray(out.meta[list])) out.meta[list] = shorter(out.meta[list]);
+  }
   return out;
 }
 const cut = cutResult;
@@ -156,9 +165,12 @@ export async function computeFor(recipient, schedule, target, now, tick) {
     const query = queryFor(target.doc.config, { zone });
     const out = await runAs(recipient, query, now);
     if (!out.result) return null;
-    const range = resolveRange({ ...(query.range || {}) }, zone, now);
     const view = viewOf(target.doc.config);
-    return { range: { start: range.start, end: range.end, label: range.label }, data: fit((rows) => ({ kind: 'report', name: target.doc.name, chart: target.doc.chart, ...(view && { view }), config: target.doc.config, result: cut(out.result, rows) })) };
+    // An "as of now" report ran with the date the view fixes, not the range in its config (it may have none): it is
+    // stored with no range and says so, so nobody reads "last 90 days" beside figures that are as of today.
+    const asOf = isAsOf(view);
+    const range = asOf ? null : resolveRange({ ...(applyView(query).range || {}) }, zone, now);
+    return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit((rows) => ({ kind: 'report', name: target.doc.name, chart: target.doc.chart, ...(view && { view }), ...(asOf && { asOf: true }), config: target.doc.config, result: cut(out.result, rows) })) };
   }
   const { doc } = target;
   const done = [];
@@ -190,7 +202,7 @@ export async function computeFor(recipient, schedule, target, now, tick) {
     kind: 'dashboard',
     name: doc.name,
     widgets: done.map((w) => (!w.result ? w : {
-      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), config: w.entry.config, result: cut(w.result, Math.min(rows, each)),
+      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), ...(isAsOf(viewOf(w.entry.config)) && { asOf: true }), config: w.entry.config, result: cut(w.result, Math.min(rows, each)),
     })),
   });
   return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit(shape) };

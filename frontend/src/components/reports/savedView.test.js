@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 
-import { effectiveParams, explicitOf, filterChips, openReportParams, runBodyOf, viewSummary } from "./savedView.js"
-import { offKeys, rangeLabel, readReportParams, resetParams, writeReportParams } from "./params.js"
+import { cardQueryOf, effectiveParams, explicitOf, filterChips, openReportParams, runArgsOf, runBodyOf, viewSummary } from "./savedView.js"
+import { viewNeeds } from "./views.jsx"
+import { cardBody, offKeys, rangeLabel, readReportParams, resetParams, writeReportParams } from "./params.js"
 
 const ID = "64b7f0c2a1b2c3d4e5f60718"
 const config = { dataset: "deals", measure: "count", range: { preset: "last7" }, compare: "previous", filters: { stage: "open", owner: "u1" } }
@@ -159,5 +160,63 @@ describe("the address while a saved report is open", () => {
   })
   it("opens a report with none of an earlier tab's range, comparison or filters", () => {
     expect(openReportParams(ID).toString()).toBe(`tab=saved&report=${ID}`)
+  })
+})
+
+describe("what an open report sends when a saved filter is cleared", () => {
+  const saved = { dataset: "clients", measure: "count", groupBy: ["status"], range: { preset: "last90" }, filters: { tier: "standard", owner: "u1" } }
+  // The card's request body and the call to the server, built the way the open report does.
+  const sent = (text, cfg = saved) => {
+    const { params, explicit } = view(text)
+    const run = runBodyOf(cfg, params, explicit)
+    const base = { range: run.range, ...(run.compare && { compare: run.compare }), filters: Object.fromEntries(explicit.filters.map((key) => [key, params[key]])), zone: "UTC" }
+    const body = cardBody({ query: cardQueryOf(cfg, run), base })
+    return { body, key: JSON.stringify(body), call: runArgsOf(run, body) }
+  }
+
+  it("leaves a cleared filter out of the request, and asks the server to drop it", () => {
+    const own = sent(`tab=saved&report=${ID}`)
+    const cleared = sent(`tab=saved&report=${ID}&off=tier`)
+    expect(own.call.filters).toEqual({ tier: "standard", owner: "u1" })
+    expect(cleared.call.filters).toEqual({ owner: "u1" })
+    expect(cleared.call.omit).toEqual(["tier"])
+    expect(own.call.omit).toBeUndefined()
+  })
+
+  it("changes the request, so the report is asked again", () => {
+    expect(sent(`tab=saved&report=${ID}&off=tier`).key).not.toBe(sent(`tab=saved&report=${ID}`).key)
+    expect(sent(`tab=saved&report=${ID}&off=owner`).key).not.toBe(sent(`tab=saved&report=${ID}`).key)
+  })
+
+  it("does the same for “All owners” in the bar, which switches the saved owner off", () => {
+    const all = sent(`tab=saved&report=${ID}&off=owner`)
+    expect(all.call.filters).toEqual({ tier: "standard" })
+    expect(all.call.omit).toEqual(["owner"])
+  })
+
+  it("keeps a reader's own value for a filter it also saved", () => {
+    const own = sent(`tab=saved&report=${ID}&off=owner&owner=u2`)
+    expect(own.call.filters).toEqual({ tier: "standard", owner: "u2" })
+    expect(own.call.omit).toBeUndefined()
+  })
+
+  it("covers a filter that has no field in the bar: the threshold of “No recent contact” and “Overdue projects”", () => {
+    const noContact = { dataset: "clientHealth", measure: "value", range: { preset: "last90" }, filters: { noContactDays: 14 }, view: "clients.noContact" }
+    expect(sent(`tab=saved&report=${ID}`, noContact).call.filters).toEqual({ noContactDays: 14 })
+    const cleared = sent(`tab=saved&report=${ID}&off=noContactDays`, noContact)
+    expect(cleared.call.filters).toEqual({})
+    expect(cleared.call.omit).toEqual(["noContactDays"])
+    const overdue = { dataset: "projects", measure: "count", groupBy: ["client"], range: { preset: "today" }, filters: { overdue: true }, view: "projects.overdue" }
+    expect(sent(`tab=saved&report=${ID}`, overdue).call.filters).toEqual({ overdue: true })
+    expect(sent(`tab=saved&report=${ID}&off=overdue`, overdue).call.filters).toEqual({})
+  })
+
+  it("never lets a filter a view needs be switched off", () => {
+    const overdue = { dataset: "projects", measure: "count", groupBy: ["client"], filters: { overdue: true }, view: "projects.overdue" }
+    const { params, explicit } = view(`tab=saved&report=${ID}&off=overdue,x`)
+    const needing = explicitOf(url(`tab=saved&report=${ID}&off=overdue,x`), viewNeeds("projects.overdue"))
+    expect(needing.off).toEqual(["x"])
+    expect(runBodyOf(overdue, params, needing).filters).toEqual({ overdue: true })
+    expect(runBodyOf(overdue, params, explicit).filters).toEqual({})
   })
 })

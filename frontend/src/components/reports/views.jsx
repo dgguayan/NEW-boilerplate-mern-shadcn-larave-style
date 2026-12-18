@@ -12,6 +12,8 @@
 //   asOf         true for a view that shows figures as of now: the server supplies the hidden date, and there is no range
 //   kind         "chart" (default) or "list": a list is a table of records (columns, rowKey, emptyText)
 //   title, description, chart, allowTypes, goodWhen, firstColumn   as on a ReportCard
+//   groupBy      the grouping `firstColumn` names: the column is labelled so only while the card is grouped that way
+//   needs        saved filters the view is about ("overdue" for overdue projects): their chip on an open report can't be cleared
 //   rowsOf(result)  lifts a list out of the result into rows (lost reasons, weekdays, top clients)
 //   series       the lines or bars to draw from the rows; valueKey and unit say which number and how to write it
 //   columns      for a list: `{ header, align?, cell(row, { currency, meta }), csv(row, { currency, meta }) }`
@@ -178,7 +180,7 @@ export const VIEWS = {
   "projects.overdue": {
     dataset: "projects", asOf: true,
     title: "Overdue projects", description: "Past their due date and not finished, by client.",
-    chart: "table", allowTypes: ["bar", "donut"], goodWhen: "down", firstColumn: "Client",
+    chart: "table", allowTypes: ["bar", "donut"], goodWhen: "down", firstColumn: "Client", groupBy: ["client"], needs: ["overdue"],
   },
 }
 
@@ -191,6 +193,9 @@ export const viewFor = (key, dataset) => {
   return view && (!dataset || view.dataset === dataset) ? view : null
 }
 
+/** The saved filters a view cannot be drawn without (their chip is shown but not clearable). */
+export const viewNeeds = (key) => viewDef(key)?.needs || []
+
 export const isListView = (key) => viewDef(key)?.kind === "list"
 export const isAsOfView = (key) => Boolean(viewDef(key)?.asOf)
 
@@ -200,6 +205,9 @@ export function drawing(key, props = {}) {
   const view = viewDef(key)
   const out = {}
   for (const name of DRAWN) out[name] = props[name] !== undefined ? props[name] : view?.[name]
+  // The view's first column names its own grouping: grouped another way (in the builder), it would mislabel the column.
+  const grouped = props.groupBy
+  if (props.firstColumn === undefined && view?.groupBy && grouped && view.groupBy.join() !== grouped.join()) out.firstColumn = undefined
   return { ...out, special: props.special !== undefined ? props.special : view?.special ? view.dataset : undefined }
 }
 

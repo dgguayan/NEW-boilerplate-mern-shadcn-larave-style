@@ -41,7 +41,9 @@ const fitsView = (q, helpers) => (viewFits(q) ? q : helpers.message('That view d
 export const querySchema = Joi.object({ ...queryKeys, zone: zone.default('UTC') }).custom(noReserved(true)).custom(fitsView);
 
 // A saved report's config: the query without a zone (the viewer's zone applies), and no snapshot exception.
-export const configSchema = Joi.object(queryKeys).custom(noReserved(false)).custom(fitsView);
+// A view is checked against the report it belongs to by the service that stores the config, which also lets a view the
+// report already stored through even when it has since been removed.
+export const configSchema = Joi.object(queryKeys).custom(noReserved(false));
 
 // GET /reports/overview: the Reports URL params, flat.
 export const overviewSchema = Joi.object({
