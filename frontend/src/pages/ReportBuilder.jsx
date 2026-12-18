@@ -11,7 +11,7 @@ import { ErrorNotice } from "@/components/clients/shared.jsx"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
-  CHART_LABELS, INTERVAL_OPTIONS, cardChart, changeDraft, chartOptions, configToDraft, datasetGroups, dateFieldLabel, dateFieldOptions, describeFilter, dimensionOptions, emptyDraft, entryOf,
+  CHART_LABELS, INTERVAL_OPTIONS, cardChart, changeDraft, chartOptions, configToDraft, datasetGroups, dateFieldLabel, dateFieldOptions, describeFilter, describeFilterParts, dimensionOptions, emptyDraft, entryOf,
   filterOptions, hintFor, isMoneyDraft, measureOptions, queryOf, sameDraft, settleDelay,
 } from "@/components/reports/builder.js"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "@/components/reports/messages.js"
@@ -203,7 +203,7 @@ function Builder({ id }) {
       return (
         <Select key={f.key} id={id} label={f.label} value={value ? String(value) : ""} onChange={(next) => setFilter(f.key, next)}>
           <option value="">Any</option>
-          {value && !options.some((o) => o.value === String(value)) && <option value={String(value)}>{describeFilter(entry, f.key, value, names).split(": ")[1]}</option>}
+          {value && !options.some((o) => o.value === String(value)) && <option value={String(value)}>{describeFilterParts(entry, f.key, value, names).value}</option>}
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </Select>
       )
@@ -297,7 +297,7 @@ function Builder({ id }) {
                 {carried.map(([key, value]) => (
                   <li key={key} className="flex items-center gap-1 rounded-full border bg-muted/50 py-0.5 pr-1 pl-2.5 text-xs">
                     {describeFilter(entry, key, value, names)}
-                    <Button variant="ghost" size="icon-sm" className="size-5" aria-label={`Remove the ${describeFilter(entry, key, value, names).split(":")[0]} filter`} onClick={() => change({ filters: Object.fromEntries(Object.entries(draft.filters).filter(([k]) => k !== key)) })}><X aria-hidden="true" /></Button>
+                    <Button variant="ghost" size="icon-sm" className="size-5" aria-label={`Remove the ${describeFilterParts(entry, key, value, names).label} filter`} onClick={() => change({ filters: Object.fromEntries(Object.entries(draft.filters).filter(([k]) => k !== key)) })}><X aria-hidden="true" /></Button>
                   </li>
                 ))}
               </ul>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Link } from "react-router-dom"
-import { ArrowLeft, SquarePen } from "lucide-react"
+import { ArrowLeft, SquarePen, X } from "lucide-react"
 
 import { errorMessage, getSaved, listNotes, runSaved, wasCancelled } from "@/api/reports.api"
 import { ErrorNotice } from "@/components/clients/shared.jsx"
@@ -13,7 +13,9 @@ import { VISIBILITY_LABELS } from "./messages.js"
 import { NotesPanel } from "./NotesPanel.jsx"
 import { ReportScope, useReportScope } from "./params.js"
 import { ReportCard } from "./ReportCard.jsx"
-import { effectiveParams, explicitOf, runBodyOf, viewSummary } from "./savedView.js"
+import { effectiveParams, explicitOf, filterChips, runBodyOf, viewSummary } from "./savedView.js"
+import { entryOf } from "./builder.js"
+import { offKeys } from "./params.js"
 
 /** A page-state for a report that is not there: the usual not-found message with the way back. */
 export function ReportNotFound({ to = "/reports?tab=saved" }) {
@@ -58,13 +60,17 @@ export function OpenReport({ id }) {
   const explicit = useMemo(() => explicitOf(searchParams), [searchParams])
   const shown = useMemo(() => (report ? effectiveParams(report.config, scope.params, explicit) : null), [report, scope.params, explicit])
   const run = useMemo(() => (report ? runBodyOf(report.config, scope.params, explicit) : null), [report, scope.params, explicit])
+  // The saved filters in effect that the bar has no field for, each one clearable.
+  const entry = useMemo(() => (report ? entryOf(scope.catalog, report.config.dataset) : null), [report, scope.catalog])
+  const chips = useMemo(() => (shown ? filterChips(shown.extra, entry, {}) : []), [shown, entry])
+  const clearChip = (key) => scope.setParams({ off: [...offKeys(scope.params.off), key].join(",") })
   const cardScope = useMemo(
-    () => run && ({ ...scope, params: shown, base: { range: run.range, ...(run.compare && { compare: run.compare }), filters: Object.fromEntries(explicit.filters.map((key) => [key, scope.params[key]])), zone: scope.zone } }),
+    () => run && ({ ...scope, params: { ...shown, extraText: chips.map((c) => `${c.label}: ${c.value}`) }, base: { range: run.range, ...(run.compare && { compare: run.compare }), filters: Object.fromEntries(explicit.filters.map((key) => [key, scope.params[key]])), zone: scope.zone } }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scope, run, shown, explicit],
+    [scope, run, shown, explicit, chips],
   )
   // Takes the zone and the figures from what is in effect, so a card and its export always agree.
-  const runner = useCallback((body, options) => runSaved(id, { range: run.range, compare: run.compare, filters: body.filters, zone: body.zone }, options), [id, run])
+  const runner = useCallback((body, options) => runSaved(id, { range: run.range, compare: run.compare, filters: body.filters, ...(run.omit && { omit: run.omit }), zone: body.zone }, options), [id, run])
   const query = useMemo(() => report && ({
     dataset: report.config.dataset, measure: report.config.measure, groupBy: report.config.groupBy, dateField: report.config.dateField, interval: report.config.interval,
     limit: report.config.limit, sort: report.config.sort, filters: report.config.filters,
@@ -92,6 +98,16 @@ export function OpenReport({ id }) {
               <Badge variant="outline">{VISIBILITY_LABELS[report.visibility]}</Badge>
             </div>
             <p className="text-xs text-muted-foreground">{report.mine ? "Saved by you" : `Saved by ${report.ownerName || "a former account"}`}. {viewSummary(shown, explicit)}</p>
+            {chips.length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Filters this report is saved with">
+                {chips.map((chip) => (
+                  <li key={chip.key} className="flex items-center gap-1 rounded-full border bg-muted/50 py-0.5 pr-1 pl-2.5 text-xs">
+                    {chip.label}: {chip.value}
+                    <Button variant="ghost" size="icon-sm" className="size-5" aria-label={`Clear the ${chip.label} filter`} onClick={() => clearChip(chip.key)}><X aria-hidden="true" /></Button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
           <ReportScope.Provider value={cardScope}>
           <ReportCard

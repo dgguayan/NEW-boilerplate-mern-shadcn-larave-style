@@ -84,6 +84,8 @@ export const runSchema = Joi.object({
   // `null` runs the report without the comparison it was saved with.
   compare: Joi.string().valid('previous', 'year').allow(null),
   filters: filterMap,
+  // Saved filters the reader switched off for this run (the saved report itself is not changed).
+  omit: Joi.array().items(Joi.string().pattern(/^[A-Za-z][A-Za-z0-9]{0,29}$/)).max(20),
   zone: zone.default('UTC'),
 }).custom((q, helpers) => (Object.keys(q.filters || {}).some((k) => k.startsWith('_')) ? helpers.message('Fields starting with an underscore are reserved.') : q));
 

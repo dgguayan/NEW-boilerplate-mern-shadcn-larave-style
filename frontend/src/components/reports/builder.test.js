@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
-  appendWidget, cardConfig, dateFieldLabel, describeFilter, filterOptions, noteDay, pinChoices, settleDelay, unknownName, cardSaveBlock, changeDraft, chartOptions, configToDraft, datasetGroups, emptyDraft, hintFor, isMoneyDraft,
+  appendWidget, cardConfig, dateFieldLabel, describeFilter, describeFilterParts, filterOptions, noteDay, pinChoices, settleDelay, unknownName, cardSaveBlock, changeDraft, chartOptions, configToDraft, datasetGroups, emptyDraft, hintFor, isMoneyDraft,
   placeNotes, queryOf, sameDraft, visibilityNote, widgetsForSave,
 } from "./builder.js"
 
@@ -120,6 +120,10 @@ describe("describeFilter", () => {
     expect(describeFilter(entry, "client", "6b24ed680aba027a53db2e90", names)).toBe("Client: Unknown client")
     expect(describeFilter(entry, "owner", "6b24ed680aba027a53db2e90", names)).toBe("Owner: Unknown owner")
     expect(unknownName("Assignee")).toBe("Unknown assignee")
+  })
+  it("keeps a label that contains a colon whole", () => {
+    const odd = { filters: [{ key: "x", label: "Re: plan", kind: "flag" }] }
+    expect(describeFilterParts(odd, "x", true, {})).toEqual({ label: "Re: plan", value: "Yes" })
   })
   it("tidies a key the entry does not list", () => {
     expect(describeFilter(entry, "noContactDays", 30, names)).toBe("No contact days: 30")

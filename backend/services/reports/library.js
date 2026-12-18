@@ -189,9 +189,9 @@ export async function setFavorite(user, id, favorite) {
 }
 
 /** Run as the viewer. No access gives `{ unavailable, reason }` with no figures, so dashboards can show a placeholder. */
-export async function runSaved(user, id, { range, compare, filters, zone } = {}) {
+export async function runSaved(user, id, { range, compare, filters, omit = [], zone } = {}) {
   const item = await loadSaved(user, id);
-  const query = { ...item.config, ...(range && { range }), ...(compare !== undefined && { compare: compare || undefined }), filters: { ...item.config.filters, ...filters }, zone: zone || 'UTC' };
+  const query = { ...item.config, ...(range && { range }), ...(compare !== undefined && { compare: compare || undefined }), filters: { ...Object.fromEntries(Object.entries(item.config.filters || {}).filter(([key]) => !omit.includes(key))), ...filters }, zone: zone || 'UTC' };
   const reason = unavailableReason(user, query);
   if (reason) return { unavailable: true, reason };
   try {

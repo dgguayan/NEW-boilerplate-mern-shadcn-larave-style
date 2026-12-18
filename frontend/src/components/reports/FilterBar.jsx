@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react"
 import { RotateCcw } from "lucide-react"
 
-import { listClients, listMembers } from "@/api/clients.api"
-import { readTeamDirectory } from "@/api/teams.api"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -40,20 +38,10 @@ function Pick({ label, value, options, all, onChange, disabled, className = "w-3
 }
 
 /** Range, comparison and filters for the whole page. The values live in the address bar; `onChange(patch)` writes them. */
-export function FilterBar({ params, tab, zone, seesMoney, onChange, onReset, canReset, resetLabel = "Reset" }) {
-  const [members, setMembers] = useState([])
-  const [clients, setClients] = useState([])
-  const [teams, setTeams] = useState([])
+export function FilterBar({ params, tab, zone, seesMoney, onChange, onReset, canReset, resetLabel = "Reset", people }) {
+  const { members, clients, teams } = people
   const [tag, setTag] = useState(params.tag)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    // Pickers are a convenience: a list that fails to load leaves the filter on "All".
-    listMembers().then((res) => setMembers(res.data.data.members)).catch(() => {})
-    listClients({}, controller.signal).then((res) => setClients(res.data.data.items)).catch(() => {})
-    readTeamDirectory(false, controller.signal).then((data) => setTeams(data.items)).catch(() => {})
-    return () => controller.abort()
-  }, [])
   useEffect(() => setTag(params.tag), [params.tag])
 
   const used = FILTERS_BY_TAB[tab] || []

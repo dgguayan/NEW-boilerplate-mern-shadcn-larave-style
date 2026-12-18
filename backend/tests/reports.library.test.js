@@ -187,6 +187,25 @@ test('a saved comparison runs unless the reader sends another, or null for none'
   assert.ok((await call('Bob', 'POST', `/reports/saved/${plain.id}/run`, { compare: 'previous' })).previousTotals);
 });
 
+test('a reader can switch off a saved filter for one run, and the saved report is unchanged', async () => {
+  const item = await save('Alice', { name: 'Leads only', visibility: 'tenant', config: { ...CLIENTS, filters: { status: 'lead', tier: 'standard' } } });
+  const narrowed = await call('Bob', 'POST', `/reports/saved/${item.id}/run`, {});
+  const none = await call('Bob', 'POST', `/reports/saved/${item.id}/run`, { omit: ['status', 'tier'] });
+  assert.ok(none.totals.value > narrowed.totals.value, 'dropping the saved filters widens the run');
+  const replaced = await call('Bob', 'POST', `/reports/saved/${item.id}/run`, { omit: ['status'], filters: { status: 'lead' } });
+  assert.ok(replaced.totals.value <= none.totals.value);
+  await call('Bob', 'POST', `/reports/saved/${item.id}/run`, { omit: ['_asOf'] }, 422);
+  assert.deepEqual((await call('Bob', 'GET', `/reports/saved/${item.id}`)).config.filters, { status: 'lead', tier: 'standard' });
+});
+
+test('a special report runs with a compare override, or none', async () => {
+  const item = await save('Alice', { name: 'Lifecycle', visibility: 'tenant', config: { dataset: 'clientLifecycle', measure: 'count', range: { preset: 'last90' } } });
+  for (const body of [{}, { compare: 'previous' }, { compare: null }]) {
+    const run = await call('Bob', 'POST', `/reports/saved/${item.id}/run`, body);
+    assert.ok(!run.unavailable, JSON.stringify(body));
+  }
+});
+
 test('only the owner or an administrator can change or delete a report', async () => {
   const item = await save('Alice', { name: 'Alice’s', visibility: 'tenant' });
   await call('Bob', 'PATCH', `/reports/saved/${item.id}`, { name: 'Hacked' }, 403);

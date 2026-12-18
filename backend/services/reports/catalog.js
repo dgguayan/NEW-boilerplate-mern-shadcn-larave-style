@@ -38,7 +38,7 @@ const PICKABLE = ['User', 'Client', 'Team'];
  * person cannot sensibly pick (a reference to a document or folder) is left out, and so is anything the engine would not apply.
  * `moneyOnly` marks a currency filter that only narrows a money measure.
  */
-export function filtersOf(entry) {
+export function filtersOf(entry, canSeeMoney = false) {
   const out = [];
   for (const key of entry.filters || []) {
     const dim = entry.dimensions?.[key];
@@ -54,6 +54,7 @@ export function filtersOf(entry) {
     if (!filter || (filter.kind === 'enum' && !filter.options.length)) continue;
     // Outside the engine's dimensions, currency only applies to a money measure.
     if (key === 'currency' && !dim && entry.kind !== 'special') filter.moneyOnly = true;
+    if (filter.moneyOnly && !canSeeMoney) continue;
     out.push({ key, ...filter });
   }
   return out;
@@ -76,7 +77,7 @@ export function catalogFor(user) {
     defaultDateField: entry.defaultDateField || entry.dateFields?.[0] || null,
     dimensions: dims(entry),
     measures: measures(entry, user),
-    filters: filtersOf(entry),
+    filters: filtersOf(entry, seesMoney(user)),
   }));
 }
 

@@ -243,14 +243,20 @@ export function placeNotes(notes, rows, interval) {
 /** "Unknown client": what a record that is not in the loaded list is called. Never its id. */
 export const unknownName = (label) => `Unknown ${String(label).toLowerCase()}`
 
-/** "Stage: Won" for a filter on an entry: the catalog's labels, and a neutral name for a person, client or team that is not in the loaded lists. */
-export function describeFilter(entry, key, value, names = {}) {
+/** `{ label, value }` of a filter on an entry: the catalog's words, and a neutral name for a person, client or team that is not in the loaded lists. */
+export function describeFilterParts(entry, key, value, names = {}) {
   const filter = (entry?.filters || []).find((f) => f.key === key)
   const label = filter?.label || titleCase(key.replace(/([A-Z])/g, " $1").toLowerCase())
   let shown = String(value)
-  if (filter?.kind === "enum") shown = filter.options.find((o) => o.value === value)?.label || shown
+  if (filter?.kind === "enum") shown = filter.options.find((o) => o.value === String(value))?.label || shown
   else if (filter?.kind === "reference") shown = names[filter.ref]?.get(String(value)) || unknownName(label)
   else if (filter?.kind === "flag" || value === true) shown = value === true || value === "true" ? "Yes" : "No"
+  return { label, value: shown }
+}
+
+/** "Stage: Won" for a filter on an entry. */
+export function describeFilter(entry, key, value, names = {}) {
+  const { label, value: shown } = describeFilterParts(entry, key, value, names)
   return `${label}: ${shown}`
 }
 

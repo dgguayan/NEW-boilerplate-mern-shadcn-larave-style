@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { cardBody, readReportParams, resetParams, toOverviewParams, toQuery, writeReportParams } from "./params.js"
+import { cardBody, filtersLabel, readReportParams, resetParams, toOverviewParams, toQuery, writeReportParams } from "./params.js"
 
 describe("readReportParams", () => {
   it("falls back to the defaults", () => {
@@ -82,5 +82,19 @@ describe("the open saved report", () => {
   })
   it("lets the saved tab use every filter", () => {
     expect(toQuery(readReportParams(new URLSearchParams("tab=saved&owner=u1&currency=eur")), "UTC", "saved").filters).toEqual({ owner: "u1", currency: "EUR" })
+  })
+})
+
+describe("filtersLabel", () => {
+  const names = { owner: new Map([["u1", "Maria Santos"]]), client: new Map(), team: new Map() }
+  it("uses labels and names, never keys or ids", () => {
+    expect(filtersLabel({ tab: "pipeline", owner: "u1", client: "c9", currency: "USD", names })).toBe("Owner: Maria Santos; Client: Unknown client; Currency: USD")
+  })
+  it("lists only what the tab applies", () => {
+    expect(filtersLabel({ tab: "teams", owner: "u1", team: "t1", tag: "vip", names })).toBe("Team: Unknown team")
+    expect(filtersLabel({ tab: "messaging", owner: "u1", names })).toBe("None")
+  })
+  it("adds a saved report's other filters, already worded", () => {
+    expect(filtersLabel({ tab: "saved", owner: "", tag: "none", extraText: ["Stage: Open"], names })).toBe("Tag: none; Stage: Open")
   })
 })

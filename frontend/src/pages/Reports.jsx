@@ -12,7 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { downloadCsv } from "@/lib/csv.js"
 import { FilterBar } from "@/components/reports/FilterBar.jsx"
-import { readReportParams, ReportScope, resetParams, toQuery, writeReportParams } from "@/components/reports/params.js"
+import { FILTER_KEYS, offKeys, readReportParams, ReportScope, resetParams, toQuery, writeReportParams } from "@/components/reports/params.js"
+import { usePeople } from "@/components/reports/usePeople.js"
 import { effectiveParams, explicitOf, openReportParams } from "@/components/reports/savedView.js"
 import { ActivityTab } from "@/components/reports/tabs/ActivityTab.jsx"
 import { CalendarTab } from "@/components/reports/tabs/CalendarTab.jsx"
@@ -49,7 +50,10 @@ export default function Reports() {
   const [version, setVersion] = useState(0)
   const [exports, setExports] = useState([])
   // The settings of the saved report that is open, so the filter bar can show them.
-  const [openConfig, setOpenConfig] = useState(null)
+  const [openConfig, setOpenConfigState] = useState(null)
+  const openConfigRef = useRef(null)
+  const setOpenConfig = useCallback((config) => { openConfigRef.current = config; setOpenConfigState(config) }, [])
+  const people = usePeople()
   const registry = useRef(new Map())
 
   useEffect(() => {
@@ -65,16 +69,22 @@ export default function Reports() {
   const tabs = catalog ? [...catalog.tabs.filter((key) => key !== "saved"), "saved"] : []
   // A tab this viewer cannot see (a link from someone with more access) falls back to the overview.
   const tab = tabs.includes(params.tab) ? params.tab : "overview"
-  const change = useCallback((patch) => setSearchParams((current) => writeReportParams(current, patch), { replace: true }), [setSearchParams])
+  // On an open saved report, choosing "All ..." for a filter the report saved switches that saved filter off (`off=...`) instead of just clearing it.
+  const change = useCallback((patch) => setSearchParams((current) => {
+    const saved = openConfigRef.current?.filters || {}
+    const cleared = Object.keys(patch).filter((key) => FILTER_KEYS.includes(key) && !patch[key] && key in saved)
+    const off = cleared.length ? { off: [...new Set([...offKeys(current.get("off")), ...cleared])].join(",") } : {}
+    return writeReportParams(current, { ...patch, ...off })
+  }, { replace: true }), [setSearchParams])
   const reset = useCallback(() => setSearchParams((current) => resetParams(current), { replace: true }), [setSearchParams])
 
   // A report opens from the list on its own settings; leaving it drops whatever was chosen for it.
   const openReport = useCallback((id) => setSearchParams(openReportParams(id)), [setSearchParams])
   const closeReport = useCallback(() => setSearchParams(new URLSearchParams({ tab: "saved" })), [setSearchParams])
   const scope = useMemo(
-    () => ({ params: { ...params, tab }, base: toQuery(params, ZONE, tab), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change, openReport, closeReport, reset, setOpenConfig }),
+    () => ({ params: { ...params, tab, names: people.names }, catalog, base: toQuery(params, ZONE, tab), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change, openReport, closeReport, reset, setOpenConfig }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [searchParams, catalog, tab, change, openReport, closeReport, reset],
+    [searchParams, catalog, tab, change, openReport, closeReport, reset, people.names],
   )
   const viewing = tab === "saved" && Boolean(params.report)
   const explicit = explicitOf(searchParams)
@@ -136,7 +146,7 @@ export default function Reports() {
         <ReportScope.Provider value={scope}>
           {(tab !== "saved" || viewing) && (
             <FilterBar
-              params={barParams} tab={tab} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset}
+              params={barParams} people={people} tab={tab} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset}
               {...(viewing && { canReset: explicit.any, resetLabel: "Reset to the report’s settings" })}
             />
           )}

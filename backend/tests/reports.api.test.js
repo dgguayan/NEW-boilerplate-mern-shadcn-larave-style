@@ -145,6 +145,11 @@ test('the catalog lists each entry’s filters, only ones the engine applies, an
   }
   const bob = await call('Bob', 'GET', '/reports/catalog');
   assert.ok(bob.datasets.every((d) => d.filters.every((f) => f.key !== 'currency')), 'no money-only filters for role user');
+  // The rule lives in filtersOf itself, so an entry that is not marked money still loses its money-only filter.
+  const { filtersOf } = await import('../services/reports/catalog.js');
+  const plain = { kind: 'dataset', filters: ['currency'], dimensions: {}, measures: { total: { label: 'T', money: true } }, filterMeta: {} };
+  assert.deepEqual(filtersOf(plain, false), []);
+  assert.deepEqual(filtersOf(plain, true).map((f) => f.key), ['currency']);
 });
 
 test('role user querying money gets 403 with the money message; others get through', async () => {

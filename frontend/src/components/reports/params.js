@@ -30,6 +30,8 @@ export const FILTER_KEYS = ["owner", "team", "client", "tag", "currency"]
 export const DEFAULTS = { tab: "overview", range: "last90" }
 
 // Which filters a tab can use. The server ignores a filter a report has no use for; the bar says so.
+const FILTER_LABELS = { owner: "Owner", team: "Team", client: "Client", tag: "Tag", currency: "Currency" }
+
 export const FILTERS_BY_TAB = {
   overview: ["currency"],
   revenue: ["client", "currency"],
@@ -63,10 +65,15 @@ export function readReportParams(searchParams) {
     compare: COMPARES.some((c) => c.value === compare) ? compare : "",
     // The saved report that is open on the Saved tab.
     report: REPORT_ID.test(text(searchParams, "report")) ? text(searchParams, "report") : "",
+    // Saved filters the reader switched off on the open report: `off=owner,stage`.
+    off: offKeys(text(searchParams, "off")).join(","),
   }
   for (const key of FILTER_KEYS) params[key] = key === "currency" ? text(searchParams, key).toUpperCase() : text(searchParams, key)
   return params
 }
+
+/** The filter names in an `off` value; anything that is not a plain name is ignored. */
+export const offKeys = (value) => [...new Set(String(value ?? "").split(",").map((k) => k.trim()).filter((k) => /^[A-Za-z][A-Za-z0-9]{0,29}$/.test(k)))]
 
 /** A new set of params with `patch` applied. Defaults and empty values are left out. */
 export function writeReportParams(searchParams, patch) {
@@ -78,13 +85,16 @@ export function writeReportParams(searchParams, patch) {
   }
   // An open saved report belongs to the Saved tab.
   if (merged.tab !== "saved") merged.report = ""
+  if (!merged.report) merged.off = ""
+  // A filter the reader sets again is no longer switched off.
+  if (merged.off) merged.off = offKeys(merged.off).filter((key) => !(patch[key] && FILTER_KEYS.includes(key))).join(",")
   // A saved report that is open runs with its own settings until the reader chooses: the default range and "no comparison"
   // are choices there, so they stay in the address (as `range=last90` and `compare=none`).
   const open = merged.tab === "saved" && Boolean(merged.report)
   const keepRange = open && (patch.range !== undefined ? Boolean(patch.range) : searchParams.has("range"))
   const keepNone = open && (patch.compare !== undefined ? patch.compare === "" : searchParams.get("compare") === "none")
   const next = new URLSearchParams()
-  for (const key of ["tab", "report", "range", "from", "to", "compare", ...FILTER_KEYS]) {
+  for (const key of ["tab", "report", "range", "from", "to", "compare", ...FILTER_KEYS, "off"]) {
     const value = merged[key]
     if (key === "compare" && !value && keepNone) {
       next.set(key, "none")
@@ -126,7 +136,15 @@ export function rangeLabel(params) {
 }
 
 /** The filters that are set, as text for a CSV header. */
-export const filtersLabel = (params) => [...FILTER_KEYS.filter((k) => params[k]).map((k) => `${k}: ${params[k]}`), ...Object.entries(params.extra || {}).map(([k, v]) => `${k}: ${v}`)].join("; ") || "None"
+export function filtersLabel(params) {
+  const used = params.tab ? FILTERS_BY_TAB[params.tab] || [] : FILTER_KEYS
+  const lines = FILTER_KEYS.filter((k) => params[k] && used.includes(k)).map((k) => {
+    const label = FILTER_LABELS[k]
+    if (k === "owner" || k === "team" || k === "client") return `${label}: ${params.names?.[k]?.get(params[k]) || `Unknown ${label.toLowerCase()}`}`
+    return `${label}: ${params[k]}`
+  })
+  return [...lines, ...(params.extraText || [])].join("; ") || "None"
+}
 
 /** What every card and tab on the Reports page shares: the params, the query base, the time zone and the export list. */
 export const ReportScope = createContext(null)
