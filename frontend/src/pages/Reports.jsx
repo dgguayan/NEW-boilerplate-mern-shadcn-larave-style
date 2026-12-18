@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { downloadCsv } from "@/lib/csv.js"
 import { filtersForTab, printLine, usedBy } from "@/components/reports/applied.js"
 import { FilterBar } from "@/components/reports/FilterBar.jsx"
-import { FILTER_KEYS, offKeys, readReportParams, ReportScope, resetParams, toQuery, writeReportParams } from "@/components/reports/params.js"
+import { FILTER_KEYS, offKeys, readReportParams, ReportScope, resetParams, tabNotice, toQuery, writeReportParams } from "@/components/reports/params.js"
 import { usePeople } from "@/components/reports/usePeople.js"
 import { effectiveParams, explicitOf, openReportParams } from "@/components/reports/savedView.js"
 import { configView, isAsOfView, viewNeeds } from "@/components/reports/views.jsx"
@@ -71,7 +71,8 @@ export default function Reports() {
   const params = readReportParams(searchParams)
   // Saved reports are for everyone: the catalog lists the tabs that depend on a role, this one does not.
   const tabs = catalog ? [...catalog.tabs.filter((key) => key !== "saved" && key !== "dashboards"), "saved", "dashboards"] : []
-  // A tab this viewer cannot see (a link from someone with more access) falls back to the overview.
+  // A tab this viewer cannot see (a link from someone with more access) falls back to the overview, and says so.
+  const notice = catalog ? tabNotice(searchParams, tabs) : ""
   const tab = tabs.includes(params.tab) ? params.tab : "overview"
   // On an open saved report, choosing "All ..." for a filter the report saved switches that saved filter off (`off=...`) instead of just clearing it.
   const change = useCallback((patch) => setSearchParams((current) => {
@@ -80,6 +81,8 @@ export default function Reports() {
     const off = cleared.length ? { off: [...new Set([...offKeys(current.get("off")), ...cleared])].join(",") } : {}
     return writeReportParams(current, { ...patch, ...off })
   }, { replace: true }), [setSearchParams])
+  // A tab is a place to come back to: it goes into the history, unlike a filter or a word being typed.
+  const changeTab = useCallback((next) => setSearchParams((current) => writeReportParams(current, { tab: next })), [setSearchParams])
   const reset = useCallback(() => setSearchParams((current) => resetParams(current), { replace: true }), [setSearchParams])
 
   // A report opens from the list on its own settings; leaving it drops whatever was chosen for it.
@@ -156,6 +159,7 @@ export default function Reports() {
       )}
       {catalog && (
         <ReportScope.Provider value={scope}>
+          {notice && <p role="status" className="mb-3 text-sm text-muted-foreground">{notice}</p>}
           {((tab !== "saved" && tab !== "dashboards") || viewing) && (
             <FilterBar
               params={barParams} people={people} used={used} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset}
@@ -163,7 +167,7 @@ export default function Reports() {
             />
           )}
           {tab !== "saved" && tab !== "dashboards" && <p className="mb-3 hidden text-sm print:block">{printLine(scope.params, { seesMoney: catalog.seesMoney })}</p>}
-          <Tabs value={tab} onValueChange={(next) => change({ tab: next })}>
+          <Tabs value={tab} onValueChange={changeTab}>
             <div className="no-scrollbar overflow-x-auto border-b" data-print-hide>
               <TabsList variant="line" aria-label="Report sections">
                 {tabs.map((key) => <TabsTrigger key={key} value={key} className="px-3">{label(key)}</TabsTrigger>)}

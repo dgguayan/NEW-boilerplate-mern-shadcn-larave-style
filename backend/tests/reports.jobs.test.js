@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import mongoose from 'mongoose';
 
 const uri = new URL(process.env.MONGO_URI);
@@ -18,7 +19,7 @@ const { reportModels, ReportSchedule, ReportSnapshot, ReportAlert, ReportGoal, S
 const { register } = await import('../services/reports/catalog.js');
 const { signAccessToken } = await import('../utils/jwt.js');
 const { default: logger } = await import('../utils/logger.js');
-const { nextRunAt, runReportJobs } = await import('../services/reports/jobs.js');
+const { nextRunAt, runReportJobs, startReportJobs } = await import('../services/reports/jobs.js');
 const { getGoal, goalStatus, listGoals } = await import('../services/reports/goals.js');
 
 logger.silent = true; // the failure tests log on purpose
@@ -427,8 +428,7 @@ test('one failing recipient does not stop the rest, and the schedule moves on wi
   };
   const now = new Date();
   try {
-    await runReportJobs(now);
-    await runReportJobs(now);
+    for (let i = 0; i < 4; i += 1) await runReportJobs(now); // three tries, then nothing is due
   } finally {
     ReportSnapshot.create = create;
   }
@@ -452,7 +452,7 @@ test('a run that throws outright still releases the claim, advances, and tells t
   SavedReport.findOne = () => { throw new Error('database went away'); };
   const now = new Date();
   try {
-    await runReportJobs(now);
+    for (let i = 0; i < 3; i += 1) await runReportJobs(now);
   } finally {
     SavedReport.findOne = find;
   }
@@ -635,8 +635,7 @@ test('a failing alert releases its claim, moves on, and tells the owner once', a
   const made = await alertFor('Alice', { name: 'Broken', config: MINE, recipients: ids('Alice') });
   await ReportAlert.updateOne({ _id: made.id }, { $set: { 'config.measure': 'nope' } });
   const now = new Date();
-  await runReportJobs(now);
-  await runReportJobs(now);
+  for (let i = 0; i < 4; i += 1) await runReportJobs(now);
   const row = await ReportAlert.findById(made.id).lean();
   assert.equal(row.claimedAt, null);
   assert.ok(row.nextRunAt > now);
@@ -861,7 +860,7 @@ test('a failing alert tells its owner when it starts failing, not at every check
   const made = await alertFor('Alice', { name: 'Broken twice', config: MINE, recipients: ids('Alice') });
   await ReportAlert.updateOne({ _id: made.id }, { $set: { 'config.measure': 'nope' } });
   const first = new Date();
-  await runReportJobs(first);
+  for (let i = 0; i < 3; i += 1) await runReportJobs(first);
   await runReportJobs(new Date(first.getTime() + 2 * DAY));
   await runReportJobs(new Date(first.getTime() + 4 * DAY));
   const row = await ReportAlert.findById(made.id).lean();
@@ -928,7 +927,7 @@ test('one widget that fails is only that widget; a dashboard without a range sto
     const alone = await call('Alice', 'POST', '/reports/dashboards', { name: 'All broken', widgets: [{ id: 'bad', x: 0, y: 0, w: 4, h: 3, config: { dataset: 'test-boom', measure: 'count', range: { preset: 'last90' } } }] }, 201);
     const second = await schedule('Alice', { dashboardId: alone.id, recipients: ids('Alice') });
     await due(second.id);
-    await runReportJobs(new Date());
+    for (let i = 0; i < 3; i += 1) await runReportJobs(new Date());
     assert.equal((await snapshotsOf(second.id)).length, 0);
     const row = await ReportSchedule.findById(second.id).lean();
     assert.ok(row.lastError);
@@ -1086,12 +1085,12 @@ test('turning a still-broken alert back on lets it tell its owner again', async 
   const made = await alertFor('Alice', { name: 'Still broken', config: MINE, recipients: ids('Alice') });
   await ReportAlert.updateOne({ _id: made.id }, { $set: { 'config.measure': 'nope' } });
   const told = async () => (await notes('Alice', 'report_alert')).filter((n) => n.title === 'Couldn’t check “Still broken”').length;
-  await runReportJobs(new Date());
+  for (let i = 0; i < 3; i += 1) await runReportJobs(new Date());
   assert.equal(await told(), 1);
   await call('Alice', 'PATCH', `/reports/alerts/${made.id}`, { active: false });
   const on = await call('Alice', 'PATCH', `/reports/alerts/${made.id}`, { active: true });
   assert.equal(on.lastError, null);
-  await runReportJobs(new Date(Date.now() + 1000));
+  for (let i = 0; i < 3; i += 1) await runReportJobs(new Date(Date.now() + 1000));
   assert.equal(await told(), 2);
 });
 
@@ -1130,4 +1129,64 @@ test('a dashboard snapshot with no range of its own stores each widget\u2019s pe
   await runReportJobs(new Date());
   const [two] = await snapshotsOf(second.id);
   assert.equal(two.data.widgets[0].range, undefined);
+});
+
+// ------------------------------------------------------------------ final fix wave
+
+test('one failure switches nothing off: the same run is tried again and nobody gets it twice', async () => {
+  await Promise.all([ReportSchedule.deleteMany({}), ReportAlert.deleteMany({})]);
+  const report = await saveReport('Alice', { dataset: 'test-boom', measure: 'count', range: { preset: 'last90' } });
+  const made = await schedule('Alice', { savedReportId: report.id, recipients: ids('Alice', 'Dan') });
+  const watch = await alertFor('Alice', { name: 'Hiccup', config: { ...MINE, dataset: 'test-boom' }, threshold: 0, recipients: ids('Alice') });
+  await due(made.id);
+  const before = await Promise.all([ReportSchedule.findById(made.id).lean(), ReportAlert.findById(watch.id).lean()]);
+  boom.on = true;
+  try {
+    await runReportJobs(new Date());
+  } finally {
+    boom.on = false;
+  }
+  const [s1, a1] = await Promise.all([ReportSchedule.findById(made.id).lean(), ReportAlert.findById(watch.id).lean()]);
+  assert.deepEqual([s1.active, s1.tries, +s1.nextRunAt, s1.claimedAt], [true, 1, +before[0].nextRunAt, null]);
+  assert.deepEqual([a1.active, a1.tries, +a1.nextRunAt, a1.lastError], [true, 1, +before[1].nextRunAt, null]);
+  assert.equal((await notes('Alice', 'report_alert')).filter((n) => n.title.includes('“Hiccup”') && n.title.startsWith('Couldn’t')).length, 0);
+  const now = new Date();
+  await runReportJobs(now);
+  await runReportJobs(now);
+  const [s2, a2] = await Promise.all([ReportSchedule.findById(made.id).lean(), ReportAlert.findById(watch.id).lean()]);
+  assert.deepEqual([s2.active, s2.tries, s2.lastError, s2.nextRunAt > now], [true, 0, null, true]);
+  assert.deepEqual([a2.active, a2.tries, a2.lastError, a2.nextRunAt > now], [true, 0, null, true]);
+  assert.equal((await snapshotsOf(made.id)).length, 2, 'one each');
+  assert.ok(a2.lastTriggeredAt, 'the check that was missed was made after all');
+});
+
+test('a dashboard snapshot keeps the settings its figures used, not the ones the dashboard replaced', async () => {
+  const board = await call('Alice', 'POST', '/reports/dashboards', {
+    name: 'Overridden', visibility: 'tenant', range: { preset: 'last90' }, filters: { owner: accounts.Alice.id },
+    widgets: [{ id: 'w', x: 0, y: 0, w: 4, h: 3, config: { ...CLIENTS, range: { preset: 'last7' } } }],
+  }, 201);
+  const made = await schedule('Alice', { dashboardId: board.id, recipients: ids('Alice') });
+  await due(made.id);
+  await runReportJobs(new Date());
+  const [snap] = await snapshotsOf(made.id);
+  assert.deepEqual([snap.data.widgets[0].config.range, snap.data.widgets[0].config.filters], [{ preset: 'last90' }, { owner: accounts.Alice.id }]);
+  assert.equal(snap.data.widgets[0].config.zone, undefined);
+  assert.ok(snap.range.label);
+});
+
+test('the jobs bring the datasets themselves, and run on a timer and flag of their own', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const code = "import('./services/reports/jobs.js').then(async () => { const { getEntry } = await import('./services/reports/catalog.js'); console.log(['clients', 'deals', 'projects', 'documents'].map((k) => Boolean(getEntry(k))).join()); process.exit(0); })";
+  assert.match(execFileSync(process.execPath, ['--input-type=module', '-e', code], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }), /true,true,true,true/);
+  let runs = 0;
+  let release;
+  const stop = startReportJobs({ every: 5, run: () => { runs += 1; return new Promise((resolve) => { release = resolve; }); } });
+  await new Promise((resolve) => { setTimeout(resolve, 60); });
+  assert.equal(runs, 1, 'a run that is still going is not doubled');
+  release();
+  await until(() => runs === 2);
+  stop();
+  release();
+  const source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  assert.ok(!/report/i.test(source.slice(source.indexOf('const tick'), source.indexOf('tick();'))), 'team and client reminders do not wait for reports');
 });

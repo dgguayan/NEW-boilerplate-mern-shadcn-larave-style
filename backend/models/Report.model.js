@@ -106,6 +106,7 @@ const schedule = new Schema({
   claimedAt: { type: Date, default: null },
   claimToken: { type: String, default: null }, // who holds the claim: only that run may finish it
   runKey: { type: String, default: null }, // the run in flight, kept by whoever takes over a stale claim
+  tries: { type: Number, default: 0 }, // failed tries of the run that is due (see MAX_TRIES)
   rev: { type: Number, default: 0 }, // bumped by every edit, so a run that started before an edit doesn't overwrite it
   lastError: { type: String, default: null, maxlength: 200 },
 }, { timestamps: true });
@@ -149,6 +150,7 @@ const alert = new Schema({
   nextRunAt: { type: Date, default: null },
   claimedAt: { type: Date, default: null },
   claimToken: { type: String, default: null },
+  tries: { type: Number, default: 0 },
   rev: { type: Number, default: 0 },
   lastError: { type: String, default: null, maxlength: 200 },
 }, { timestamps: true });

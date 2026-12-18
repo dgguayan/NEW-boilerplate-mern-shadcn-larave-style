@@ -16,11 +16,11 @@ const sparkConfig = { value: { label: "Trend", color: "var(--chart-1)" } }
 
 /**
  * One headline figure: the value, how it moved against the comparison period and a small trend line.
- * `kpi` is an entry of `GET /reports/overview`. A figure for "right now" has no previous value or trend.
+ * `kpi` is an entry of `GET /reports/overview`; one that couldn’t be read (`failed`) says so in its place. A figure for "right now" has no previous value or trend.
  */
 export function KpiCard({ kpi, goodWhen = "up" }) {
   const change = formatChange(kpi.value, kpi.previous)
-  const direction = kpi.previous ? ((kpi.value - kpi.previous) / Math.abs(kpi.previous)) * 100 : null
+  const direction = kpi.previous && kpi.value !== null ? ((kpi.value - kpi.previous) / Math.abs(kpi.previous)) * 100 : null
   const spark = (kpi.spark || []).map((value, index) => ({ index, value }))
   return (
     <Card className="@container/card py-3">
@@ -38,10 +38,12 @@ export function KpiCard({ kpi, goodWhen = "up" }) {
             </ChartContainer>
           </CardAction>
         )}
+        {kpi.failed ? <p role="status" className="text-xs text-destructive">Couldn’t load this figure.</p> : (
         <p className={cn("text-xs tabular-nums", tone[changeTone(direction, goodWhen)])}>
           {change}
           {change !== "—" && <span className="text-muted-foreground"> vs {formatValue(kpi.previous, kpi.format, kpi.currency)}</span>}
         </p>
+        )}
       </CardHeader>
     </Card>
   )

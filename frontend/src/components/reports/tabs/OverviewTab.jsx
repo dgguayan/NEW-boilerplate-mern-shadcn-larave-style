@@ -23,7 +23,7 @@ const TASKS_SERIES = [{ key: "value", label: "Tasks completed" }]
 function kpiCsv(kpis, params) {
   const columns = [
     { header: "Measure", key: "label" },
-    { header: "Value", value: (k) => formatValue(k.value, k.format, k.currency) },
+    { header: "Value", value: (k) => k.failed ? "Couldn’t load" : formatValue(k.value, k.format, k.currency) },
     // Each figure is in its own currency, so it is named per row.
     ...(kpis.some((k) => k.format === "money") ? [{ header: "Currency", value: (k) => k.currency || "" }] : []),
     { header: "Previous", value: (k) => (k.previous === null ? "" : formatValue(k.previous, k.format, k.currency)) },

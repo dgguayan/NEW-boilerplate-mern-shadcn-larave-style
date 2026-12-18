@@ -61,6 +61,13 @@ export function readReportParams(searchParams) {
 /** The filter names in an `off` value; anything that is not a plain name is ignored. */
 export const offKeys = (value) => [...new Set(String(value ?? "").split(",").map((k) => k.trim()).filter((k) => /^[A-Za-z][A-Za-z0-9]{0,29}$/.test(k)))]
 
+/** Why another tab is shown than the address asks for: that tab exists, and this role may not see it. "" when it is shown, or is no tab at all. */
+export function tabNotice(searchParams, tabs) {
+  const asked = text(searchParams, "tab")
+  if (!TABS.includes(asked) || tabs.includes(asked)) return ""
+  return `You don’t have access to the ${asked[0].toUpperCase()}${asked.slice(1)} reports, so this is the Overview.`
+}
+
 /** A new set of params with `patch` applied. Defaults and empty values are left out. */
 export function writeReportParams(searchParams, patch) {
   const merged = { ...readReportParams(searchParams), ...patch }

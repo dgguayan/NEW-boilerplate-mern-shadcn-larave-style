@@ -19,7 +19,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useAuth } from "@/hooks/useAuth"
 import { cn } from "@/lib/utils"
 import { canAutomate, canShareLinks } from "./automation.js"
-import { VISIBILITY_LABELS } from "./messages.js"
+import { deniedMessage, VISIBILITY_LABELS } from "./messages.js"
 import { useReportScope } from "./params.js"
 import { ScheduleDialog } from "./ScheduleDialog.jsx"
 import { ShareDialog } from "./ShareDialog.jsx"
@@ -86,11 +86,11 @@ function RowMenu({ report, onAction, role }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem onSelect={() => onAction("open", report)}>Open</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onAction("builder", report)}><SquarePen aria-hidden="true" /> {report.canEdit ? "Edit in builder" : "Open in builder"}</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onAction("duplicate", report)}><Copy aria-hidden="true" /> Duplicate</DropdownMenuItem>
+        {!report.unavailable && <DropdownMenuItem onSelect={() => onAction("builder", report)}><SquarePen aria-hidden="true" /> {report.canEdit ? "Edit in builder" : "Open in builder"}</DropdownMenuItem>}
+        {!report.unavailable && <DropdownMenuItem onSelect={() => onAction("duplicate", report)}><Copy aria-hidden="true" /> Duplicate</DropdownMenuItem>}
         {report.canEdit && <DropdownMenuItem onSelect={() => onAction("rename", report)}><Pencil aria-hidden="true" /> Rename</DropdownMenuItem>}
-        {canAutomate(role) && <DropdownMenuItem onSelect={() => onAction("schedule", report)}><CalendarClock aria-hidden="true" /> Schedule…</DropdownMenuItem>}
-        {canShareLinks(role) && <DropdownMenuItem onSelect={() => onAction("share", report)}><Share2 aria-hidden="true" /> Share link…</DropdownMenuItem>}
+        {!report.unavailable && canAutomate(role) && <DropdownMenuItem onSelect={() => onAction("schedule", report)}><CalendarClock aria-hidden="true" /> Schedule…</DropdownMenuItem>}
+        {!report.unavailable && canShareLinks(role) && <DropdownMenuItem onSelect={() => onAction("share", report)}><Share2 aria-hidden="true" /> Share link…</DropdownMenuItem>}
         {report.canEdit && <DropdownMenuSeparator />}
         {report.canEdit && <DropdownMenuItem variant="destructive" onSelect={() => onAction("delete", report)}><Trash2 aria-hidden="true" /> Delete</DropdownMenuItem>}
       </DropdownMenuContent>
@@ -172,7 +172,7 @@ export function SavedList({ onOpen }) {
       cell: ({ row }) => (
         <span className="block min-w-0">
           <button type="button" onClick={() => onOpen(row.original.id)} className="max-w-full truncate rounded-sm text-left font-medium underline-offset-4 hover:underline focus-visible:outline-ring">{row.original.name}</button>
-          {row.original.description && <span className="block truncate text-xs text-muted-foreground">{row.original.description}</span>}
+          {(row.original.unavailable || row.original.description) && <span className="block truncate text-xs text-muted-foreground">{row.original.unavailable ? deniedMessage(row.original.reason) : row.original.description}</span>}
         </span>
       ),
     }),

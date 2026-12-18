@@ -836,7 +836,7 @@ async function seedLibrary({ tenantId, now }) {
     {
       owner: admin, hoursSinceCheck: 2, triggeredAgo: 24 * HOUR, recipients: [adminUser._id, aliceUser._id],
       body: {
-        name: 'Overdue invoices above 10,000 USD', condition: 'above', threshold: 10000, cooldownHours: 72,
+        name: 'Invoices due in the last 90 days above 10,000 USD', condition: 'above', threshold: 10000, cooldownHours: 72,
         config: { dataset: 'invoices', measure: 'total', dateField: 'dueDate', filters: { status: 'sent', currency: 'USD' }, range: { preset: 'last90' } },
       },
     },

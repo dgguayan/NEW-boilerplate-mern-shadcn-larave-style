@@ -11,6 +11,11 @@ import { assertAccess, runQuery } from './engine.js';
 import { checkSingleNumber } from './goals.js';
 import { canSeeShared, checkConfig, names, unavailableReason, visibleFilter } from './library.js';
 import { getEntry } from './catalog.js';
+// The jobs run reports by themselves: without their datasets every alert would answer “not found” and be switched off.
+import './datasets/clients.js';
+import './datasets/sales.js';
+import './datasets/work.js';
+import './datasets/content.js';
 import { resolveRange } from './range.js';
 import { ALL_LISTS, META_LISTS, applyView, fieldsOf, isAsOf, knownView, viewOf } from './views.js';
 
@@ -22,6 +27,7 @@ const STALE_CLAIM_MS = 10 * 60_000; // a claim older than this belongs to a run 
 const MANUAL_GAP_MS = 30_000; // run-now twice within this is one run
 const TENANTS_PER_TICK = 50; // workspaces served per tick, most overdue first
 const PER_TENANT = 5; // due items taken from one workspace per tick, so a busy one can't starve the rest
+const MAX_TRIES = 3; // a run or check that fails is tried again on the next ticks, this many times in all, before it waits for its next time
 const SNAPSHOT_ROWS = 1000; // rows kept per snapshot in total
 const SNAPSHOT_BYTES = 4 * 1024 * 1024; // a snapshot's data stays far below MongoDB's 16 MB document limit
 
@@ -187,8 +193,11 @@ export async function computeFor(recipient, schedule, target, now, tick) {
       const widgetQuery = queryFor(entry.config, { range: doc.range || undefined, filters: doc.filters, zone });
       const out = await runAs(recipient, widgetQuery, now);
       // With no range of the dashboard's own, each widget says what period it covers (none for an as-of widget).
-      const own = doc.range || isAsOf(viewOf(entry.config)) ? null : resolveRange({ ...(applyView(widgetQuery).range || {}) }, zone, now);
-      done.push(out.result ? { entry, result: out.result, range: own && { start: own.start, end: own.end, label: own.label } } : { ...entry.layout, unavailable: true, reason: out.denied });
+      const asOf = isAsOf(viewOf(entry.config));
+      const own = doc.range || asOf ? null : resolveRange({ ...(applyView(widgetQuery).range || {}) }, zone, now);
+      // What is kept beside the figures is what they were run with, not the widget's own settings the dashboard replaced.
+      const { zone: _zone, ...used } = widgetQuery;
+      done.push(out.result ? { entry, config: asOf ? { ...used, range: entry.config.range } : used, result: out.result, range: own && { start: own.start, end: own.end, label: own.label } } : { ...entry.layout, unavailable: true, reason: out.denied });
     } catch (err) {
       // One widget that fails (a timeout, say) is only that widget's problem: it says "error", not "no access".
       logger.error({ message: 'Report widget failed', scheduleId: schedule._id ? String(schedule._id) : undefined, widget: entry.layout.id, error: err.message });
@@ -207,7 +216,7 @@ export async function computeFor(recipient, schedule, target, now, tick) {
     kind: 'dashboard',
     name: doc.name,
     widgets: done.map((w) => (!w.result ? w : {
-      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), ...(isAsOf(viewOf(w.entry.config)) && { asOf: true }), ...(w.range && { range: w.range }), config: w.entry.config, result: cut(w.result, Math.min(rows, each), viewOf(w.entry.config)),
+      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), ...(isAsOf(viewOf(w.entry.config)) && { asOf: true }), ...(w.range && { range: w.range }), config: w.config, result: cut(w.result, Math.min(rows, each), viewOf(w.entry.config)),
     })),
   });
   return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit(shape) };
@@ -335,7 +344,11 @@ async function runClaimed(schedule, token, now, { manual }) {
   const claimed = holder(ReportSchedule, schedule, token);
   const { runKey } = schedule; // written by the claim itself; see manualKey
   const ran = new Date();
-  const set = { lastRunAt: ran, lastError: null };
+  const set = { lastRunAt: ran, lastError: null, ...(!manual && { tries: 0 }) };
+  // Trouble that may pass (a timeout, the database away for a moment): the slot is kept, so the next tick goes on with the same run key
+  // and nobody who was already sent this run gets it twice. The owner hears of it once the last try has failed.
+  const tries = (schedule.tries || 0) + 1;
+  const again = !manual && tries < MAX_TRIES;
   const result = { sent: 0, skipped: [], failed: 0, paused: false, pausedReason: null };
   try {
     const owner = await actorFor(schedule.tenantId, schedule.ownerId);
@@ -356,7 +369,8 @@ async function runClaimed(schedule, token, now, { manual }) {
         systemAudit(schedule.tenantId, 'schedule.paused', schedule, 'Paused a schedule because its report is unavailable');
       } else {
         Object.assign(result, await sendSnapshots(schedule, owner, target, now, runKey, claimed.renew));
-        if (result.failed) {
+        if (result.failed && again) Object.assign(set, { tries, lastError: schedule.lastError ?? null });
+        else if (result.failed) {
           set.lastError = `Couldn’t send to ${result.failed} ${result.failed === 1 ? 'person' : 'people'}.`;
           await tell(schedule.tenantId, {
             userId: owner.userId, type: 'report_scheduled', title: `Couldn’t send “${target.title}” to everyone`.slice(0, 200),
@@ -368,14 +382,15 @@ async function runClaimed(schedule, token, now, { manual }) {
   } catch (err) {
     if (err.claimLost) return result; // someone else has it now; they finish it
     result.failed += 1;
-    set.lastError = 'This run failed.';
     logger.error({ message: 'Report schedule failed', scheduleId: String(schedule._id), error: err.message });
-    await tell(schedule.tenantId, {
+    if (again) Object.assign(set, { tries, lastError: schedule.lastError ?? null });
+    else set.lastError = 'This run failed.';
+    if (!again) await tell(schedule.tenantId, {
       userId: schedule.ownerId, type: 'report_scheduled', title: 'A scheduled report couldn’t run',
       body: 'Something went wrong. It will try again at the next time.', link: '/reports', dedupeKey: `report-failed:${schedule._id}:${runKey}`,
     });
   }
-  if (!manual) {
+  if (!manual && !set.tries) {
     try {
       set.nextRunAt = nextRunAt(schedule, now);
     } catch (err) {
@@ -424,7 +439,8 @@ const intervalOf = (alert) => (alert.checkEvery === 'hour' ? HOUR : 24 * HOUR);
 async function evaluateAlert(alert, token, now) {
   const claimed = holder(ReportAlert, alert, token);
   const slot = new Date(alert.nextRunAt).getTime(); // notices are keyed on the slot being checked, so a takeover can't repeat them
-  const set = { lastCheckedAt: now, lastError: null, nextRunAt: new Date(now.getTime() + intervalOf(alert)) };
+  const set = { lastCheckedAt: now, lastError: null, tries: 0, nextRunAt: new Date(now.getTime() + intervalOf(alert)) };
+  const tries = (alert.tries || 0) + 1;
   try {
     const owner = await actorFor(alert.tenantId, alert.ownerId);
     if (!owner) {
@@ -475,8 +491,11 @@ async function evaluateAlert(alert, token, now) {
         userId: alert.ownerId, type: 'report_alert', title: `Alert “${alert.name}” was switched off`.slice(0, 200),
         body: 'You can no longer use its data. Edit it and turn it back on if that changes.', link: '/reports', dedupeKey: `report-alert-off:${alert._id}:${slot}`,
       });
+    } else if (tries < MAX_TRIES) {
+      // It may pass (a timeout, the database away for a moment): the same check is tried again on the next ticks, quietly.
+      Object.assign(set, { tries, lastError: alert.lastError ?? null, nextRunAt: alert.nextRunAt });
     } else if (!alert.lastError) {
-      // Other trouble is told once, when it starts; it stays quiet while the previous check also failed.
+      // Trouble that stays is told once, when it starts; it stays quiet while the previous check also failed.
       await tell(alert.tenantId, {
         userId: alert.ownerId, type: 'report_alert', title: `Couldn’t check “${alert.name}”`.slice(0, 200),
         body: 'Something went wrong. It will try again at the next check.', link: '/reports', dedupeKey: `report-alert-failed:${alert._id}:${slot}`,
@@ -528,6 +547,24 @@ export async function runReportJobs(now = new Date()) {
     }
   }
   return tally;
+}
+
+/** Runs the schedules and alerts every five minutes, on a timer and a flag of their own: a slow report never holds up another job. Returns a stop function. */
+export function startReportJobs({ every = 5 * 60_000, run = runReportJobs } = {}) {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await quietly('report jobs', () => run());
+    } finally {
+      running = false;
+    }
+  };
+  tick();
+  const timer = setInterval(tick, every);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 // ---------------------------------------------------------------- schedules (API)
@@ -631,7 +668,7 @@ export async function updateSchedule(user, id, body, { now = new Date() } = {}) 
     if (body.active) patch.lastError = null;
   }
   const timing = ['frequency', 'weekday', 'monthDay', 'hour', 'timeZone'].some((k) => body[k] !== undefined);
-  if (timing || body.active === true) patch.nextRunAt = nextRunAt({ ...merged, ...patch }, now); // resuming never replays what was missed
+  if (timing || body.active === true) Object.assign(patch, { nextRunAt: nextRunAt({ ...merged, ...patch }, now), tries: 0 }); // resuming never replays what was missed
   const updated = await ReportSchedule.findOneAndUpdate(
     { _id: id, tenantId: user.tenantId },
     { $set: patch, $inc: { rev: 1 }, ...(Object.keys(unset).length && { $unset: unset }) },
@@ -747,7 +784,7 @@ export async function updateAlert(user, id, body, { now = new Date() } = {}) {
   }
   checkThreshold(patch.condition ?? old.condition, patch.threshold ?? old.threshold);
   if (body.recipients) patch.recipients = await checkRecipients(user, body.recipients);
-  if (body.active === true || body.config) patch.nextRunAt = now;
+  if (body.active === true || body.config) Object.assign(patch, { nextRunAt: now, tries: 0 });
   if (body.active === true) patch.lastError = null; // still broken? it says so once more
   // A new query makes the old reading, trigger and error meaningless.
   if (body.config) Object.assign(patch, { lastValue: null, lastTriggeredAt: null, lastError: null });

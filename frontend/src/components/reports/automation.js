@@ -4,7 +4,7 @@ import { DateTime } from "luxon"
 import { entryOf, measureOptions } from "./builder.js"
 import { formatValue } from "./format.js"
 import { reportHref } from "./drill.js"
-import { changeGoal, isMoneyGoal } from "./goalView.js"
+import { isMoneyGoal } from "./goalView.js"
 import { PRESETS } from "./params.js"
 
 const ROLES = ["user", "manager", "admin", "superadmin"]
@@ -119,9 +119,6 @@ export const emptyAlert = (zone) => ({
 })
 
 const clean = (filters = {}) => Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== "" && value !== null && value !== undefined))
-
-/** The form’s dataset/measure choices: the same rules as a goal (a single number, one currency for money). */
-export const changeAlert = changeGoal
 
 /** "" when the alert can be saved, else what is missing. */
 export function alertBlock(catalog, draft) {

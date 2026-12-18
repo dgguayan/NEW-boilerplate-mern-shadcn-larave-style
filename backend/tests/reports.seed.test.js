@@ -332,8 +332,8 @@ test('phase 2: alerts are named as asked, the triggered one is inside its cooldo
   const alerts = await seededDocs('ReportAlert');
   assert.equal(alerts.length, 3);
   const names = alerts.map((a) => a.name);
-  assert.ok(names.includes('Overdue invoices above 10,000 USD'));
-  const hot = alerts.find((a) => a.name === 'Overdue invoices above 10,000 USD');
+  assert.ok(names.includes('Invoices due in the last 90 days above 10,000 USD'));
+  const hot = alerts.find((a) => a.name === 'Invoices due in the last 90 days above 10,000 USD');
   const since = now - hot.lastTriggeredAt;
   assert.ok(since > 23 * HOUR && since < 25 * HOUR, 'triggered yesterday');
   assert.ok(since < hot.cooldownHours * HOUR, 'still inside its cooldown');

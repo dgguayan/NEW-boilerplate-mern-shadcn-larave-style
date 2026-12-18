@@ -14,7 +14,7 @@ import {
   CHART_LABELS, INTERVAL_OPTIONS, cardChart, changeDraft, chartOptions, configToDraft, datasetGroups, dateFieldLabel, dateFieldOptions, describeFilter, describeFilterParts, dimensionOptions, emptyDraft, entryOf,
   filterOptions, hintFor, isMoneyDraft, measureOptions, queryOf, sameDraft, settleDelay,
 } from "@/components/reports/builder.js"
-import { ACCESS_MESSAGE, MONEY_MESSAGE } from "@/components/reports/messages.js"
+import { deniedMessage } from "@/components/reports/messages.js"
 import { LeaveGuard } from "@/components/reports/LeaveGuard.jsx"
 import { ReportNotFound } from "@/components/reports/OpenReport.jsx"
 import { COMPARES, PRESETS, ReportScope, readReportParams } from "@/components/reports/params.js"
@@ -64,7 +64,7 @@ function Select({ id, label, value, onChange, disabled, children }) {
 async function unavailableReason(id) {
   try {
     const out = await runSaved(id, { zone: ZONE })
-    if (out?.unavailable) return out.reason === "money" ? MONEY_MESSAGE : ACCESS_MESSAGE
+    if (out?.unavailable) return deniedMessage(out.reason)
     return OUT_OF_DATE_MESSAGE
   } catch (err) {
     return errorMessage(err, "Couldn’t check this report.")
@@ -92,6 +92,7 @@ function Builder({ id }) {
         setCatalog(cat)
         if (!id) return setLoad({ status: "ready" })
         const report = await getSaved(id, { signal })
+        if (report.unavailable) return setLoad({ status: "unavailable", message: deniedMessage(report.reason), report })
         const next = configToDraft(cat, report.config, report.chart)
         if (!next) return setLoad({ status: "unavailable", message: await unavailableReason(id), report })
         setSaved(report)

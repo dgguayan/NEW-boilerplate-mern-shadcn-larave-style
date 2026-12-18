@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { cardBody, filtersLabel, readReportParams, resetParams, toOverviewParams, toQuery, writeReportParams } from "./params.js"
+import { cardBody, filtersLabel, readReportParams, resetParams, tabNotice, toOverviewParams, toQuery, writeReportParams } from "./params.js"
 
 describe("readReportParams", () => {
   it("falls back to the defaults", () => {
@@ -10,6 +10,14 @@ describe("readReportParams", () => {
   it("reads what is set", () => {
     const params = readReportParams(new URLSearchParams("tab=revenue&range=custom&from=2026-01-01&to=2026-01-31&compare=year&owner=u1&currency=EUR"))
     expect(params).toMatchObject({ tab: "revenue", range: "custom", from: "2026-01-01", to: "2026-01-31", compare: "year", owner: "u1", currency: "EUR" })
+  })
+})
+
+describe("tabNotice", () => {
+  it("says when the address asks for a tab this role can’t see, and nothing otherwise", () => {
+    const tabs = ["overview", "clients", "saved", "dashboards"]
+    expect(tabNotice(new URLSearchParams("tab=revenue"), tabs)).toBe("You don’t have access to the Revenue reports, so this is the Overview.")
+    for (const query of ["tab=clients", "tab=bogus", ""]) expect(tabNotice(new URLSearchParams(query), tabs)).toBe("")
   })
 })
 

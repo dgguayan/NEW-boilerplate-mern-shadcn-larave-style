@@ -4,6 +4,7 @@ import { allowedRole, getEntry } from './catalog.js';
 import { daysAs, drillPath } from './drill.js';
 import { changeOf, runQuery } from './engine.js';
 import { buckets, resolveRange } from './range.js';
+import logger from '../../utils/logger.js';
 import { chooseCurrency, round } from './datasets/shared.js';
 
 const DAY = 86_400_000;
@@ -39,89 +40,98 @@ export async function overview(user, params = {}, { now = new Date() } = {}) {
     from: DateTime.fromJSDate(range.previous.start, { zone }).toISODate(),
     to: DateTime.fromJSDate(range.previous.end, { zone }).minus({ days: 1 }).toISODate(),
   });
-  const pick = (list) => list.filter(Boolean);
   const zeros = () => buckets(range.start, range.end, interval, zone).map(() => 0);
   const series = (rows, currency) => {
     const mine = rows.filter((r) => !currency || r.currency === currency).map((r) => r.value);
     return mine.length ? mine : zeros();
   };
+  // A null value has no figure (a win rate with nothing closed): it stays null, which is shown as “—”.
   const kpi = (key, label, format, { value = 0, previous = null, spark = [], drill, currency }) => ({
     key,
     label,
-    value: round(value || 0),
+    value: value === null ? null : round(value || 0),
     format,
     ...(format === 'money' && { currency: currency ?? null }),
     previous: compared && previous != null ? round(previous) : null,
-    change: compared && previous != null ? changeOf(value || 0, previous) : null,
+    change: compared && previous != null && value !== null ? changeOf(value || 0, previous) : null,
     spark,
     drill,
   });
 
   const days = (name) => daysAs(name, { range: rangeInput, zone });
 
-  const moneyKpis = async () => {
-    const [payments, ageing, funnel, funnelBefore] = await Promise.all([
-      run({ dataset: 'payments', measure: 'amount', interval }),
-      run({ dataset: 'invoiceAgeing', measure: 'value', filters: params.currency ? { currency: params.currency } : {} }),
-      run({ dataset: 'pipelineFunnel', measure: 'value', compare: undefined }),
-      compared ? run({ dataset: 'pipelineFunnel', measure: 'value', range: previousRange(), compare: undefined }) : null,
-    ]);
-    const collectedIn = params.currency || chooseCurrency(null, payments.totals.byCurrency || {});
-    const owed = ageing.meta.currency || null;
-    const overdue = sum(ageing.rows.filter((r) => r.bucket !== 'current').map((r) => r.value));
-    return [
-      kpi('collected', 'Collected', 'money', {
-        currency: collectedIn,
-        value: payments.totals.byCurrency?.[collectedIn],
-        previous: payments.previousTotals ? payments.previousTotals.byCurrency?.[collectedIn] || 0 : null,
-        spark: series(payments.rows, collectedIn),
-        drill: drillPath('/clients/invoices', { currency: collectedIn, ...days('paid') }),
-      }),
-      kpi('outstanding', 'Outstanding', 'money', { currency: owed, value: ageing.totals.value, drill: drillPath('/clients/invoices', { status: 'unpaid', currency: owed }) }),
-      kpi('overdue', 'Overdue', 'money', { currency: owed, value: overdue, drill: drillPath('/clients/invoices', { status: 'overdue', currency: owed }) }),
-      kpi('winRate', 'Win rate', 'percent', {
-        value: funnel.totals.winRate ?? 0,
-        previous: funnelBefore ? funnelBefore.totals.winRate ?? 0 : null,
-        drill: funnel.drills.winRate,
-      }),
-    ];
+  // Each figure loads by itself: one that fails says so in its own place (`failed`) and takes nothing else with it.
+  const errors = [];
+  const figure = async (key, label, format, load) => {
+    try {
+      return kpi(key, label, format, await load());
+    } catch (err) {
+      errors.push(err);
+      logger.error({ message: 'Overview figure failed', figure: key, error: err.message });
+      return { key, label, value: null, format, ...(format === 'money' && { currency: params.currency || null }), previous: null, change: null, spark: [], drill: null, failed: true };
+    }
   };
+  // Two figures can read one report: it runs once.
+  const asked = new Map();
+  const shared = (name, query) => {
+    if (!asked.has(name)) asked.set(name, run(query));
+    return asked.get(name);
+  };
+  const ageing = () => shared('ageing', { dataset: 'invoiceAgeing', measure: 'value', filters: params.currency ? { currency: params.currency } : {} });
+  // "Right now": the hidden `_asOf` date field matches today's range, so only the filters decide.
+  const projects = (filters) => run({ dataset: 'projects', measure: 'count', dateField: '_asOf', range: { preset: 'today' }, compare: undefined, filters });
 
-  const [moneyList, lifecycle, health, active, late, completed, events] = await Promise.all([
-    money ? moneyKpis() : [],
-    run({ dataset: 'clientLifecycle', measure: 'value', interval }),
-    run({ dataset: 'clientHealth', measure: 'value', compare: undefined }),
-    // "Right now": the hidden `_asOf` date field matches today's range, so only the filters decide.
-    run({ dataset: 'projects', measure: 'count', dateField: '_asOf', range: { preset: 'today' }, compare: undefined, filters: { status: 'active' } }),
-    run({ dataset: 'projects', measure: 'count', dateField: '_asOf', range: { preset: 'today' }, compare: undefined, filters: { status: 'active', overdue: true } }),
-    run({ dataset: 'teamTasks', measure: 'count', dateField: 'completedAt', interval, filters: { status: 'completed' } }),
-    hasCalendar ? run({ dataset: 'calendar', measure: 'count' }) : null,
+  const kpis = await Promise.all([
+    money && figure('collected', 'Collected', 'money', async () => {
+      const payments = await run({ dataset: 'payments', measure: 'amount', interval });
+      const currency = params.currency || chooseCurrency(null, payments.totals.byCurrency || {}) || payments.meta.currencies?.[0];
+      return {
+        currency,
+        value: payments.totals.byCurrency?.[currency],
+        previous: payments.previousTotals ? payments.previousTotals.byCurrency?.[currency] || 0 : null,
+        spark: series(payments.rows, currency),
+        drill: drillPath('/clients/invoices', { currency, ...days('paid') }),
+      };
+    }),
+    money && figure('outstanding', 'Outstanding', 'money', async () => {
+      const owed = await ageing();
+      const currency = owed.meta.currency || null;
+      return { currency, value: owed.totals.value, drill: drillPath('/clients/invoices', { status: 'unpaid', currency }) };
+    }),
+    money && figure('overdue', 'Overdue', 'money', async () => {
+      const owed = await ageing();
+      const currency = owed.meta.currency || null;
+      return { currency, value: sum(owed.rows.filter((r) => r.bucket !== 'current').map((r) => r.value)), drill: drillPath('/clients/invoices', { status: 'overdue', currency }) };
+    }),
+    money && figure('winRate', 'Win rate', 'percent', async () => {
+      const [funnel, before] = await Promise.all([
+        run({ dataset: 'pipelineFunnel', measure: 'value', compare: undefined }),
+        compared ? run({ dataset: 'pipelineFunnel', measure: 'value', range: previousRange(), compare: undefined }) : null,
+      ]);
+      // Nothing closed is no win rate, not 0%.
+      return { value: funnel.totals.winRate ?? null, previous: before?.totals.winRate ?? null, drill: funnel.drills.winRate };
+    }),
+    figure('newClients', 'New clients', 'number', async () => {
+      const lifecycle = await run({ dataset: 'clientLifecycle', measure: 'value', interval });
+      return { value: lifecycle.totals.new, previous: lifecycle.previousTotals ? lifecycle.previousTotals.new : null, spark: lifecycle.rows.map((r) => r.new), drill: lifecycle.drills.new };
+    }),
+    figure('atRiskClients', 'At-risk clients', 'number', async () => {
+      const health = await run({ dataset: 'clientHealth', measure: 'value', compare: undefined });
+      return { value: health.totals.atRisk, drill: drillPath('/clients', { health: 'at_risk' }) };
+    }),
+    figure('activeProjects', 'Active projects', 'number', async () => ({ value: (await projects({ status: 'active' })).totals.value, drill: drillPath('/projects', { status: 'active' }) })),
+    figure('overdueProjects', 'Overdue projects', 'number', async () => ({ value: (await projects({ status: 'active', overdue: true })).totals.value, drill: drillPath('/projects', { status: 'active', overdue: 1 }) })),
+    figure('tasksCompleted', 'Tasks completed', 'number', async () => {
+      const completed = await run({ dataset: 'teamTasks', measure: 'count', dateField: 'completedAt', interval, filters: { status: 'completed' } });
+      return { value: completed.totals.value, previous: completed.previousTotals ? completed.previousTotals.value : null, spark: series(completed.rows), drill: drillPath('/teams', {}, ['tasks']) };
+    }),
+    hasCalendar && figure('eventsHeld', 'Events held', 'number', async () => {
+      const events = await run({ dataset: 'calendar', measure: 'count' });
+      return { value: events.totals.value, previous: events.previousTotals ? events.previousTotals.value : null, spark: events.rows.map((r) => r.value), drill: events.meta.insights };
+    }),
   ]);
-
-  return {
-    kpis: pick([
-      ...moneyList,
-      kpi('newClients', 'New clients', 'number', {
-        value: lifecycle.totals.new,
-        previous: lifecycle.previousTotals ? lifecycle.previousTotals.new : null,
-        spark: lifecycle.rows.map((r) => r.new),
-        drill: lifecycle.drills.new,
-      }),
-      kpi('atRiskClients', 'At-risk clients', 'number', { value: health.totals.atRisk, drill: drillPath('/clients', { health: 'at_risk' }) }),
-      kpi('activeProjects', 'Active projects', 'number', { value: active.totals.value, drill: drillPath('/projects', { status: 'active' }) }),
-      kpi('overdueProjects', 'Overdue projects', 'number', { value: late.totals.value, drill: drillPath('/projects', { status: 'active', overdue: 1 }) }),
-      kpi('tasksCompleted', 'Tasks completed', 'number', {
-        value: completed.totals.value,
-        previous: completed.previousTotals ? completed.previousTotals.value : null,
-        spark: series(completed.rows),
-        drill: drillPath('/teams', {}, ['tasks']),
-      }),
-      events && kpi('eventsHeld', 'Events held', 'number', {
-        value: events.totals.value,
-        previous: events.previousTotals ? events.previousTotals.value : null,
-        spark: events.rows.map((r) => r.value),
-        drill: events.meta.insights,
-      }),
-    ]),
-  };
+  const list = kpis.filter(Boolean);
+  // Nothing at all could be read: that is the page's problem, with its message and “Retry”, not ten small ones.
+  if (errors.length === list.length) throw errors[0];
+  return { kpis: list };
 }

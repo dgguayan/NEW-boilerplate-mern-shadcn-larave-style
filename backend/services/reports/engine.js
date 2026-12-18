@@ -47,6 +47,8 @@ export const timeLabel = (key, interval, zone) => {
 // One number from several cells of the same group.
 function combine(op, cells) {
   const n = cells.reduce((sum, c) => sum + c.n, 0);
+  // The same conversation can be in two cells: distinct values are counted once over all of them, never added up.
+  if (op === 'distinct') return { value: new Set(cells.flatMap((c) => c.seen)).size, n };
   if (op === 'min') return { value: Math.min(...cells.map((c) => c.value)), n };
   if (op === 'max') return { value: Math.max(...cells.map((c) => c.value)), n };
   if (op === 'avg') return { value: n ? cells.reduce((sum, c) => sum + c.value * c.n, 0) / n : 0, n };
@@ -55,7 +57,7 @@ function combine(op, cells) {
 
 const accumulator = (measure) => {
   if (measure.op === 'count') return { $sum: 1 };
-  // Distinct values are counted per cell, so they only add up across cells that cannot share a value.
+  // The values themselves are kept: two cells can share one, so their counts don't add up (see combine).
   if (measure.op === 'distinct') return { $addToSet: `$${measure.path}` };
   if (!['sum', 'avg', 'min', 'max'].includes(measure.op)) throw fail('Unknown measure.', 422);
   return { [`$${measure.op}`]: `$${measure.path}` };
@@ -92,7 +94,8 @@ const asPlainDays = (span, zone) => {
 };
 
 // Aggregate one span into cells: { dims: [raw...], t?: bucketKey, c?: currency, value, n }.
-async function cellsFor(ctx, asked, { dims, interval }) {
+// With `outside` (the groups that are shown, as `{ dims, c }`) the answer is what is in none of them, as “Other” cells.
+async function cellsFor(ctx, asked, { dims, interval, outside }) {
   const { entry, measure, dateField, user, money } = ctx;
   const plainDay = (entry.plainDates || []).includes(dateField);
   const zone = plainDay ? 'UTC' : ctx.zone;
@@ -117,28 +120,38 @@ async function cellsFor(ctx, asked, { dims, interval }) {
   });
   if (interval) id.t = { $dateTrunc: { date: `$${dateField}`, unit: interval, timezone: zone, startOfWeek: 'monday' } };
   if (money) id.c = `$${entry.currencyPath}`;
-  stages.push({ $group: { _id: id, value: accumulator(measure), n: { $sum: 1 } } });
+  if (outside) {
+    // A record with two small tags is in two of the groups left over, and in “Other” once.
+    const { t, c } = id;
+    const shown = outside.map((g) => ({ ...Object.fromEntries(dims.map((key, i) => [entry.dimensions[key].path, g.dims[i]])), ...(money && { [entry.currencyPath]: g.c ?? null }) }));
+    const rest = { ...(t && { t }), ...(c && { c }) };
+    stages.push({ $match: { $nor: shown } }, { $group: { _id: { r: '$_id', ...rest }, v: { $first: measure.path ? `$${measure.path}` : null } } });
+    for (const key of Object.keys(id)) delete id[key];
+    for (const key of Object.keys(rest)) id[key] = `$_id.${key}`;
+    stages.push({ $group: { _id: id, value: accumulator({ ...measure, path: 'v' }), n: { $sum: 1 } } });
+  } else stages.push({ $group: { _id: id, value: accumulator(measure), n: { $sum: 1 } } });
   const rows = await aggregate(model, stages);
   return rows.map((row) => ({
-    dims: dims.map((_, i) => (row._id[`d${i}`] == null ? null : row._id[`d${i}`])),
+    dims: dims.map((_, i) => (outside ? OTHER : row._id[`d${i}`] == null ? null : row._id[`d${i}`])),
     t: row._id.t ? bucketKey(row._id.t, interval, zone) : undefined,
     c: money ? row._id.c ?? undefined : undefined,
     value: measure.op === 'distinct' ? row.value.length : row.value ?? 0,
+    ...(measure.op === 'distinct' && { seen: row.value.map(String) }),
     n: row.n,
   }));
 }
 
-function totalsFrom(ctx, cells) {
+// `currency` fixes which one the single `value` is in: the earlier period is read in the currency of the current one.
+function totalsFrom(ctx, cells, currency) {
   if (!ctx.money) return { value: cells[0]?.value || 0 };
   const byCurrency = {};
   for (const c of cells) if (c.c) byCurrency[c.c] = (byCurrency[c.c] || 0) + c.value;
   const ranked = Object.entries(byCurrency).sort((a, b) => b[1] - a[1]);
-  return { value: ranked[0]?.[1] || 0, byCurrency };
+  return { value: (currency ? byCurrency[currency] : ranked[0]?.[1]) || 0, byCurrency };
 }
 
-async function totalsFor(ctx, span) {
-  return totalsFrom(ctx, await cellsFor(ctx, span, { dims: [], interval: null }));
-}
+const totalCells = (ctx, span) => cellsFor(ctx, span, { dims: [], interval: null });
+const topCurrency = (totals) => Object.entries(totals.byCurrency || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
 
 async function labelRefs(user, entry, dims, cells) {
   const wanted = {};
@@ -187,11 +200,14 @@ async function runDataset(user, query, entry, range) {
   const [cells, previousCells, totalsAsked, previousTotalsAsked] = await Promise.all([
     cellsFor(ctx, range, { dims, interval }),
     range.previous ? cellsFor(ctx, range.previous, { dims, interval }) : null,
-    plain ? null : totalsFor(ctx, range),
-    !plain && range.previous ? totalsFor(ctx, range.previous) : null,
+    plain ? null : totalCells(ctx, range),
+    !plain && range.previous ? totalCells(ctx, range.previous) : null,
   ]);
-  const totals = plain ? totalsFrom(ctx, cells) : totalsAsked;
-  const previousTotals = plain && previousCells ? totalsFrom(ctx, previousCells) : previousTotalsAsked;
+  const totals = totalsFrom(ctx, plain ? cells : totalsAsked);
+  const before = plain ? previousCells : previousTotalsAsked;
+  // Both periods are read in one currency: the one asked for, else the biggest now, else (with nothing now) the biggest before.
+  const inCurrency = money ? ctx.currency || topCurrency(totals) || (before && topCurrency(totalsFrom(ctx, before))) : undefined;
+  const previousTotals = before ? totalsFrom(ctx, before, inCurrency) : null;
 
   // Group cap: the top groups by value (per currency), the rest folded into "Other".
   const seriesKey = (c) => JSON.stringify([...c.dims, c.c ?? null]);
@@ -211,13 +227,18 @@ async function runDataset(user, query, entry, range) {
     }
   } else for (const s of ranked) top.add(s.key);
   const fold = (c) => (top.has(seriesKey(c)) ? c : { ...c, dims: dims.map(() => OTHER) });
+  // A record can be in several tag groups, so what is left over can't be added up from them: it is asked for as a whole.
+  const overlaps = truncated && dims.some((key) => entry.dimensions[key].kind === 'tag');
+  const outside = ranked.filter((s) => top.has(s.key)).map(({ dims: d, c }) => ({ dims: d, c }));
+  const rest = (list, span) => (overlaps && list ? cellsFor(ctx, span, { dims, interval, outside }).then((other) => [...list.filter((c) => top.has(seriesKey(c))), ...other]) : list);
+  const [shownCells, shownBefore] = await Promise.all([rest(cells, range), rest(previousCells, range.previous)]);
 
   const bucketList = interval ? buckets(range.start, range.end, interval, zone) : null;
   const previousBucketKeys = interval && range.previous ? buckets(range.previous.start, range.previous.end, interval, zone).map((b) => b.key) : null;
   const merge = (list, mapT) => {
     const out = new Map();
     for (const raw of list || []) {
-      const c = fold(raw);
+      const c = raw.dims.includes(OTHER) ? raw : fold(raw);
       const t = mapT ? mapT(c.t) : c.t;
       if (interval && t === undefined) continue;
       const key = `${seriesKey(c)}|${t ?? ''}`;
@@ -227,9 +248,9 @@ async function runDataset(user, query, entry, range) {
     for (const entryCell of out.values()) Object.assign(entryCell, combine(measure.op, entryCell.parts));
     return out;
   };
-  const current = merge(cells);
-  const previous = previousCells
-    ? merge(previousCells, interval ? (t) => bucketList[previousBucketKeys.indexOf(t)]?.key : null)
+  const current = merge(shownCells);
+  const previous = shownBefore
+    ? merge(shownBefore, interval ? (t) => bucketList[previousBucketKeys.indexOf(t)]?.key : null)
     : null;
 
   // Final series (top groups, then "Other"), each across every bucket when it is a time series.
@@ -281,6 +302,7 @@ async function runDataset(user, query, entry, range) {
   if (totals.byCurrency) for (const k of Object.keys(totals.byCurrency)) totals.byCurrency[k] = round(totals.byCurrency[k], 2);
   const result = { rows, totals: outTotals, truncated, meta: { measure: query.measure, format: measure.format, dims, ...(interval && { interval }) } };
   if (money) result.meta.currencies = Object.entries(totals.byCurrency || {}).sort((a, b) => b[1] - a[1]).map(([code]) => code);
+  if (money && previousTotals && inCurrency && !result.meta.currencies.length) result.meta.currencies = [inCurrency]; // nothing now: the currency of the earlier figure
   if (previousTotals) {
     result.previousTotals = { ...previousTotals, value: round(previousTotals.value, 2) };
     result.totals.change = changeOf(outTotals.value, result.previousTotals.value);

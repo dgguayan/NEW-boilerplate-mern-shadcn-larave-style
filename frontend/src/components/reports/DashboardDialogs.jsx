@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
-import { VISIBILITY_LABELS } from "./messages.js"
+import { deniedMessage, VISIBILITY_LABELS } from "./messages.js"
 
 /** A one-field dialog for a widget's title. */
 export function WidgetTitleDialog({ widget, current, onClose, onSubmit }) {
@@ -68,10 +68,10 @@ export function AddWidgetDialog({ taken, onClose, onAdd }) {
               <li key={item.id} className="flex items-center gap-2 px-3 py-2 text-sm">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{item.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{item.mine ? "Saved by you" : `Saved by ${item.ownerName || "a former account"}`}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{item.unavailable ? deniedMessage(item.reason) : item.mine ? "Saved by you" : `Saved by ${item.ownerName || "a former account"}`}</span>
                 </span>
                 <Badge variant="outline">{VISIBILITY_LABELS[item.visibility]}</Badge>
-                <Button size="sm" variant="outline" aria-label={`Add ${item.name}`} onClick={() => { onAdd(item); onClose() }}>
+                <Button size="sm" variant="outline" aria-label={`Add ${item.name}`} disabled={item.unavailable} onClick={() => { onAdd(item); onClose() }}>
                   {taken.has(item.id) ? "Add again" : "Add"}
                 </Button>
               </li>

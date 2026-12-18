@@ -99,6 +99,12 @@ export async function names(ids) {
   return new Map(users.map((u) => [String(u._id), u.name]));
 }
 
+// What a saved report asks for, and its description: only for someone who may run it. The rest see its name and why it won't open.
+function content(user, item) {
+  const reason = unavailableReason(user, item.config);
+  return reason ? { unavailable: true, reason } : { description: item.description, config: item.config };
+}
+
 async function presentSaved(user, items) {
   const [favorites, owners] = await Promise.all([
     ReportFavorite.find({ tenantId: user.tenantId, userId: user.userId, savedReportId: { $in: items.map((i) => i._id) } }).select('savedReportId').lean(),
@@ -108,8 +114,7 @@ async function presentSaved(user, items) {
   return items.map((i) => ({
     id: String(i._id),
     name: i.name,
-    description: i.description,
-    config: i.config,
+    ...content(user, i),
     chart: i.chart,
     visibility: i.visibility,
     teamId: i.teamId ? String(i.teamId) : null,
@@ -144,7 +149,10 @@ export async function listSaved(user, { scope = 'mine', q } = {}) {
     const rx = new RegExp(escapeRegex(q), 'i');
     filter.$and = [{ $or: [{ name: rx }, { description: rx }] }];
   }
-  return presentSaved(user, await SavedReport.find(filter).sort({ updatedAt: -1, _id: -1 }).limit(200).lean());
+  const found = await SavedReport.find(filter).sort({ updatedAt: -1, _id: -1 }).limit(200).lean();
+  // A search must not tell someone what is in a description they aren't shown.
+  const told = q ? found.filter((i) => i.name.toLowerCase().includes(q.toLowerCase()) || !unavailableReason(user, i.config)) : found;
+  return presentSaved(user, told);
 }
 
 export async function createSaved(user, body) {
@@ -355,6 +363,7 @@ export async function setDefaultDashboard(user, id, on = true) {
 
 export async function listNotes(user, savedReportId) {
   const report = await loadSaved(user, savedReportId);
+  if (unavailableReason(user, report.config)) return []; // a note talks about the figures
   const notes = await ReportNote.find({ tenantId: user.tenantId, savedReportId }).sort({ date: 1, _id: 1 }).limit(500).lean();
   const authors = await names([...new Set(notes.map((n) => String(n.createdBy)))]);
   return notes.map((n) => ({
@@ -365,7 +374,8 @@ export async function listNotes(user, savedReportId) {
 }
 
 export async function createNote(user, savedReportId, { date, text }) {
-  await loadSaved(user, savedReportId);
+  const report = await loadSaved(user, savedReportId);
+  assertAccess(user, report.config); // the engine's own 403
   const note = await ReportNote.create({ tenantId: user.tenantId, savedReportId, date: new Date(date), text, createdBy: user.userId });
   return { id: String(note._id), savedReportId: String(savedReportId), date: note.date, text: note.text, createdBy: String(user.userId), createdByName: user.name || null, canDelete: true };
 }

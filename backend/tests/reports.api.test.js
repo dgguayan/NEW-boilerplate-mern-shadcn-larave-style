@@ -209,7 +209,7 @@ test('more than 50 groups become the top 50 plus Other', async () => {
   const other = data.rows.at(-1);
   assert.equal(other.keys.tag.value, '__other');
   assert.equal(other.keys.tag.label, 'Other');
-  assert.equal(other.value, 10);
+  assert.equal(other.value, 1, 'one client with ten small tags is one client');
   assert.match(other.drill, /^\/clients\?created.*&miss=group$/);
 });
 
@@ -715,7 +715,7 @@ test('overview: role user gets exactly the non-money KPIs; the others get all te
   assert.deepEqual(bob.kpis.map((k) => k.key), ['newClients', 'atRiskClients', 'activeProjects', 'overdueProjects', 'tasksCompleted']);
   const alice = await call('Alice', 'GET', '/reports/overview?range=last30&compare=previous&zone=Asia/Manila');
   assert.deepEqual(alice.kpis.map((k) => k.key), ['collected', 'outstanding', 'overdue', 'winRate', 'newClients', 'atRiskClients', 'activeProjects', 'overdueProjects', 'tasksCompleted', 'eventsHeld']);
-  for (const k of alice.kpis) assert.ok(Array.isArray(k.spark) && typeof k.value === 'number' && typeof k.drill === 'string' && k.label, k.key);
+  for (const k of alice.kpis) assert.ok(Array.isArray(k.spark) && (typeof k.value === 'number' || k.key === 'winRate') && typeof k.drill === 'string' && k.label, k.key);
   await call('Alice', 'GET', '/reports/overview?zone=Not/AZone', undefined, 422);
   await call('Alice', 'GET', '/reports/overview?range=bogus', undefined, 422);
   await call(null, 'GET', '/reports/overview', undefined, 401);
@@ -729,14 +729,73 @@ async function freshAccount(name, role) {
   return tenant;
 }
 
+test('overview: a figure that fails says so and takes no other with it; only when all fail does the page', async () => {
+  const { getEntry } = await import('../services/reports/catalog.js');
+  const health = getEntry('clientHealth');
+  register({ ...health, run: async () => { throw Object.assign(new Error('This report took too long. Try a shorter range or fewer groups.'), { status: 422 }); } });
+  try {
+    const { kpis } = await call('Alice', 'GET', '/reports/overview?range=last30&compare=previous');
+    const failed = kpis.filter((k) => k.failed);
+    assert.deepEqual(failed.map((k) => [k.key, k.value, k.change, k.drill]), [['atRiskClients', null, null, null]]);
+    assert.equal(kpis.length, 10);
+    assert.equal(typeof kpis.find((k) => k.key === 'newClients').value, 'number');
+  } finally {
+    register(health);
+  }
+  const keys = ['clientHealth', 'clientLifecycle', 'projects', 'teamTasks'];
+  const kept = keys.map(getEntry);
+  const boom = async () => { throw Object.assign(new Error('Too long'), { status: 422 }); };
+  for (const entry of kept) register({ ...entry, run: boom, source: boom });
+  try {
+    await call('Bob', 'GET', '/reports/overview', undefined, 422);
+  } finally {
+    kept.forEach(register);
+  }
+});
+
+test('distinct values and tags are counted once in “Other”, over the groups and over time', async () => {
+  await freshAccount('Merger', 'admin');
+  const tenantId = accounts.Merger.tenantId;
+  const when = (days) => new Date(Date.now() - days * DAY);
+  // Six groups; `source` (a, b, b, ...) is the distinct value, shared across the groups.
+  const rows = [['lead', 'a'], ['lead', 'b'], ['lead', 'c'], ['active', 'a'], ['active', 'b'], ['inactive', 'a'], ['churned', 'a']];
+  await Client.collection.insertMany(rows.map(([status, source], i) => ({ tenantId, name: `M${i}`, nameKey: `m${i}`, status, source, tags: i < 3 ? ['big'] : ['x', 'y', `t${i}`], createdAt: when(i), deletedAt: null, mergedInto: null })));
+  const { getEntry } = await import('../services/reports/catalog.js');
+  const clients = getEntry('clients');
+  register({ ...clients, key: 'test-distinct', measures: { sources: { label: 'Sources', op: 'distinct', path: 'source', format: 'number' }, count: clients.measures.count } });
+  const ask = (body) => call('Merger', 'POST', '/reports/query', { dataset: 'test-distinct', range: { preset: 'last90' }, ...body });
+  const split = await ask({ measure: 'sources', groupBy: ['status'], limit: 2 });
+  assert.deepEqual(split.rows.map((r) => [r.keys.status.label, r.value]), [['Lead', 3], ['Active', 2], ['Other', 1]], 'inactive and churned share one source');
+  assert.equal(split.totals.value, 3);
+  const tags = await ask({ measure: 'count', groupBy: ['tag'], limit: 1, compare: 'previous' });
+  assert.deepEqual(tags.rows.map((r) => [r.keys.tag.label, r.value]), [['X', 4], ['Other', 7]], 'every client has another tag: each once');
+  const months = await ask({ measure: 'count', groupBy: ['tag'], interval: 'year', limit: 1, range: { preset: 'last90' } });
+  assert.equal(months.rows.filter((r) => r.keys.tag.label === 'Other').reduce((n, r) => n + r.value, 0), 7);
+});
+
+test('both periods are read in one currency', async () => {
+  await freshAccount('Swap', 'admin');
+  const tenantId = accounts.Swap.tenantId;
+  const client = await Client.create({ tenantId, name: 'Swap' });
+  const deal = (currency, value, days) => ({ tenantId, clientId: client._id, title: currency, stage: 'lead', currency, value, order: 0, createdAt: new Date(Date.now() - days * DAY) });
+  await ClientDeal.collection.insertMany([deal('USD', 500, 2), deal('EUR', 100, 2), deal('EUR', 9000, 40), deal('USD', 250, 40)]);
+  for (const shape of [{}, { groupBy: ['stage'] }]) {
+    const data = await call('Swap', 'POST', '/reports/query', { dataset: 'deals', measure: 'value', range: { preset: 'last30' }, compare: 'previous', ...shape });
+    assert.deepEqual([data.meta.currencies[0], data.totals.value, data.previousTotals.value, data.totals.change], ['USD', 500, 250, 100]);
+  }
+  await ClientDeal.deleteMany({ tenantId, createdAt: { $gte: new Date(Date.now() - 10 * DAY) } });
+  const none = await call('Swap', 'POST', '/reports/query', { dataset: 'deals', measure: 'value', range: { preset: 'last30' }, compare: 'previous' });
+  assert.deepEqual([none.meta.currencies, none.totals.value, none.previousTotals.value], [['EUR'], 0, 9000], 'nothing now: the earlier figure names the currency');
+});
+
 test('overview: an empty workspace shows zeros and no change', async () => {
   await freshAccount('Quiet', 'admin');
   const empty = await call('Quiet', 'GET', '/reports/overview?range=last30&compare=previous');
   assert.equal(empty.kpis.length, 10);
   for (const k of empty.kpis) {
-    assert.equal(k.value, 0, k.key);
+    assert.equal(k.value, k.key === 'winRate' ? null : 0, k.key); // nothing closed is no win rate, not 0%
     assert.equal(k.change, null, k.key);
-    assert.ok(Number.isFinite(k.value) && k.spark.every(Number.isFinite), k.key);
+    assert.ok(k.spark.every(Number.isFinite), k.key);
   }
   const none = await call('Quiet', 'GET', '/reports/overview');
   assert.ok(none.kpis.every((k) => k.change === null && k.previous === null));

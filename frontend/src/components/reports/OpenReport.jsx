@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/hooks/useAuth"
 import { canAutomate, canShareLinks } from "./automation.js"
 import { cardChart } from "./builder.js"
-import { VISIBILITY_LABELS } from "./messages.js"
+import { deniedMessage, VISIBILITY_LABELS } from "./messages.js"
 import { AddNoteDialog, useReportNotes } from "./NoteMarkers.jsx"
 import { NotesPanel } from "./NotesPanel.jsx"
 import { ReportScope, useReportScope } from "./params.js"
@@ -48,7 +48,12 @@ export function OpenReport({ id }) {
     const controller = new AbortController()
     setState({})
     getSaved(id, { signal: controller.signal })
-      .then((report) => { setState({ report }); scope.setOpenConfig?.(report.config) })
+      .then((item) => {
+        // Without access the report comes with its name and the reason, and nothing to run.
+        if (item.unavailable) return setState({ denied: item })
+        setState({ report: item })
+        scope.setOpenConfig?.(item.config)
+      })
       .catch((err) => { if (!wasCancelled(err)) setState({ error: err?.response?.status === 404 ? "missing" : errorMessage(err, "Couldn’t open this report.") }) })
     return () => { controller.abort(); scope.setOpenConfig?.(null) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -98,7 +103,13 @@ export function OpenReport({ id }) {
         )}
       </div>
       {state.error && <ErrorNotice message={state.error} />}
-      {!report && !state.error && <Skeleton className="h-72 w-full" aria-busy="true" />}
+      {state.denied && (
+        <div className="grid gap-2">
+          <h2 className="text-lg font-semibold">{state.denied.name}</h2>
+          <p role="status" className="rounded-xl border bg-card py-10 text-center text-sm text-muted-foreground">{deniedMessage(state.denied.reason)}</p>
+        </div>
+      )}
+      {!report && !state.denied && !state.error && <Skeleton className="h-72 w-full" aria-busy="true" />}
       {report && (
         <>
           <div>

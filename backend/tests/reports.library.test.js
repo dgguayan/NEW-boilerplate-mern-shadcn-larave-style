@@ -288,6 +288,35 @@ test('notes: 200 character limit, visibility and who can delete', async () => {
   await call('Bob', 'DELETE', `/reports/notes/${third.id}`, undefined, 404);
 });
 
+test('notes on a report the reader can’t run are not read or written, but their own can go', async () => {
+  const item = await save('Alice', { name: 'Money notes', config: MONEY, visibility: 'tenant' });
+  await call('Alice', 'POST', `/reports/saved/${item.id}/notes`, { date: '2026-03-01', text: 'USD 12,000 from Globex' }, 201);
+  assert.deepEqual(await call('Bob', 'GET', `/reports/saved/${item.id}/notes`), []);
+  await call('Bob', 'POST', `/reports/saved/${item.id}/notes`, { date: '2026-03-01', text: 'hi' }, 403);
+  // Written while Bob could still run it (he was a manager then).
+  const own = await ReportNote.create({ tenantId: workspace._id, savedReportId: item.id, date: new Date(), text: 'mine', createdBy: accounts.Bob.id });
+  await call('Bob', 'DELETE', `/reports/notes/${own._id}`);
+  assert.equal((await call('Alice', 'GET', `/reports/saved/${item.id}/notes`)).length, 1);
+});
+
+test('a saved report the reader can’t run keeps its name, and nothing of what it asks', async () => {
+  const item = await save('Alice', { name: 'Quarterly money', description: 'Globex owes the most', config: MONEY, visibility: 'tenant' });
+  const open = await save('Alice', { name: 'Quarterly clients', description: 'By status', config: CLIENTS, visibility: 'tenant' });
+  const hidden = { unavailable: true, reason: 'money', config: undefined, description: undefined, name: 'Quarterly money' };
+  const seen = (r) => ({ unavailable: r.unavailable, reason: r.reason, config: r.config, description: r.description, name: r.name });
+  const list = await call('Bob', 'GET', '/reports/saved?scope=shared');
+  assert.deepEqual(seen(list.find((r) => r.id === item.id)), hidden);
+  assert.deepEqual(seen(await call('Bob', 'GET', `/reports/saved/${item.id}`)), hidden);
+  const full = await call('Bob', 'GET', `/reports/saved/${open.id}`);
+  assert.deepEqual([full.unavailable, full.description, full.config.dataset], [undefined, 'By status', 'clients']);
+  assert.equal((await call('Carol', 'GET', `/reports/saved/${item.id}`)).config.dataset, 'test-money');
+  // A search finds it by name, never by words only its description has.
+  const find = async (who, q) => (await call(who, 'GET', `/reports/saved?scope=shared&q=${q}`)).map((r) => r.id);
+  assert.ok((await find('Bob', 'quarterly')).includes(item.id));
+  assert.ok(!(await find('Bob', 'globex')).includes(item.id));
+  assert.ok((await find('Carol', 'globex')).includes(item.id));
+});
+
 test('dashboards: 24 widgets at most, validated layout, saved reports must be visible', async () => {
   const many = Array.from({ length: 25 }, (_, i) => widget(`w${i}`, { config: CLIENTS }));
   assert.equal((await raw('Alice', 'POST', '/reports/dashboards', { name: 'Big', widgets: many })).status, 422);
