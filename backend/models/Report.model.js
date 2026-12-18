@@ -171,7 +171,7 @@ const shareLink = new Schema({
   views: { type: Number, default: 0 },
   lastViewedAt: { type: Date, default: null },
   auditedAt: { type: Date, default: null }, // the last "viewed" audit entry; one per link per hour
-  checks: { type: [{ _id: false, dataset: String, measure: String }], select: false },
+  checks: { type: [{ _id: false, dataset: String, measure: String, savedReportId: ObjectId }], select: false },
   snapshot: {
     title: { type: String, required: true, maxlength: 200 },
     range: { type: Schema.Types.Mixed, default: null },

@@ -6,6 +6,10 @@ import { CLOSED } from '../services/reports/share.js';
 // A shared report anyone with the link can open, no sign-in. Read-only, never cached or indexed.
 const router = Router();
 
+// A workspace whose slug is `reports` has its public events here too (`/api/public/reports/events`): hand those to
+// the events routes. A real token is 43 characters, so neither name can be one.
+const EVENTS = new Set(['/events', '/calendar.ics']);
+router.use((req, _res, next) => (EVENTS.has(req.path.toLowerCase()) ? next('router') : next()));
 router.use((_req, res, next) => {
   res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
   next();

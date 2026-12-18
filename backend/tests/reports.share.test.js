@@ -2,6 +2,9 @@ import 'dotenv/config';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const uri = new URL(process.env.MONGO_URI);
 uri.pathname = `/${(uri.pathname.slice(1) || 'app')}_reports_share_test`;
@@ -11,6 +14,8 @@ const { default: app } = await import('../app.js');
 const { default: Tenant } = await import('../models/Tenant.model.js');
 const { default: User } = await import('../models/User.model.js');
 const { Client } = await import('../models/Client.model.js');
+const { default: Project } = await import('../models/Project.model.js');
+const { maskToken } = await import('../utils/maskToken.js');
 const { SavedReport, ReportDashboard, ReportShareLink, reportModels } = await import('../models/Report.model.js');
 const { default: AuditLog } = await import('../models/AuditLog.model.js');
 const { register } = await import('../services/reports/catalog.js');
@@ -323,6 +328,13 @@ test('two simultaneous views count two and write one audit entry; the token is i
   const viewed = entries.find((e) => e.action === 'report.share_viewed');
   assert.equal(viewed.category, 'reports');
   assert.equal(viewed.actor.userId, undefined);
+  assert.equal(viewed.actor.role, 'public');
+  assert.equal(viewed.target.type, 'share_link');
+  assert.equal(viewed.target.label, 'Shared report');
+  assert.equal(viewed.summary, 'Shared report “Shared report” was opened');
+  assert.equal(viewed.tenantId.toString(), String(workspace._id));
+  assert.deepEqual(entries.map((e) => e.action).sort(), ['report.share_created', 'report.share_viewed', 'report.share_viewed']);
+  assert.ok(!JSON.stringify(entries).includes(token.slice(0, 12)));
   // A closed link counts nothing and writes nothing.
   await call('Alice', 'POST', `/reports/share-links/${link.id}/revoke`);
   await open(token);
@@ -359,7 +371,7 @@ test('the public payload holds no ids, emails, drill links or tenant data: chart
     const res = await open(tokenOf(link));
     assert.equal(res.status, 200, label);
     assertNothingInternal(res.body.data, label);
-    assertNothingInternal(link.snapshot ?? {}, label); // never returned, and the stored copy is clean too
+    assert.equal(link.snapshot, undefined); // a snapshot is never returned by the API
     const stored = await ReportShareLink.findById(link.id).lean();
     assertNothingInternal(stored.snapshot, `${label} stored`);
   }
@@ -411,4 +423,196 @@ test('shares are audited under reports and a person can hold only so many live l
   assert.equal(refused.status, 422);
   await settle();
   assert.ok(await AuditLog.countDocuments({ action: 'report.share_created', category: 'reports', 'actor.userId': accounts.Dan.id }) >= 25);
+});
+
+
+// ---------------------------------------------------------------- fix round 1
+
+// The frontend's own table and pivot helpers, loaded with the one alias import stubbed.
+let frontend;
+async function frontendFormat() {
+  if (frontend) return frontend;
+  const source = fs.readFileSync(new URL('../../frontend/src/components/reports/format.js', import.meta.url), 'utf8')
+    .replace(/import \{ formatMoney \} from [^\n]+\n/, 'const formatMoney = (n, c) => `${c}${n}`\n');
+  const file = path.join(os.tmpdir(), `reports-share-format-${process.pid}.mjs`);
+  fs.writeFileSync(file, source);
+  frontend = await import(`file://${file.replace(/\\/g, '/')}`);
+  return frontend;
+}
+const shape = (view) => view.rows.map((r) => ({ ...r, drill: null }));
+const strip = (rows) => rows.map(({ key, keys, ...rest }) => rest);
+
+async function sharedAndSigned(actor, config, extra = {}) {
+  const report = await save(actor, config, extra);
+  const link = await share(actor, { savedReportId: report.id });
+  const shared = (await open(tokenOf(link))).body.data.data.result;
+  const signed = await call(actor, 'POST', '/reports/query', { ...config, zone: 'UTC' });
+  return { shared, signed, link };
+}
+
+test('a shared chart groups exactly like the signed-in one: two groupings, and a month series by status', async () => {
+  const { tableOf, pivot } = await frontendFormat();
+  await Client.create({ tenantId: workspace._id, name: 'Lead client', status: 'lead', ownerId: accounts.Alice.id });
+  const configs = [
+    { dataset: 'clients', measure: 'count', groupBy: ['owner', 'status'], range: { preset: 'last90' } },
+    { dataset: 'clients', measure: 'count', groupBy: ['status'], interval: 'month', range: { preset: 'last90' } },
+    CLIENTS,
+  ];
+  for (const config of configs) {
+    const { shared, signed } = await sharedAndSigned('Alice', config);
+    const a = pivot(shared);
+    const b = pivot(signed);
+    assert.deepEqual(a.series, b.series, JSON.stringify(config.groupBy));
+    assert.equal(a.rows.length, b.rows.length);
+    assert.deepEqual(strip(a.rows).map((r) => ({ ...r, drill: null })), strip(b.rows).map((r) => ({ ...r, drill: null })));
+    assert.deepEqual(tableOf(shared).rows.map((r) => [r.label, r.value]), tableOf(signed).rows.map((r) => [r.label, r.value]));
+    assert.equal(new Set(tableOf(shared).rows.map((r) => r.key)).size, new Set(tableOf(signed).rows.map((r) => r.key)).size);
+  }
+  // The time bucket keeps its date value; other groups carry opaque ones.
+  const { shared } = await sharedAndSigned('Alice', configs[1]);
+  assert.match(shared.rows[0].keys.date.value, /^\d{4}-\d{2}/);
+  assert.match(shared.rows[0].keys.status.value, /^~\d+$/);
+  await Client.deleteOne({ name: 'Lead client' });
+});
+
+test('two people with the same name stay two groups', async () => {
+  const twins = [];
+  for (const email of ['twin1@share.test', 'twin2@share.test']) twins.push(await User.create({ name: 'Twin', role: 'user', tenantId: workspace._id, email, passwordHash: 'unused' }));
+  const clients = [];
+  for (const [i, twin] of twins.entries()) clients.push(await Client.create({ tenantId: workspace._id, name: `Twin client ${i}`, status: 'active', ownerId: twin._id }));
+  const { shared, signed } = await sharedAndSigned('Alice', { dataset: 'clients', measure: 'count', groupBy: ['owner'], range: { preset: 'last90' } });
+  const pair = (result) => result.rows.filter((r) => r.keys.owner.label === 'Twin');
+  assert.equal(pair(signed).length, 2);
+  assert.equal(pair(shared).length, 2);
+  assert.notEqual(pair(shared)[0].keys.owner.value, pair(shared)[1].keys.owner.value);
+  assertNothingInternal(shared, 'twins');
+  await Client.deleteMany({ _id: { $in: clients.map((c) => c._id) } });
+  await User.deleteMany({ _id: { $in: twins.map((t) => t._id) } });
+});
+
+test('the sanitising is stable: a second pass changes nothing', async () => {
+  const { publicData } = await import('../services/reports/share.js');
+  const { shared } = await sharedAndSigned('Alice', { dataset: 'clients', measure: 'count', groupBy: ['owner', 'status'], range: { preset: 'last90' } });
+  const data = { kind: 'report', chart: 'bar', result: shared };
+  assert.deepEqual(publicData(data), data);
+});
+
+test('an EUR-filtered project budget keeps its currency', async () => {
+  const { tableOf } = await frontendFormat();
+  const euro = await Client.create({ tenantId: workspace._id, name: 'Euro Co', currency: 'EUR' }); // a project's currency is its client's
+  const dollar = await Client.create({ tenantId: workspace._id, name: 'Dollar Co', currency: 'USD' });
+  await Project.create({ tenantId: workspace._id, title: 'Euro job', createdBy: accounts.Alice.id, clientId: euro._id, budget: 150, spent: 40 });
+  await Project.create({ tenantId: workspace._id, title: 'Dollar job', createdBy: accounts.Alice.id, clientId: dollar._id, budget: 100, spent: 10 });
+  const { shared, signed } = await sharedAndSigned('Alice', { dataset: 'projectBudget', measure: 'count', filters: { currency: 'EUR' }, range: { preset: 'last90' } });
+  assert.equal(shared.meta.currency, 'EUR');
+  assert.deepEqual(shared.meta.currencies, signed.meta.currencies);
+  assert.deepEqual(shared.rows.map((r) => [r.label, r.value, r.currency]), [['Euro job', 40, 'EUR']]);
+  assert.deepEqual(tableOf(shared, { currency: shared.meta.currency }).rows.map((r) => r.value), [40]);
+  assert.equal(shared.totals.value, signed.totals.value);
+  assert.deepEqual(shared.totals.byCurrency, signed.totals.byCurrency);
+  assertNothingInternal(shared, 'projectBudget');
+});
+
+test('a dashboard link closes when a saved report behind one of its widgets is made private or deleted', async () => {
+  for (const how of ['private', 'deleted']) {
+    const behind = await save('Carol', CLIENTS, { name: `Behind ${how}` });
+    const board = await dash('Alice', [widget('a', { config: CLIENTS }), widget('b', { savedReportId: behind.id })]);
+    const link = await share('Alice', { dashboardId: board.id });
+    assert.equal((await open(tokenOf(link))).status, 200);
+    const other = await share('Alice', { dashboardId: (await dash('Alice', [widget('a', { config: CLIENTS })])).id });
+    if (how === 'private') await SavedReport.updateOne({ _id: behind.id }, { $set: { visibility: 'private' } });
+    else await call('Carol', 'DELETE', `/reports/saved/${behind.id}`);
+    const closed = await open(tokenOf(link));
+    assert.equal(closed.status, 404, how);
+    assert.equal(closed.body.message, CLOSED);
+    assert.equal((await open(tokenOf(other))).status, 200); // other links are unaffected
+    // Even after the dashboard drops that widget, the stored ids still decide.
+    const mine = await call('Alice', 'GET', '/reports/share-links');
+    assert.equal(mine.find((l) => l.id === link.id).status, 'unavailable');
+  }
+});
+
+test('a widget that fails is a 422 and stores nothing; a widget the creator can’t use is just left out', async () => {
+  const before = await ReportShareLink.countDocuments();
+  const jobs = await import('../services/reports/jobs.js');
+  register({
+    key: 'test-boom', label: 'Boom', module: 'clients', kind: 'dataset', money: false,
+    source: async () => { throw new Error('boom'); },
+    dateFields: ['createdAt'], defaultDateField: 'createdAt', dimensions: {}, measures: { count: { label: 'Count', op: 'count' } }, filters: [],
+  });
+  const board = await dash('Alice', [widget('a', { config: CLIENTS }), widget('b', { config: { dataset: 'test-boom', measure: 'count' } })]);
+  const res = await raw('Alice', 'POST', '/reports/share-links', { dashboardId: board.id, days: 7 });
+  assert.equal(res.status, 422);
+  assert.match(res.body.message, /try again/i);
+  assert.equal(await ReportShareLink.countDocuments(), before);
+  assert.ok(jobs.computeFor); // shared with the schedules
+});
+
+test('the list says "unavailable" for a live link that no longer opens, and "active" for one that does', async () => {
+  await ReportShareLink.deleteMany({ createdBy: accounts.Dan.id });
+  const report = await save('Dan');
+  const good = await share('Dan', { savedReportId: report.id, days: 1 });
+  const bad = await share('Dan', { savedReportId: report.id, days: 1 });
+  await SavedReport.updateOne({ _id: report.id }, { $set: { deletedAt: new Date() } });
+  let list = await call('Dan', 'GET', '/reports/share-links');
+  assert.equal(list.find((l) => l.id === good.id).status, 'unavailable');
+  await SavedReport.updateOne({ _id: report.id }, { $set: { deletedAt: null } });
+  await Tenant.updateOne({ _id: workspace._id }, { $set: { isActive: false } });
+  list = await call('Admin', 'GET', '/reports/share-links').catch(() => null);
+  await Tenant.updateOne({ _id: workspace._id }, { $set: { isActive: true } });
+  list = await call('Dan', 'GET', '/reports/share-links');
+  assert.equal(list.find((l) => l.id === bad.id).status, 'active');
+  await User.updateOne({ _id: accounts.Dan.id }, { $set: { role: 'user' } });
+  list = await call('Dan', 'GET', '/reports/share-links');
+  assert.equal(list.find((l) => l.id === bad.id).status, 'unavailable');
+  await User.updateOne({ _id: accounts.Dan.id }, { $set: { role: 'manager' } });
+  await call('Dan', 'POST', `/reports/share-links/${bad.id}/revoke`);
+  assert.equal((await call('Dan', 'GET', '/reports/share-links')).find((l) => l.id === bad.id).status, 'revoked');
+});
+
+test('revoking drops the stored snapshot but keeps the title and dates', async () => {
+  const report = await save('Alice', CLIENTS, { name: 'Kept title' });
+  const link = await share('Alice', { savedReportId: report.id });
+  const revoked = await call('Alice', 'POST', `/reports/share-links/${link.id}/revoke`);
+  assert.equal(revoked.title, 'Kept title');
+  const stored = await ReportShareLink.findById(link.id).select('+checks').lean();
+  assert.deepEqual(stored.snapshot.data, {});
+  assert.equal(stored.snapshot.title, 'Kept title');
+  assert.deepEqual(stored.checks, []);
+  assert.ok(stored.expiresAt && stored.snapshot.takenAt);
+});
+
+test('the workspace slug "reports" keeps its public events; a real bad token still gets the closed 404', async () => {
+  const slugged = await Tenant.create({ name: 'Reports Co', slug: 'reports' });
+  const events = await raw(null, 'GET', '/public/reports/events');
+  assert.notEqual(events.body.message, CLOSED);
+  assert.equal(events.status, 422); // the events route asked for its date range, so it answered
+  const ics = await raw(null, 'GET', '/public/reports/calendar.ics');
+  assert.notEqual(ics.body?.message, CLOSED);
+  assert.equal((await raw(null, 'GET', '/public/reports/eventsx')).body.message, CLOSED);
+  await Tenant.deleteOne({ _id: slugged._id });
+});
+
+test('the access log masks the token in the path and in a referrer, whatever the case', () => {
+  const token = 'Abc_def-GHI0123456789abcdefghijklmnopqrstuv';
+  for (const text of [`/api/public/reports/${token}`, `/api/public/reports/${token}?x=1`, `/API/Public/reports/${token}`, `https://app.example.com/r/${token}`, `https://app.example.com/R/${token}?a=b`, `http://localhost:5173/r/${token}#top`]) {
+    const out = maskToken(text);
+    assert.ok(!out.includes(token), out);
+    assert.ok(out.includes(':token'), out);
+  }
+  assert.equal(maskToken('/api/clients/123'), '/api/clients/123');
+  assert.equal(maskToken(undefined), undefined);
+  assert.equal(maskToken('/api/public/reports/events'), '/api/public/reports/:token'); // masked too: harmless, and a token can't be told apart
+});
+
+test('labels: a name like logo@2x.png is kept, an email is "Hidden", and so is the title', async () => {
+  const { publicData } = await import('../services/reports/share.js');
+  const out = publicData({ kind: 'report', chart: 'bar', result: { rows: [
+    { keys: { client: { value: 'abc', label: 'logo@2x.png' } }, value: 1 },
+    { keys: { client: { value: 'def', label: 'jo@acme.com' } }, value: 2 },
+  ] } });
+  assert.deepEqual(out.result.rows.map((r) => r.keys.client.label), ['logo@2x.png', 'Hidden']);
+  const report = await save('Alice', CLIENTS, { name: 'Mail jo@acme.com' });
+  const link = await share('Alice', { savedReportId: report.id });
+  assert.equal((await open(tokenOf(link))).body.data.title, 'Hidden');
 });

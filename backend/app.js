@@ -13,6 +13,7 @@ import calendarRoutes from './routes/calendar.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import { maskToken } from './utils/maskToken.js';
 import publicReportRoutes from './routes/public-reports.routes.js';
 import mapRoutes from './routes/map.routes.js';
 import documentRoutes from './routes/documents.routes.js';
@@ -59,7 +60,8 @@ app.use(cookieParser());
 // ── Logging ───────────────────────────────────────────────
 if (process.env.NODE_ENV !== 'test') {
   // A share link's token is its only secret: it is masked in the access log.
-  morgan.token('url', (req) => (req.originalUrl || req.url || '').replace(/^(\/api\/public\/reports\/)[^/?#]*/, '$1:token'));
+  morgan.token('url', (req) => maskToken(req.originalUrl || req.url || ''));
+  morgan.token('referrer', (req) => maskToken(req.headers.referer || req.headers.referrer));
   app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 }
 

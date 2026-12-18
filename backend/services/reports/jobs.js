@@ -168,7 +168,7 @@ export async function computeFor(recipient, schedule, target, now, tick) {
       done.push(out.result ? { entry, result: out.result } : { ...entry.layout, unavailable: true, reason: out.denied });
     } catch (err) {
       // One widget that fails (a timeout, say) is only that widget's problem: it says "error", not "no access".
-      logger.error({ message: 'Report widget failed', scheduleId: String(schedule._id), widget: entry.layout.id, error: err.message });
+      logger.error({ message: 'Report widget failed', scheduleId: schedule._id ? String(schedule._id) : undefined, widget: entry.layout.id, error: err.message });
       broken.push(err);
       done.push({ ...entry.layout, unavailable: true, reason: 'error' });
     }

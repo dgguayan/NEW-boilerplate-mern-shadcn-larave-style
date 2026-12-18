@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
-import { ReportShareLink } from '../../models/Report.model.js';
+import { ReportDashboard, ReportShareLink, SavedReport } from '../../models/Report.model.js';
 import Tenant from '../../models/Tenant.model.js';
+import User from '../../models/User.model.js';
 import { ROLE_RANK } from '../../config/permissions.js';
 import { audit } from '../../utils/audit.js';
 import { isAdmin } from '../clients/access.js';
 import { assertAccess } from './engine.js';
-import { actorFor, checkTarget, computeFor, loadTarget } from './jobs.js';
-import { names } from './library.js';
+import { checkTarget, computeFor, loadTarget } from './jobs.js';
+import { canSeeShared, names } from './library.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const same = (a, b) => a != null && b != null && String(a) === String(b);
@@ -22,38 +23,64 @@ const noTick = async () => {};
 // ---------------------------------------------------------------- what the public may see
 
 // Text is kept only under these keys: labels the chart draws. Anything else that is a string is dropped.
-const TEXT = new Set(['label', 'name', 'title', 'band', 'key', 'stage', 'status', 'month', 'week', 'date', 'reason', 'currency', 'currencies', 'chart', 'measure', 'format', 'interval', 'dims']);
+const TEXT = new Set(['label', 'name', 'title', 'band', 'key', 'stage', 'bucket', 'status', 'month', 'week', 'date', 'reason', 'currency', 'currencies', 'chart', 'measure', 'format', 'interval', 'dims']);
 const DENIED_KEY = /^(?:drill|config|filters|token|_?id|ids)$|^(?:email|tenant|report|widget)|[a-z0-9]Ids?$/; // case-sensitive on purpose: `userId` goes, `paid` stays
-const INTERNAL_TEXT = /\b[a-f0-9]{24}\b|[^\s@]+@[^\s@]+\.[^\s@]+/i; // a record id or an email address, wherever it hides
+// A record id, or an email address. `logo@2x.png` and `a@3x.jpg` are file names, not emails.
+const INTERNAL_TEXT = /\b[a-f0-9]{24}\b|[^\s@]+@(?!\d+x\b)(?:[a-z0-9-]+\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|bmp|tiff?|avif)\b)[a-z]{2,}\b/i;
+const HIDDEN = 'Hidden';
 const DEPTH = 6;
+const ISO_BUCKET = /^\d{4}-\d{2}(?:-\d{2})?(?:[T ][\d:.]+Z?)?$|^\d{4}-W\d{2}$|^\d{4}$/; // a time bucket's key, e.g. 2026-03-01
+const OPAQUE = /^~\d+$/;
 
-function clean(value, key, depth = 0) {
+/** A label the page may draw: itself, or "Hidden" when it looks like an id or an email. */
+const label = (text) => (typeof text === 'string' ? (INTERNAL_TEXT.test(text) ? HIDDEN : text.slice(0, 200)) : null);
+
+function clean(value, key, depth = 0, seen = {}) {
   if (depth > DEPTH) return undefined;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'boolean' || value === null) return value;
   if (typeof value === 'string') return TEXT.has(key) && !INTERNAL_TEXT.test(value) ? value.slice(0, 200) : undefined;
-  if (Array.isArray(value)) return value.map((v) => clean(v, key, depth + 1)).filter((v) => v !== undefined);
+  if (Array.isArray(value)) return value.map((v) => clean(v, key, depth + 1, seen)).filter((v) => v !== undefined);
   if (!value || typeof value !== 'object' || value instanceof Date || value._bsontype) return undefined;
   const out = {};
   for (const [k, v] of Object.entries(value)) {
     if (DENIED_KEY.test(k)) continue;
-    // A group's key is `{ value, label }`: the value can be a record id, so only the label goes out.
-    const next = key === 'keys' ? cleanKey(v) : clean(v, k, depth + 1);
+    // A group's key is `{ value, label }`: the value can be a record id, so it is swapped for an opaque one.
+    const next = key === 'keys' ? cleanKey(k, v, seen) : clean(v, k, depth + 1, seen);
     if (next !== undefined) out[k] = next;
   }
   return out;
 }
-function cleanKey(entry) {
-  const label = typeof entry?.label === 'string' && !INTERNAL_TEXT.test(entry.label) ? entry.label.slice(0, 200) : null;
-  return { label };
+
+/**
+ * The page tells groups apart by `value`, so it must stay distinct for distinct groups (two clients may share a
+ * name) and stable across the whole result. The time bucket keeps its date; any other group becomes `~0`, `~1`...
+ * in first-seen order per dimension. An already opaque value stays as it is, so a second pass changes nothing.
+ */
+function cleanKey(dim, entry, seen) {
+  const raw = entry?.value;
+  let value;
+  if (dim === 'date' && typeof raw === 'string' && ISO_BUCKET.test(raw)) value = raw;
+  else if (typeof raw === 'string' && OPAQUE.test(raw)) value = raw;
+  else {
+    const map = (seen[dim] ||= new Map());
+    const id = JSON.stringify(raw ?? null);
+    if (!map.has(id)) map.set(id, `~${map.size}`);
+    value = map.get(id);
+  }
+  return { value, label: label(entry?.label) ?? HIDDEN };
 }
 
+// What the page reads of a result: rows (keys, label, key, stage, bucket, value, previous, change, currency, numbers
+// and per-currency maps), totals, previousTotals, truncated, and meta.{measure, format, dims, interval, currency, currencies}.
+// Dropped: drill (internal links), ids, config, anything else a report happens to carry.
 const PICK = ['rows', 'totals', 'previousTotals', 'truncated', 'rowsTruncated'];
-const META = ['measure', 'format', 'dims', 'interval', 'currencies'];
+const META = ['measure', 'format', 'dims', 'interval', 'currency', 'currencies'];
 function cleanResult(result) {
   if (!result || typeof result !== 'object') return null;
   const out = {};
-  for (const key of PICK) if (result[key] !== undefined) out[key] = clean(result[key], key);
+  const seen = {};
+  for (const key of PICK) if (result[key] !== undefined) out[key] = clean(result[key], key, 0, seen);
   const meta = {};
   for (const key of META) if (result.meta?.[key] !== undefined) meta[key] = clean(result.meta[key], key);
   out.meta = meta;
@@ -73,7 +100,7 @@ function cleanRange(range) {
 export function publicData(data) {
   if (data?.kind === 'dashboard') {
     const widgets = (data.widgets || []).filter((w) => w?.result).map((w) => ({
-      x: w.x, y: w.y, w: w.w, h: w.h, chart: clean(w.chart, 'chart'), title: clean(w.title, 'title') ?? null, result: cleanResult(w.result),
+      x: w.x, y: w.y, w: w.w, h: w.h, chart: clean(w.chart, 'chart') ?? null, title: w.title == null ? null : label(w.title), result: cleanResult(w.result),
     }));
     return { kind: 'dashboard', widgets };
   }
@@ -82,10 +109,15 @@ export function publicData(data) {
 
 // ---------------------------------------------------------------- creating, listing, revoking
 
-const statusOf = (link, now = new Date()) => (link.revokedAt ? 'revoked' : link.expiresAt <= now ? 'expired' : 'active');
+// `unavailable`: still within its dates, but it would not open now (its creator, report or workspace changed).
+const statusOf = (link, closed = new Set(), now = new Date()) => {
+  if (link.revokedAt) return 'revoked';
+  if (link.expiresAt <= now) return 'expired';
+  return closed.has(String(link._id)) ? 'unavailable' : 'active';
+};
 
 /** A link as its owner or an administrator sees it. The token (as `url`) only ever goes to the creator. */
-function present(user, link, creators) {
+function present(user, link, creators, closed) {
   const mine = same(link.createdBy, user.userId);
   return {
     id: String(link._id),
@@ -100,7 +132,7 @@ function present(user, link, creators) {
     expiresAt: link.expiresAt,
     takenAt: link.snapshot?.takenAt,
     views: link.views || 0,
-    status: statusOf(link),
+    status: statusOf(link, closed),
     ...(mine && link.token ? { token: link.token, url: `/r/${link.token}` } : {}),
   };
 }
@@ -117,10 +149,20 @@ export async function createLink(user, { savedReportId, dashboardId, days, timeZ
   const now = new Date();
   const computed = await computeFor(user, { timeZone }, target, now, noTick);
   if (!computed) throw fail('You don’t have access to this report.', 403);
+  // A widget the creator may not use is left out. One that failed (a timeout, say) is not that: nothing is stored.
+  if (computed.data.kind === 'dashboard' && computed.data.widgets.some((w) => w.unavailable && w.reason === 'error')) {
+    throw fail('One of this dashboard’s reports couldn’t be loaded. Please try again in a moment.', 422);
+  }
   const data = publicData(computed.data);
   if (data.kind === 'report' ? !data.result : !data.widgets.length) throw fail('You don’t have access to this report.', 403);
-  const configs = computed.data.kind === 'dashboard' ? computed.data.widgets.filter((w) => w.result).map((w) => w.config) : [computed.data.config];
-  const checks = configs.filter(Boolean).map((c) => ({ dataset: c.dataset, measure: c.measure }));
+  const checks = [];
+  if (computed.data.kind === 'dashboard') {
+    const included = new Set(computed.data.widgets.filter((w) => w.result).map((w) => w.id));
+    for (const entry of target.widgets.filter((e) => included.has(e.layout.id))) {
+      if (entry.config) checks.push({ dataset: entry.config.dataset, measure: entry.config.measure });
+      if (entry.widget.savedReportId) checks.push({ savedReportId: entry.widget.savedReportId });
+    }
+  } else checks.push({ dataset: computed.data.config.dataset, measure: computed.data.config.measure });
 
   const link = await ReportShareLink.create({
     tenantId: user.tenantId,
@@ -137,36 +179,75 @@ export async function createLink(user, { savedReportId, dashboardId, days, timeZ
 
 export async function listLinks(user) {
   const filter = { tenantId: user.tenantId, ...(isAdmin(user) ? {} : { createdBy: user.userId }) };
-  const links = await ReportShareLink.find(filter).select('+token -snapshot.data -snapshot.range').sort({ createdAt: -1, _id: -1 }).limit(200).lean();
-  const creators = await names([...new Set(links.map((l) => String(l.createdBy)))]);
-  return links.map((l) => present(user, l, creators));
+  const links = await ReportShareLink.find(filter).select('+token +checks -snapshot.data -snapshot.range').sort({ createdAt: -1, _id: -1 }).limit(200).lean();
+  const now = new Date();
+  const [creators, closed] = await Promise.all([
+    names([...new Set(links.map((l) => String(l.createdBy)))]),
+    unusable(links.filter((l) => !l.revokedAt && l.expiresAt > now)),
+  ]);
+  return links.map((l) => present(user, l, creators, closed));
 }
 
 /** The creator or an administrator of the same workspace; anyone else gets 404. Twice is harmless. */
 export async function revokeLink(user, id) {
   const link = await ReportShareLink.findOne({ _id: id, tenantId: user.tenantId }).select('+token -snapshot.data -snapshot.range').lean();
   if (!link || !(isAdmin(user) || same(link.createdBy, user.userId))) throw fail('Not found', 404);
-  const done = await ReportShareLink.updateOne({ _id: id, tenantId: user.tenantId, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  // Turned off for good: the figures go with it; the title and dates stay for the list.
+  const done = await ReportShareLink.updateOne(
+    { _id: id, tenantId: user.tenantId, revokedAt: null },
+    { $set: { revokedAt: new Date(), 'snapshot.data': {}, 'snapshot.range': null, checks: [] } },
+  );
   const after = { ...link, revokedAt: link.revokedAt || new Date() };
   return { link: present(user, after, await names([String(link.createdBy)])), changed: done.modifiedCount === 1 };
 }
 
 // ---------------------------------------------------------------- opening one, with no sign-in
 
-/** Everything that must still be true for a link to open. Any miss is the same `null`, so the caller learns nothing. */
-async function usable(link) {
-  if (!link || link.revokedAt || link.expiresAt <= new Date()) return false;
-  if (!(await Tenant.exists({ _id: link.tenantId, isActive: true }))) return false;
-  const creator = await actorFor(link.tenantId, link.createdBy); // as the database has them now
-  if (!creator || !canShare(creator)) return false;
-  if (!(await loadTarget(creator, link))) return false; // deleted, or no longer visible to them
-  try {
-    if (!link.checks?.length) return false;
-    for (const check of link.checks) assertAccess(creator, check);
-  } catch {
-    return false;
+const uniq = (list) => [...new Set(list.filter(Boolean).map(String))];
+
+/**
+ * The ids of the links (given as lean documents with `checks`) that would not open now. One batch of queries for
+ * any number of links. For each: the workspace is active; the creator is active, in that workspace and still a
+ * manager or admin (read from the database now); the report or dashboard is not deleted and still visible to them;
+ * every saved report a dashboard widget came from (stored at creation) is still visible to them; and they can
+ * still run every dataset and measure in the snapshot.
+ */
+async function unusable(links) {
+  const closed = new Set();
+  if (!links.length) return closed;
+  const savedIds = uniq(links.flatMap((l) => [l.savedReportId, ...(l.checks || []).map((c) => c.savedReportId)]));
+  const [tenants, users, reports, boards] = await Promise.all([
+    Tenant.find({ _id: { $in: uniq(links.map((l) => l.tenantId)) }, isActive: true }).select('_id').lean(),
+    User.find({ _id: { $in: uniq(links.map((l) => l.createdBy)) }, isActive: true }).select('role tenantId').lean(),
+    SavedReport.find({ _id: { $in: savedIds }, deletedAt: null }).lean(),
+    ReportDashboard.find({ _id: { $in: uniq(links.map((l) => l.dashboardId)) }, deletedAt: null }).lean(),
+  ]);
+  const active = new Set(tenants.map((t) => String(t._id)));
+  const person = new Map(users.map((u) => [String(u._id), { userId: u._id, tenantId: u.tenantId, role: u.role }]));
+  const report = new Map(reports.map((r) => [String(r._id), r]));
+  const board = new Map(boards.map((b) => [String(b._id), b]));
+  for (const link of links) {
+    const creator = person.get(String(link.createdBy));
+    let ok = active.has(String(link.tenantId)) && creator && same(creator.tenantId, link.tenantId) && canShare(creator);
+    if (ok) {
+      const main = link.dashboardId ? board.get(String(link.dashboardId)) : report.get(String(link.savedReportId));
+      ok = !!main && same(main.tenantId, link.tenantId) && (await canSeeShared(creator, main));
+    }
+    const checks = link.checks || [];
+    for (const check of checks) {
+      if (!ok) break;
+      if (check.savedReportId) ok = report.has(String(check.savedReportId)) && (await canSeeShared(creator, report.get(String(check.savedReportId))));
+      else {
+        try {
+          assertAccess(creator, check);
+        } catch {
+          ok = false;
+        }
+      }
+    }
+    if (!ok || !checks.length) closed.add(String(link._id));
   }
-  return true;
+  return closed;
 }
 
 /**
@@ -176,7 +257,7 @@ async function usable(link) {
 export async function openLink(token) {
   if (typeof token !== 'string' || !TOKEN.test(token)) return null;
   const link = await ReportShareLink.findOne({ token }).select('+checks').lean();
-  if (!(await usable(link))) return null;
+  if (!link || link.revokedAt || link.expiresAt <= new Date() || (await unusable([link])).size) return null;
   const now = new Date();
   const counted = await ReportShareLink.updateOne(
     { _id: link._id, revokedAt: null, expiresAt: { $gt: now } },
@@ -190,7 +271,7 @@ export async function openLink(token) {
   const { snapshot } = link;
   return {
     payload: {
-      title: snapshot.title,
+      title: label(snapshot.title) ?? HIDDEN,
       range: snapshot.range ?? null,
       data: publicData(snapshot.data), // again on the way out, whatever was stored
       takenAt: snapshot.takenAt,
