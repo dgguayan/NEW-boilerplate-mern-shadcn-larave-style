@@ -5,7 +5,7 @@ import { register } from '../catalog.js';
 import { drillPath } from '../drill.js';
 import { aggregate, changeOf, timeLabel } from '../engine.js';
 import { buckets, INTERVALS } from '../range.js';
-import { fail, idFilter, joinLiveClient, labels, oid, rangeDays, round } from './shared.js';
+import { chooseCurrency, fail, idFilter, joinLiveClient, labels, orderedCurrencies, oid, rangeDays, round } from './shared.js';
 
 const DAY = 86_400_000;
 const EPSILON = Number.EPSILON;
@@ -15,7 +15,7 @@ const EPSILON = Number.EPSILON;
 // floor(x * 100 + 0.5) / 100 for the same doubles, so the same arithmetic runs here and the figures match.
 const centsOf = (x) => ({ $divide: [{ $floor: { $add: [{ $multiply: [{ $add: [x, EPSILON] }, 100] }, 0.5] } }, 100] });
 // Adds `total` (as invoiceTotals computes it) and `paid` to each invoice.
-const invoiceMoney = () => [
+export const invoiceMoney = () => [
   {
     $addFields: {
       _lines: {
@@ -47,13 +47,6 @@ const invoiceMoney = () => [
 const liveInvoices = (user, extra = {}) => ({
   tenantId: oid(user.tenantId), ...extra,
 });
-
-// The currency a figure is shown in: the requested one, else the one with the most value.
-function chooseCurrency(requested, byCurrency) {
-  if (requested) return requested;
-  return Object.entries(byCurrency).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-}
-const orderedCurrencies = (byCurrency) => Object.entries(byCurrency).sort((a, b) => b[1] - a[1]).map(([code]) => code);
 
 const clientFilter = (filters) => {
   const client = idFilter(filters, 'client');
@@ -350,7 +343,7 @@ register({
 });
 
 // ---- revenueSummary ----
-const ISSUED = ['sent', 'paid']; // invoices that count as revenue: not draft, not void
+export const ISSUED = ['sent', 'paid']; // invoices that count as revenue: not draft, not void
 
 async function revenueCells(user, filters, span, interval, zone) {
   const scope = { status: { $in: ISSUED }, ...currencyFilter(filters), ...clientFilter(filters) };

@@ -36,3 +36,10 @@ export function rangeDays(query = {}) {
   const { start, end } = resolveRange({ ...(query.range || {}) }, zone);
   return [DateTime.fromJSDate(start, { zone }).toISODate(), DateTime.fromJSDate(end, { zone }).minus({ days: 1 }).toISODate()];
 }
+
+// The currency a figure is shown in: the requested one, else the one with the most value.
+export function chooseCurrency(requested, byCurrency) {
+  if (requested) return requested;
+  return Object.entries(byCurrency).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+export const orderedCurrencies = (byCurrency) => Object.entries(byCurrency).sort((a, b) => b[1] - a[1]).map(([code]) => code);

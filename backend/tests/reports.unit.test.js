@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buckets, resolveRange } from '../services/reports/range.js';
 import { drillPath } from '../services/reports/drill.js';
-import { changeOf } from '../services/reports/engine.js';
+import { changeOf, runQuery } from '../services/reports/engine.js';
 
 test('last month is the whole month in the viewer’s zone', () => {
   const range = resolveRange({ preset: 'lastMonth' }, 'Asia/Manila', new Date('2026-04-01T00:30:00Z'));
@@ -66,4 +66,11 @@ test('change is a rounded percentage and null without a previous value', () => {
   assert.equal(changeOf(1, 3), -66.7);
   assert.equal(changeOf(5, 0), null);
   assert.equal(changeOf(0, 0), null);
+});
+
+test('runQuery itself rejects an unknown time zone, even when the validator is skipped', async () => {
+  await assert.rejects(
+    runQuery({ role: 'admin', tenantId: 't', userId: 'u' }, { dataset: 'clients', measure: 'count', zone: 'local' }),
+    (err) => err.status === 422 && err.message === 'Unknown time zone.',
+  );
 });

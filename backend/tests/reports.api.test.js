@@ -11,6 +11,8 @@ const { default: app } = await import('../app.js');
 const { default: Tenant } = await import('../models/Tenant.model.js');
 const { default: User } = await import('../models/User.model.js');
 const { Client, ClientDeal, ClientInvoice, ClientStatusChange } = await import('../models/Client.model.js');
+const { default: Project } = await import('../models/Project.model.js');
+const { Team, TeamMember, TeamTask } = await import('../models/Team.model.js');
 const { DateTime } = await import('luxon');
 const { register } = await import('../services/reports/catalog.js');
 const { signAccessToken } = await import('../utils/jwt.js');
@@ -437,4 +439,127 @@ test('client health: bands, at-risk list and the no-contact list', async () => {
   const asUser = await salesQuery('SalesUser', 'clientHealth', 'count');
   assert.ok(asUser.bands.healthy + asUser.bands.attention + asUser.bands.risk >= 4);
   assert.ok(!JSON.stringify(asUser).includes('overdue'));
+});
+
+// ---- projects, teams and calendar ----
+const project = (extra = {}) => Project.create({ tenantId: workspace._id, title: 'P', createdBy: accounts.Alice.id, ...extra });
+const work = (actor, dataset, measure, body = {}, status = 200) => call(actor, 'POST', '/reports/query', { dataset, measure, range: { preset: 'last90' }, ...body }, status);
+
+test('projects: role user sees only their own, grouped and with drill links', async () => {
+  await project({ title: 'Alice 1', status: 'active', category: 'design' });
+  await project({ title: 'Alice 2', status: 'archived', category: 'design' });
+  await project({ title: 'Bob 1', status: 'active', category: 'research', createdBy: accounts.Bob.id });
+  await project({ title: 'Trashed', deleted: true, createdBy: accounts.Bob.id });
+  const bob = await work('Bob', 'projects', 'count', { groupBy: ['status'] });
+  assert.equal(bob.totals.value, 1);
+  assert.equal(rowOf(bob, 'status', 'active').value, 1);
+  assert.equal(rowOf(bob, 'status', 'active').drill, '/projects?status=active');
+  const alice = await work('Alice', 'projects', 'count', { groupBy: ['category'] });
+  assert.equal(alice.totals.value, 3);
+  assert.equal(rowOf(alice, 'category', 'design').value, 2);
+  const byOwner = await work('Alice', 'projects', 'count', { groupBy: ['owner'] });
+  assert.equal(byOwner.rows.find((r) => r.keys.owner.label === 'Bob').value, 1);
+  const denied = await raw('Bob', 'POST', '/reports/query', { dataset: 'projects', measure: 'budget', range: { preset: 'last90' } });
+  assert.equal(denied.status, 403);
+});
+
+test('projects: overdue means not completed and past due; completed late is not overdue', async () => {
+  const owner = accounts.Alice.id;
+  await project({ title: 'Late', dueDate: ago(5 * DAY), createdBy: owner });
+  await project({ title: 'Finished late', dueDate: ago(5 * DAY), completedAt: ago(DAY), createdBy: owner });
+  await project({ title: 'Future', dueDate: new Date(Date.now() + 5 * DAY), createdBy: owner });
+  const data = await work('Alice', 'projects', 'count', { groupBy: ['overdue'], dateField: 'dueDate' });
+  assert.equal(rowOf(data, 'overdue', true)?.value, 1);
+  assert.match(rowOf(data, 'overdue', true).drill, /^\/projects\?overdue=1&dueFrom=\d{4}-\d{2}-\d{2}&dueTo=\d{4}-\d{2}-\d{2}$/);
+  assert.equal(rowOf(data, 'overdue', false)?.value, 1); // “Future” is due after the range ends
+  const only = await work('Alice', 'projects', 'count', { filters: { overdue: true }, dateField: 'dueDate' });
+  assert.equal(only.totals.value, 1);
+});
+
+test('projects: budget and spent split by the linked client’s currency, defaulting to USD', async () => {
+  const eur = await Client.create({ tenantId: workspace._id, name: 'Euro Client', currency: 'EUR' });
+  await project({ title: 'EUR job', clientId: eur._id, budget: 1000, spent: 400 });
+  await project({ title: 'No client', client: 'Walk-in Ltd', budget: 300, spent: 100 });
+  const data = await work('Alice', 'projects', 'budget');
+  const rows = data.rows.filter((r) => r.currency);
+  assert.ok(rows.find((r) => r.currency === 'EUR' && r.value === 1000));
+  assert.ok(rows.find((r) => r.currency === 'USD' && r.value === 300));
+  assert.ok(data.meta.currencies.includes('EUR') && data.meta.currencies.includes('USD'));
+  const named = await work('Alice', 'projects', 'count', { groupBy: ['client'] });
+  assert.ok(named.rows.find((r) => r.keys.client.label === 'Euro Client'));
+  assert.ok(named.rows.find((r) => r.keys.client.label === 'Walk-in Ltd'));
+});
+
+test('projectBudget counts only same-currency invoices of the linked client in range', async () => {
+  const client = await Client.create({ tenantId: sales._id, name: 'Budget Co', currency: 'EUR' });
+  await Project.create({ tenantId: sales._id, title: 'Over', createdBy: accounts.SalesMgr.id, clientId: client._id, budget: 100, spent: 150 });
+  await Project.create({ tenantId: sales._id, title: 'Under', createdBy: accounts.SalesMgr.id, clientId: client._id, budget: 1000, spent: 100 });
+  await invoice(client, { currency: 'EUR', items: [{ description: 'W', quantity: 2, unitPrice: 100 }] });
+  await invoice(client, { currency: 'USD', items: [{ description: 'W', quantity: 1, unitPrice: 999 }] });
+  await invoice(client, { currency: 'EUR', issueDate: ago(300 * DAY), items: [{ description: 'Old', quantity: 1, unitPrice: 777 }] });
+  await invoice(client, { currency: 'EUR', status: 'draft', items: [{ description: 'Draft', quantity: 1, unitPrice: 555 }] });
+  const data = await salesQuery('SalesMgr', 'projectBudget', 'count', { filters: { currency: 'EUR' } });
+  const over = data.rows.find((r) => r.project.title === 'Over');
+  assert.deepEqual([over.currency, over.budget, over.spent, over.usedPct, over.invoiced, over.overBudget], ['EUR', 100, 150, 150, 200, true]);
+  assert.equal(data.rows.find((r) => r.project.title === 'Under').overBudget, false);
+  assert.equal(data.rows[0].project.title, 'Over');
+  assert.equal(data.meta.currency, 'EUR');
+  await salesQuery('SalesUser', 'projectBudget', 'count', {}, 403);
+});
+
+test('teamTasks: a private team’s tasks count for its member, not for a non-member', async () => {
+  const team = await Team.create({ tenantId: workspace._id, name: 'Secret', nameKey: 'secret', ownerId: accounts.Alice.id, visibility: 'private' });
+  const open = await Team.create({ tenantId: workspace._id, name: 'Open', nameKey: 'open', ownerId: accounts.Alice.id, visibility: 'public' });
+  await TeamMember.create({ tenantId: workspace._id, teamId: team._id, userId: accounts.Bob.id, role: 'member', joinedAt: ago(DAY), availability: 'limited' });
+  const task = (teamId, extra = {}) => TeamTask.create({ tenantId: workspace._id, teamId, title: 'T', createdBy: accounts.Alice.id, ...extra });
+  await task(team._id, { assigneeId: accounts.Bob.id });
+  await task(team._id, { status: 'blocked', assigneeId: accounts.Bob.id });
+  await task(open._id, { assigneeId: accounts.Alice.id });
+  await task(team._id, { deletedAt: new Date() });
+  const bob = await work('Bob', 'teamTasks', 'count', { groupBy: ['team'] });
+  assert.equal(rowOf(bob, 'team', String(team._id)).value, 2);
+  assert.equal(rowOf(bob, 'team', String(team._id)).drill, `/teams/${team._id}?tab=work`);
+  assert.equal(rowOf(bob, 'team', String(open._id)), undefined);
+  const alice = await work('Alice', 'teamTasks', 'count', { groupBy: ['status'] });
+  assert.equal(alice.totals.value, 3);
+  assert.equal(rowOf(alice, 'status', 'blocked').drill, '/teams');
+  const stranger = await work('Outsider', 'teamTasks', 'count');
+  assert.equal(stranger.totals.value, 0);
+  const nonMember = await work('Admin', 'teamTasks', 'count');
+  assert.equal(nonMember.totals.value, 3);
+  const load = await work('Bob', 'teamWorkload', 'count');
+  const bobRow = load.rows.find((r) => r.user.id === accounts.Bob.id);
+  assert.deepEqual([bobRow.open, bobRow.blocked, bobRow.overdue, bobRow.completed, bobRow.availability], [2, 1, 0, 0, 'limited']);
+  assert.ok(!load.rows.some((r) => r.user.id === accounts.Alice.id && r.open > 0));
+});
+
+test('teamTasks: a reopened task is not counted as completed, and overdue ignores finished tasks', async () => {
+  const team = await Team.create({ tenantId: workspace._id, name: 'Reopen', nameKey: 'reopen', ownerId: accounts.Alice.id, visibility: 'public' });
+  const task = (extra) => TeamTask.create({ tenantId: workspace._id, teamId: team._id, title: 'T', createdBy: accounts.Alice.id, assigneeId: accounts.Alice.id, ...extra });
+  await task({ status: 'completed', completedAt: ago(2 * DAY) });
+  await task({ status: 'todo', completedAt: ago(2 * DAY) });
+  await task({ status: 'in_progress', dueAt: ago(DAY) });
+  await task({ status: 'completed', completedAt: ago(DAY), dueAt: ago(3 * DAY) });
+  const done = await work('Alice', 'teamTasks', 'count', { dateField: 'completedAt', filters: { team: String(team._id) } });
+  assert.equal(done.totals.value, 2);
+  const over = await work('Alice', 'teamTasks', 'count', { filters: { team: String(team._id), overdue: true } });
+  assert.equal(over.totals.value, 1);
+  const load = await work('Alice', 'teamWorkload', 'count', { filters: { team: String(team._id) } });
+  const row = load.rows.find((r) => r.user.id === accounts.Alice.id);
+  assert.deepEqual([row.open, row.overdue, row.completed], [2, 1, 2]);
+  const empty = await work('Newbie', 'teamWorkload', 'count');
+  assert.deepEqual(empty.rows, []);
+});
+
+test('calendar report: managers get the insights payload, role user gets 403', async () => {
+  await work('Bob', 'calendar', 'count', {}, 403);
+  const data = await work('Alice', 'calendar', 'count', { range: { preset: 'last30' }, compare: 'previous' });
+  assert.ok(Array.isArray(data.rows) && data.rows.length >= 4);
+  assert.match(data.rows[0].drill, /^\/calendar\?date=\d{4}-\d{2}-\d{2}&view=week$/);
+  assert.equal(data.meta.insights, '/calendar/insights?range=last30');
+  assert.equal(typeof data.totals.events, 'number');
+  assert.ok(data.meta.perWeekday && data.meta.resources);
+  assert.ok(data.previousTotals);
+  const admin = await work('Admin', 'calendar', 'count');
+  assert.ok(admin.rows.length >= 12);
 });

@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { DateTime } from 'luxon';
+import { DateTime, IANAZone } from 'luxon';
 import User from '../../models/User.model.js';
 import { Client } from '../../models/Client.model.js';
 import { Team } from '../../models/Team.model.js';
@@ -13,6 +13,9 @@ export const MAX_TIME_MS = 5000;
 export const MONEY_DENIED = 'You don’t have access to money figures.';
 export const TIMEOUT_MESSAGE = 'This report took too long. Try a shorter range or fewer groups.';
 const OTHER = '__other';
+// A ref group whose record is missing but that carries a plain-text name: `text:<name>`.
+export const TEXT_KEY = 'text:';
+const isText = (v) => typeof v === 'string' && v.startsWith(TEXT_KEY);
 const TIME_DIM = 'date';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
@@ -125,7 +128,7 @@ async function labelRefs(user, entry, dims, cells) {
     const dim = entry.dimensions[key];
     if (dim.kind !== 'ref') return;
     wanted[dim.ref] ||= new Set();
-    for (const c of cells) if (c.dims[i] && c.dims[i] !== OTHER) wanted[dim.ref].add(String(c.dims[i]));
+    for (const c of cells) if (c.dims[i] && c.dims[i] !== OTHER && !isText(c.dims[i])) wanted[dim.ref].add(String(c.dims[i]));
   });
   const names = {};
   await Promise.all(Object.entries(wanted).map(async ([ref, ids]) => {
@@ -138,6 +141,7 @@ async function labelRefs(user, entry, dims, cells) {
 
 function labelOf(dim, value, names) {
   if (value === OTHER) return 'Other';
+  if (isText(value)) return value.slice(TEXT_KEY.length);
   if (dim.kind === 'ref') return value == null ? 'Unassigned' : names[dim.ref].get(String(value)) || REFS[dim.ref].missing;
   if (dim.kind === 'bool') return value ? 'Yes' : 'No';
   if (value == null) return dim.kind === 'tag' ? 'No tag' : 'None';
@@ -258,6 +262,8 @@ async function runDataset(user, query, entry, range) {
 
 /** Answer one report query. Every chart in the app goes through here. */
 export async function runQuery(user, query, { now = new Date() } = {}) {
+  // The request validator checks this too; jobs and saved reports call runQuery without it.
+  if (query.zone && !IANAZone.isValidZone(query.zone)) throw fail('Unknown time zone.', 422);
   const entry = getEntry(query.dataset);
   if (!entry) throw fail('Report not found', 404);
   if (entry.money && !seesMoney(user)) throw fail(MONEY_DENIED, 403);

@@ -1,7 +1,7 @@
 import Project from '../../models/Project.model.js';
 import User from '../../models/User.model.js';
 import { Team, TeamActivity, TeamGoal, TeamLink, TeamMember, TeamTask } from '../../models/Team.model.js';
-import { allowedTeamRecipients, currentMember, expectRevision, fail, oid, permit, sameId, scope, teamContext } from './access.js';
+import { allowedTeamRecipients, capabilities, currentMember, expectRevision, fail, oid, permit, sameId, scope, teamContext, workspaceAdmin } from './access.js';
 import { atomic, audit, difference, escapeRegex, insert, pageOf } from './core.js';
 import { teamNotice } from './delivery.js';
 import { eligibleMember } from './membership.js';
@@ -9,6 +9,19 @@ import { eligibleMember } from './membership.js';
 export const projectFilter = (user) => ({
   tenantId: user.tenantId, deleted: false, ...(user.role === 'user' && { createdBy: user.userId }),
 });
+
+/** Ids of the live teams whose work this viewer may see: every team for admins, else owned or joined teams that grant `viewWork`. */
+export async function visibleWorkTeamIds(user, now = new Date()) {
+  const filter = { tenantId: user.tenantId };
+  const admin = workspaceAdmin(user);
+  const memberships = admin ? [] : await TeamMember.find({ ...filter, userId: user.userId, ...currentMember(now) }).select('teamId role kind allow deny').lean();
+  const byTeam = new Map(memberships.map((member) => [String(member.teamId), member]));
+  const teams = await Team.find({
+    ...filter, deletedAt: null,
+    ...(!admin && { $or: [{ ownerId: user.userId }, { _id: { $in: memberships.map((member) => member.teamId) } }] }),
+  }).select('ownerId status roles allow deny').lean();
+  return teams.filter((team) => capabilities(user, team, byTeam.get(String(team._id))).viewWork).map((team) => team._id);
+}
 
 export async function linkedProjectOptions(user, teamId, { q }) {
   const context = await teamContext(user, teamId);
