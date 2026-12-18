@@ -1,0 +1,98 @@
+import { useEffect, useId, useMemo } from "react"
+import { Download, MoreHorizontal } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { downloadCsv } from "@/lib/csv.js"
+import { cn } from "@/lib/utils"
+import { toCsv } from "./csv.js"
+import { otherCurrencies } from "./format.js"
+import { filtersLabel, rangeLabel, useReportScope } from "./params.js"
+import { useReport } from "./useReport.js"
+
+const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "report"
+
+/**
+ * A table of records from one report: top clients, clients at risk, workload. `rowsOf(result)` picks the list,
+ * and each column is `{ header, align?, cell(row, context), csv(row, context) }` where context is `{ currency, meta }`.
+ * It loads, fails, exports and registers its CSV like a `ReportCard`.
+ */
+export function ReportList({ title, description, special, query, rowsOf, columns, rowKey, controls, emptyText = "Nothing in this range.", footer, className }) {
+  const scope = useReportScope()
+  const id = useId()
+  const [state, retry] = useReport({ special, query })
+  const result = state.result
+  const meta = result?.meta || {}
+  const currency = scope.params.currency || meta.currency || meta.currencies?.[0] || null
+  const rows = useMemo(() => (result ? rowsOf(result) : []), [result, rowsOf])
+  const context = useMemo(() => ({ currency, meta }), [currency, meta])
+  const params = scope.params
+  const csv = () => toCsv(rows, columns.map((c) => ({ header: c.header, value: (row) => c.csv(row, context) })), { title, rangeLabel: rangeLabel(params), filtersLabel: filtersLabel(params) })
+
+  useEffect(() => {
+    if (!rows.length || !scope.registry) return undefined
+    scope.registry.current.set(id, { title, csv })
+    return () => scope.registry.current.delete(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, context, params, id, scope.registry])
+
+  const others = otherCurrencies(meta, currency)
+  return (
+    <section className={cn("flex min-w-0 flex-col rounded-xl border bg-card p-4", className)} aria-label={title} aria-busy={state.status === "loading"}>
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">{title}</h2>
+          {description && <p className="text-xs text-muted-foreground">{description}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {controls}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Options for ${title}`}>
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={!rows.length} onSelect={() => downloadCsv(`${slug(title)}.csv`, csv())}>
+                <Download /> Download CSV
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+
+      {state.status === "loading" && <Skeleton className="h-52 w-full" />}
+      {state.status === "error" && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <span>{state.message}</span>
+          <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
+        </div>
+      )}
+      {state.status === "ready" && rows.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>}
+      {state.status === "ready" && rows.length > 0 && (
+        <>
+          <div className="max-h-96 overflow-y-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {columns.map((c) => <TableHead key={c.header} className={c.align === "right" ? "text-right" : undefined}>{c.header}</TableHead>)}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row, index) => (
+                <TableRow key={rowKey(row, index)}>
+                  {columns.map((c) => <TableCell key={c.header} className={c.align === "right" ? "text-right tabular-nums" : undefined}>{c.cell(row, context)}</TableCell>)}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          </div>
+          {footer?.(result)}
+          {others.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Also in {others.join(", ")}</p>}
+        </>
+      )}
+    </section>
+  )
+}

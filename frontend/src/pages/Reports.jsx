@@ -13,10 +13,30 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { downloadCsv } from "@/lib/csv.js"
 import { FilterBar } from "@/components/reports/FilterBar.jsx"
 import { readReportParams, ReportScope, resetParams, toQuery, writeReportParams } from "@/components/reports/params.js"
+import { ActivityTab } from "@/components/reports/tabs/ActivityTab.jsx"
+import { CalendarTab } from "@/components/reports/tabs/CalendarTab.jsx"
+import { ClientsTab } from "@/components/reports/tabs/ClientsTab.jsx"
+import { DocumentsTab } from "@/components/reports/tabs/DocumentsTab.jsx"
+import { MessagingTab } from "@/components/reports/tabs/MessagingTab.jsx"
 import { OverviewTab } from "@/components/reports/tabs/OverviewTab.jsx"
+import { PipelineTab } from "@/components/reports/tabs/PipelineTab.jsx"
+import { ProjectsTab } from "@/components/reports/tabs/ProjectsTab.jsx"
+import { RevenueTab } from "@/components/reports/tabs/RevenueTab.jsx"
+import { TeamsTab } from "@/components/reports/tabs/TeamsTab.jsx"
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
-const TABS = { overview: OverviewTab }
+const TABS = {
+  overview: OverviewTab,
+  revenue: RevenueTab,
+  pipeline: PipelineTab,
+  clients: ClientsTab,
+  projects: ProjectsTab,
+  teams: TeamsTab,
+  calendar: CalendarTab,
+  documents: DocumentsTab,
+  messaging: MessagingTab,
+  activity: ActivityTab,
+}
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
 
 export default function Reports() {

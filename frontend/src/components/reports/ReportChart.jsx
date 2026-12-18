@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom"
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Funnel, FunnelChart, LabelList, Line, LineChart, Pie, PieChart, Rectangle, XAxis, YAxis } from "recharts"
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Funnel, FunnelChart, LabelList, Line, LineChart, Pie, PieChart, Rectangle, XAxis, YAxis } from "recharts"
 
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { formatValue } from "./format.js"
@@ -23,6 +23,11 @@ function openable(open, name) {
       />
     )
   }
+}
+
+// A bar chart; a series marked `line` (the net change, say) is drawn over the stacked bars as a line.
+function Bars({ lines, children, ...rest }) {
+  return lines.length ? <ComposedChart {...rest}>{children}</ComposedChart> : <BarChart {...rest}>{children}</BarChart>
 }
 
 /**
@@ -54,7 +59,7 @@ export function ReportChart({ type, rows, series, format, currency, open, label 
               </Pie>
             </PieChart>
           ) : (
-            <FunnelChart accessibilityLayer>
+            <FunnelChart accessibilityLayer margin={{ right: 96 }}>
               <ChartTooltip content={<ChartTooltipContent hideLabel nameKey="label" formatter={(value, name) => <span className="tabular-nums">{name}: {money(value)}</span>} />} />
               <Funnel data={data} dataKey="value" nameKey="label" isAnimationActive={false} onClick={(item) => item?.payload?.drill && open(item.payload)}>
                 <LabelList position="right" dataKey="label" className="fill-foreground" stroke="none" />
@@ -99,9 +104,9 @@ export function ReportChart({ type, rows, series, format, currency, open, label 
           {series.map((s, i) => <Area key={s.key} dataKey={s.key} type="monotone" stroke={colour(i)} fill={colour(i)} fillOpacity={s.key === "previous" ? 0.05 : 0.2} strokeDasharray={s.key === "previous" ? "4 3" : undefined} isAnimationActive={false} />)}
         </AreaChart>
       ) : (
-        <BarChart {...common}>
+        <Bars {...common} lines={type === "stackedBar" ? series.filter((s) => s.line) : []}>
           {axes}
-          {series.map((s, i) => (
+          {series.map((s, i) => !(type === "stackedBar" && s.line) && (
             <Bar
               key={s.key}
               dataKey={s.key}
@@ -114,7 +119,8 @@ export function ReportChart({ type, rows, series, format, currency, open, label 
               isAnimationActive={false}
             />
           ))}
-        </BarChart>
+          {series.map((s, i) => type === "stackedBar" && s.line && <Line key={s.key} dataKey={s.key} type="monotone" stroke={colour(i)} strokeWidth={2} dot={rows.length < 25} isAnimationActive={false} />)}
+        </Bars>
       )}
     </ChartContainer>
   )

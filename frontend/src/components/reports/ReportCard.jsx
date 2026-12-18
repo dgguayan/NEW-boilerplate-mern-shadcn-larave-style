@@ -43,7 +43,7 @@ export function cardCsv({ title, rows, series, params, compared, firstColumn }) 
  * result as a chart or table. `query` is the card's own part of the query (dataset, measure, groupBy, interval);
  * `special` names a special report (its measure defaults to "value"). Clicking a mark opens the records behind it.
  */
-export function ReportCard({ title, description, query, special, chart = "bar", allowTypes, goodWhen = "up", series: seriesProp, firstColumn, extraActions, className }) {
+export function ReportCard({ title, description, query, special, chart = "bar", allowTypes, goodWhen = "up", series: seriesProp, firstColumn, valueKey = "value", unit: unitProp, rowsOf, footer, extraActions, className }) {
   const scope = useReportScope()
   const navigate = useNavigate()
   const id = useId()
@@ -75,15 +75,16 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
   const currency = picked || scope.params.currency || meta.currency || meta.currencies?.[0] || null
   const view = useMemo(() => {
     if (!result) return null
-    const options = { currency, valueKey: "value" }
-    const base = pivot(result, options)
+    const options = { currency, valueKey }
+    // `rowsOf` lifts a list that is not the result's rows (lost reasons, weekdays) into rows.
+    const base = pivot(rowsOf ? { ...result, rows: rowsOf(result) } : result, options)
     const main = base.series.length ? base.series.map((name) => ({ key: name, label: name })) : seriesProp || [{ key: "value", label: title }]
     const rows = base.rows
     const compared = main.length === 1 && rows.some((row) => row.previous !== null && row.previous !== undefined)
-    const unit = meta.format || (meta.currency || meta.currencies?.length ? "money" : "number")
+    const unit = unitProp || meta.format || (meta.currency || meta.currencies?.length ? "money" : "number")
     return { rows, main, compared, unit, empty: rows.length === 0 || rows.every((row) => main.every((s) => !row[s.key])) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, currency, seriesProp, title])
+  }, [result, currency, seriesProp, title, valueKey, unitProp, rowsOf])
 
   const first = firstColumn || (meta.dims?.[0] === "date" || meta.interval ? "Period" : "Group")
   const params = scope.params
@@ -97,8 +98,10 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
   const open = (row) => row?.drill && navigate(row.drill)
   const types = allowTypes?.length > 1 ? allowTypes : null
   const chartSeries = view && view.compared && !["donut", "funnel"].includes(type) ? [...view.main, { key: "previous", label: "Previous period" }] : view?.main
-  const others = otherCurrencies(meta, currency)
-  const currencies = meta.currencies || []
+  // Counts (lost reasons, deals by owner) have no currency to pick, even when the report has money elsewhere.
+  const isMoney = view?.unit === "money"
+  const others = isMoney ? otherCurrencies(meta, currency) : []
+  const currencies = isMoney ? meta.currencies || [] : []
 
   return (
     <section className={cn("flex min-w-0 flex-col rounded-xl border bg-card p-4", className)} aria-label={title} aria-busy={state.status === "loading"}>
@@ -165,12 +168,13 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
       {state.status === "ready" && !view.empty && (
         <>
           {chart === "number" ? (
-            <p className="py-4 text-3xl font-semibold tabular-nums">{formatValue(result.totals?.value, view.unit, currency)}</p>
+            <p className="py-4 text-3xl font-semibold tabular-nums">{formatValue(result.totals?.[valueKey], view.unit, currency)}</p>
           ) : showData ? (
             <ReportTable rows={view.rows} series={view.main} format={view.unit} currency={currency} firstColumn={first} goodWhen={goodWhen} />
           ) : (
             <ReportChart type={type} rows={view.rows} series={chartSeries} format={view.unit} currency={currency} open={open} label={title} />
           )}
+          {footer?.(result)}
           {others.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Also in {others.join(", ")}</p>}
         </>
       )}
