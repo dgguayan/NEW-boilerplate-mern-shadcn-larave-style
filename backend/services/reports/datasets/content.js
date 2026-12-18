@@ -160,16 +160,26 @@ register({
   module: 'messaging',
   kind: 'dataset',
   roles: ADMINS,
-  // The conversation's type is only looked up when the report groups or filters by it.
-  source: async (user, { dims = [], filters = {} } = {}) => ({
-    model: Message,
-    // Join notices and the like are not messages anyone wrote.
-    match: { tenantId: user.tenantId, kind: 'text' },
-    pre: dims.includes('conversationType') || filters.conversationType ? [
-      { $lookup: { from: Conversation.collection.name, localField: 'conversationId', foreignField: '_id', as: '_conv' } },
-      { $project: { createdAt: 1, conversationId: 1, conversationType: { $arrayElemAt: ['$_conv.type', 0] } } },
-    ] : [],
-  }),
+  // The conversation type is only worked out when the report groups or filters by it. Group chats are
+  // few, so their ids are read once and every other conversation is direct (no per-message join).
+  source: async (user, { dims = [], filters = {} } = {}) => {
+    const byType = dims.includes('conversationType') || filters.conversationType;
+    let groupIds = [];
+    if (byType) {
+      try {
+        groupIds = (await Conversation.find({ tenantId: user.tenantId, type: 'group' }).select('_id').maxTimeMS(MAX_TIME_MS).lean()).map((c) => c._id);
+      } catch (err) {
+        if (err?.code === 50 || err?.codeName === 'MaxTimeMSExpired') throw fail(TIMEOUT_MESSAGE);
+        throw err;
+      }
+    }
+    return {
+      model: Message,
+      // Join notices and the like are not messages anyone wrote.
+      match: { tenantId: user.tenantId, kind: 'text' },
+      pre: byType ? [{ $addFields: { conversationType: { $cond: [{ $in: ['$conversationId', groupIds] }, 'group', 'direct'] } } }] : [],
+    };
+  },
   earlyDate: { createdAt: 'createdAt' },
   dateFields: ['createdAt'],
   defaultDateField: 'createdAt',
