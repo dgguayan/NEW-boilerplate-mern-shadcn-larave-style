@@ -5,6 +5,7 @@ import authMiddleware from '../middlewares/auth.middleware.js';
 import tenantMiddleware from '../middlewares/tenant.middleware.js';
 import validate from '../middlewares/validate.middleware.js';
 import {
+  alertSchema, alertUpdateSchema, goalSchema, goalUpdateSchema, scheduleSchema, scheduleUpdateSchema,
   dashboardSchema, dashboardUpdateSchema, defaultSchema, favoriteSchema, noteSchema, overviewSchema, querySchema, runSchema, savedListSchema, savedSchema, savedUpdateSchema,
 } from '../validators/reports.validators.js';
 
@@ -41,5 +42,27 @@ router.get('/dashboards/:id', controller.getDashboard);
 router.patch('/dashboards/:id', validate(dashboardUpdateSchema), controller.updateDashboard);
 router.delete('/dashboards/:id', controller.deleteDashboard);
 router.put('/dashboards/:id/default', validate(defaultSchema), controller.defaultDashboard);
+
+router.get('/goals', controller.listGoals);
+router.post('/goals', validate(goalSchema), controller.createGoal);
+router.get('/goals/:id', controller.getGoal);
+router.patch('/goals/:id', validate(goalUpdateSchema), controller.updateGoal);
+router.delete('/goals/:id', controller.deleteGoal);
+
+router.get('/schedules', controller.listSchedules);
+router.post('/schedules', validate(scheduleSchema), controller.createSchedule);
+router.get('/schedules/:id', controller.getSchedule);
+router.patch('/schedules/:id', validate(scheduleUpdateSchema), controller.updateSchedule);
+router.delete('/schedules/:id', controller.deleteSchedule);
+router.post('/schedules/:id/run-now', controller.runSchedule);
+
+router.get('/snapshots', controller.listSnapshots);
+router.get('/snapshots/:id', controller.getSnapshot);
+
+router.get('/alerts', controller.listAlerts);
+router.post('/alerts', validate(alertSchema), controller.createAlert);
+router.get('/alerts/:id', controller.getAlert);
+router.patch('/alerts/:id', validate(alertUpdateSchema), controller.updateAlert);
+router.delete('/alerts/:id', controller.deleteAlert);
 
 export default router;

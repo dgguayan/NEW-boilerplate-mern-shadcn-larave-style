@@ -41,10 +41,10 @@ export async function visibleFilter(user) {
   };
 }
 
-const canManage = (user, item) => isAdmin(user) || same(item.ownerId, user.userId);
+export const canManage = (user, item) => isAdmin(user) || same(item.ownerId, user.userId);
 
 /** Normalise visibility + teamId: `team` needs a team the caller belongs to (admins: any live team in the workspace). */
-async function resolveSharing(user, visibility, teamId) {
+export async function resolveSharing(user, visibility, teamId) {
   if (visibility !== 'team') return { visibility, teamId: null };
   if (!teamId || !mongoose.isValidObjectId(teamId)) throw fail('Pick a team to share with.', 422);
   const team = await Team.findOne({ _id: teamId, tenantId: user.tenantId, deletedAt: null }).select('_id').lean();
@@ -77,7 +77,7 @@ function unavailableReason(user, config) {
 
 // ---------------------------------------------------------------- saved reports
 
-async function names(ids) {
+export async function names(ids) {
   const users = await User.find({ _id: { $in: ids } }).select('name').lean();
   return new Map(users.map((u) => [String(u._id), u.name]));
 }

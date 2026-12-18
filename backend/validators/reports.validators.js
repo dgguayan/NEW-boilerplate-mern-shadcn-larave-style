@@ -122,3 +122,72 @@ export const noteSchema = Joi.object({
   date: day.required(),
   text: Joi.string().trim().min(1).max(200).required(),
 });
+
+const timeZone = zone.default('UTC');
+const people = Joi.array().items(objectId).min(1).max(50);
+
+export const goalSchema = Joi.object({
+  name: name.required(),
+  config: configSchema.required(),
+  target: Joi.number().greater(0).max(1e15).required(),
+  period: Joi.string().valid('month', 'quarter', 'year').required(),
+  timeZone,
+  visibility: visibility.default('private'),
+  teamId: objectId.allow(null),
+});
+export const goalUpdateSchema = Joi.object({
+  name,
+  config: configSchema,
+  target: Joi.number().greater(0).max(1e15),
+  period: Joi.string().valid('month', 'quarter', 'year'),
+  timeZone: zone,
+  visibility,
+  teamId: objectId.allow(null),
+}).min(1);
+
+const hour = Joi.number().integer().min(0).max(23);
+export const scheduleSchema = Joi.object({
+  savedReportId: objectId,
+  dashboardId: objectId,
+  frequency: Joi.string().valid('daily', 'weekly', 'monthly').required(),
+  weekday: Joi.number().integer().min(1).max(7).when('frequency', { is: 'weekly', then: Joi.required(), otherwise: Joi.any().strip() }),
+  monthDay: Joi.number().integer().min(1).max(28).when('frequency', { is: 'monthly', then: Joi.required(), otherwise: Joi.any().strip() }),
+  hour: hour.default(8),
+  timeZone,
+  recipients: people,
+  active: Joi.boolean().default(true),
+}).xor('savedReportId', 'dashboardId');
+export const scheduleUpdateSchema = Joi.object({
+  savedReportId: objectId,
+  dashboardId: objectId,
+  frequency: Joi.string().valid('daily', 'weekly', 'monthly'),
+  weekday: Joi.number().integer().min(1).max(7),
+  monthDay: Joi.number().integer().min(1).max(28),
+  hour,
+  timeZone: zone,
+  recipients: people,
+  active: Joi.boolean(),
+}).min(1).oxor('savedReportId', 'dashboardId');
+
+export const alertSchema = Joi.object({
+  name: name.required(),
+  config: configSchema.required(),
+  condition: Joi.string().valid('above', 'below', 'changeBy').required(),
+  threshold: Joi.number().min(-1e15).max(1e15).required(),
+  timeZone,
+  checkEvery: Joi.string().valid('hour', 'day').default('day'),
+  recipients: people,
+  cooldownHours: Joi.number().min(0).max(720).default(24),
+  active: Joi.boolean().default(true),
+});
+export const alertUpdateSchema = Joi.object({
+  name,
+  config: configSchema,
+  condition: Joi.string().valid('above', 'below', 'changeBy'),
+  threshold: Joi.number().min(-1e15).max(1e15),
+  timeZone: zone,
+  checkEvery: Joi.string().valid('hour', 'day'),
+  recipients: people,
+  cooldownHours: Joi.number().min(0).max(720),
+  active: Joi.boolean(),
+}).min(1);

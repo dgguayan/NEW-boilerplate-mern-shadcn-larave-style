@@ -7,6 +7,8 @@ import '../services/reports/datasets/content.js';
 import { overview as buildOverview } from '../services/reports/overview.js';
 import { seesMoney } from '../services/clients/access.js';
 import * as library from '../services/reports/library.js';
+import * as goals from '../services/reports/goals.js';
+import * as jobs from '../services/reports/jobs.js';
 import { audit } from '../utils/audit.js';
 import * as apiResponse from '../utils/apiResponse.js';
 
@@ -82,5 +84,68 @@ export const listNotes = handle(async (req, res) => apiResponse.success(res, awa
 export const createNote = handle(async (req, res) => apiResponse.created(res, await library.createNote(req.user, req.params.id, req.body)));
 export const deleteNote = handle(async (req, res) => {
   await library.deleteNote(req.user, req.params.noteId);
+  apiResponse.success(res, {});
+});
+
+export const listGoals = handle(async (req, res) => apiResponse.success(res, await goals.listGoals(req.user)));
+export const createGoal = handle(async (req, res) => {
+  const out = await goals.createGoal(req.user, req.body);
+  log(req, 'goal.created', 'goal', out.goal, `Created goal “${out.goal.name}”`);
+  apiResponse.created(res, out);
+});
+export const getGoal = handle(async (req, res) => apiResponse.success(res, await goals.getGoal(req.user, req.params.id)));
+export const updateGoal = handle(async (req, res) => {
+  const out = await goals.updateGoal(req.user, req.params.id, req.body);
+  log(req, 'goal.updated', 'goal', out.goal, `Updated goal “${out.goal.name}”`);
+  apiResponse.success(res, out);
+});
+export const deleteGoal = handle(async (req, res) => {
+  const goal = await goals.deleteGoal(req.user, req.params.id);
+  log(req, 'goal.deleted', 'goal', goal, `Deleted goal “${goal.name}”`);
+  apiResponse.success(res, {});
+});
+
+const scheduleLabel = (item) => ({ id: item.id, name: `${item.target.type} schedule (${item.frequency})` });
+export const listSchedules = handle(async (req, res) => apiResponse.success(res, await jobs.listSchedules(req.user)));
+export const createSchedule = handle(async (req, res) => {
+  const item = await jobs.createSchedule(req.user, req.body);
+  log(req, 'schedule.created', 'schedule', scheduleLabel(item), `Scheduled a ${item.frequency} ${item.target.type}`);
+  apiResponse.created(res, item);
+});
+export const getSchedule = handle(async (req, res) => apiResponse.success(res, await jobs.getSchedule(req.user, req.params.id)));
+export const updateSchedule = handle(async (req, res) => {
+  const { item } = await jobs.updateSchedule(req.user, req.params.id, req.body);
+  log(req, 'schedule.updated', 'schedule', scheduleLabel(item), `Updated a ${item.frequency} ${item.target.type} schedule`);
+  apiResponse.success(res, item);
+});
+export const deleteSchedule = handle(async (req, res) => {
+  const old = await jobs.deleteSchedule(req.user, req.params.id);
+  log(req, 'schedule.deleted', 'schedule', { id: old._id, name: `${old.frequency} schedule` }, `Deleted a ${old.frequency} schedule`);
+  apiResponse.success(res, {});
+});
+export const runSchedule = handle(async (req, res) => {
+  const out = await jobs.runScheduleNow(req.user, req.params.id);
+  log(req, 'schedule.run', 'schedule', { id: req.params.id, name: 'schedule' }, `Sent a scheduled report now to ${out.sent} ${out.sent === 1 ? 'person' : 'people'}`);
+  apiResponse.success(res, out);
+});
+
+export const listSnapshots = handle(async (req, res) => apiResponse.success(res, await jobs.listSnapshots(req.user)));
+export const getSnapshot = handle(async (req, res) => apiResponse.success(res, await jobs.getSnapshot(req.user, req.params.id)));
+
+export const listAlerts = handle(async (req, res) => apiResponse.success(res, await jobs.listAlerts(req.user)));
+export const createAlert = handle(async (req, res) => {
+  const item = await jobs.createAlert(req.user, req.body);
+  log(req, 'alert.created', 'alert', item, `Created alert “${item.name}”`);
+  apiResponse.created(res, item);
+});
+export const getAlert = handle(async (req, res) => apiResponse.success(res, await jobs.getAlert(req.user, req.params.id)));
+export const updateAlert = handle(async (req, res) => {
+  const { item } = await jobs.updateAlert(req.user, req.params.id, req.body);
+  log(req, 'alert.updated', 'alert', item, `Updated alert “${item.name}”`);
+  apiResponse.success(res, item);
+});
+export const deleteAlert = handle(async (req, res) => {
+  const old = await jobs.deleteAlert(req.user, req.params.id);
+  log(req, 'alert.deleted', 'alert', old, `Deleted alert “${old.name}”`);
   apiResponse.success(res, {});
 });
