@@ -49,11 +49,10 @@ export function changeTone(change, goodWhen = "up") {
  */
 export function tableOf(result, { currency, valueKey = "value" } = {}) {
   const meta = result?.meta || {}
-  const dims = meta.dims || []
   const rows = (result?.rows || [])
     .filter((row) => !currency || !row.currency || row.currency === currency)
     .map((row) => {
-      const keys = row.keys ? dims.map((d) => row.keys[d]).filter(Boolean) : []
+      const keys = row.keys ? keyList(row, meta) : []
       const label = row.keys ? keys.map((k) => k.label).join(" · ") || "Total" : row.label ?? String(row.key ?? "")
       const key = row.keys ? keys.map((k) => k.value).join("|") : String(row.key ?? row.stage ?? row.bucket ?? row.label ?? "")
       return { ...row, key, label, value: Number(row[valueKey] ?? 0), change: row.change ?? null, previous: row.previous ?? null, drill: row.drill ?? null }
@@ -61,22 +60,31 @@ export function tableOf(result, { currency, valueKey = "value" } = {}) {
   return { rows, meta, format: meta.format || (meta.currency || meta.currencies?.length ? "money" : "number") }
 }
 
-/** Rows with two groupings (`a · b`) turned into one row per first group with a column per second group. */
+// A row's own keys, the time bucket first: `meta.dims` lists only the groupBy dimensions, and a
+// special report such as revenueSummary lists none, so the row is the source of truth.
+function keyList(row, meta) {
+  const names = Object.keys(row.keys)
+  const ordered = [...(names.includes("date") ? ["date"] : []), ...(meta.dims || []).filter((d) => d !== "date"), ...names]
+  return [...new Set(ordered)].map((name) => row.keys[name]).filter(Boolean)
+}
+
+/** Rows with a time bucket or two groupings turned into one row per first key with a column per the rest. */
 export function pivot(result, options = {}) {
-  const dims = result?.meta?.dims || []
-  const { rows } = tableOf(result, options)
-  if (dims.length < 2) return { rows, series: [] }
+  const { rows: flat } = tableOf(result, options)
+  const sources = (result?.rows || []).filter((row) => !options.currency || !row.currency || row.currency === options.currency)
+  const split = sources.length > 0 && sources.every((row) => row.keys && keyList(row, result.meta || {}).length > 1)
+  if (!split) return { rows: flat, series: [] }
   const series = []
   const byGroup = new Map()
-  for (const row of rows) {
-    const [group, ...rest] = row.label.split(" · ")
-    const name = rest.join(" · ")
+  flat.forEach((row, i) => {
+    const [group, ...rest] = keyList(sources[i], result.meta || {})
+    const name = rest.map((k) => k.label).join(" · ")
     if (!series.includes(name)) series.push(name)
-    if (!byGroup.has(group)) byGroup.set(group, { key: group, label: group, drill: row.drill, value: 0 })
-    const entry = byGroup.get(group)
-    entry[name] = row.value
+    if (!byGroup.has(group.value)) byGroup.set(group.value, { key: String(group.value), label: group.label, drill: row.drill, value: 0 })
+    const entry = byGroup.get(group.value)
+    entry[name] = (entry[name] || 0) + row.value
     entry.value += row.value
-  }
+  })
   return { rows: [...byGroup.values()], series }
 }
 

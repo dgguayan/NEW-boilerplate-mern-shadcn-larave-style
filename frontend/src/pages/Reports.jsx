@@ -43,7 +43,7 @@ export default function Reports() {
   const reset = useCallback(() => setSearchParams((current) => resetParams(current), { replace: true }), [setSearchParams])
 
   const scope = useMemo(
-    () => ({ params: { ...params, tab }, base: toQuery(params, ZONE), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change }),
+    () => ({ params: { ...params, tab }, base: toQuery(params, ZONE, tab), zone: ZONE, seesMoney: Boolean(catalog?.seesMoney), registry, setParams: change }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [searchParams, catalog, tab, change],
   )

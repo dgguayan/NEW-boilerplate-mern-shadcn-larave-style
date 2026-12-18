@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { readReportParams, toOverviewParams, toQuery, writeReportParams } from "./params.js"
+import { cardBody, readReportParams, toOverviewParams, toQuery, writeReportParams } from "./params.js"
 
 describe("readReportParams", () => {
   it("falls back to the defaults", () => {
@@ -44,5 +44,26 @@ describe("toOverviewParams", () => {
     expect(toOverviewParams(readReportParams(new URLSearchParams("range=custom&from=2026-01-01&to=2026-01-31&currency=EUR")), "UTC"))
       .toEqual({ from: "2026-01-01", to: "2026-01-31", currency: "EUR", zone: "UTC" })
     expect(toOverviewParams(readReportParams(new URLSearchParams("compare=year")), "UTC")).toEqual({ range: "last90", compare: "year", zone: "UTC" })
+  })
+})
+
+describe("filters by tab", () => {
+  it("leaves out a filter the tab does not use", () => {
+    const params = readReportParams(new URLSearchParams("owner=u1&client=c1&tag=vip"))
+    expect(toQuery(params, "UTC", "revenue").filters).toEqual({ client: "c1" })
+    expect(toQuery(params, "UTC", "messaging").filters).toEqual({})
+    expect(toQuery(params, "UTC").filters).toEqual({ owner: "u1", client: "c1", tag: "vip" })
+  })
+})
+
+describe("cardBody", () => {
+  const base = toQuery(readReportParams(new URLSearchParams("range=lastYear&compare=previous")), "UTC")
+  it("uses the page's range and comparison", () => {
+    expect(cardBody({ query: { dataset: "x", measure: "count" }, base })).toMatchObject({ range: { preset: "lastYear" }, compare: "previous" })
+  })
+  it("lets a card keep its own range and drops the comparison", () => {
+    const body = cardBody({ query: { dataset: "x", measure: "count", range: { preset: "today" } }, base })
+    expect(body.range).toEqual({ preset: "today" })
+    expect(body).not.toHaveProperty("compare")
   })
 })

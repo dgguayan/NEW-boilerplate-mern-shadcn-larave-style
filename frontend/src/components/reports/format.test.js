@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { changeTone, formatChange, formatValue, tableOf } from "./format.js"
+import { changeTone, formatChange, formatValue, pivot, tableOf } from "./format.js"
 
 describe("formatChange", () => {
   it("shows a dash when there is nothing to compare with", () => {
@@ -60,5 +60,33 @@ describe("tableOf", () => {
     expect(tableOf(result, { currency: "EUR" }).rows).toMatchObject([{ key: "paid", label: "Paid", value: 7, drill: "/a", change: null, previous: null }])
     expect(tableOf({ rows: [], meta: {} }).rows).toEqual([])
     expect(tableOf(null).rows).toEqual([])
+  })
+})
+
+describe("time series labels", () => {
+  const date = (value, label) => ({ date: { value, label } })
+  it("labels an engine time series from the row's own date key", () => {
+    const result = { meta: { dims: [], interval: "week" }, rows: [{ keys: date("2026-03-02", "Mar 2"), value: 3 }, { keys: date("2026-03-09", "Mar 9"), value: 4 }] }
+    expect(tableOf(result).rows.map((r) => [r.key, r.label])).toEqual([["2026-03-02", "Mar 2"], ["2026-03-09", "Mar 9"]])
+    expect(pivot(result).series).toEqual([])
+  })
+  it("labels a revenueSummary row, which lists no dims", () => {
+    const result = { meta: { currency: "USD", currencies: ["USD"], interval: "month" }, rows: [{ keys: date("2026-03-01", "Mar 2026"), invoiced: 10, collected: 5, value: 10 }] }
+    expect(tableOf(result).rows[0]).toMatchObject({ key: "2026-03-01", label: "Mar 2026", invoiced: 10, collected: 5 })
+  })
+  it("splits a grouped time series into one column per group, even when a name contains the separator", () => {
+    const keys = (d, s, name) => ({ date: { value: d, label: d }, status: { value: s, label: name } })
+    const result = {
+      meta: { dims: ["status"], interval: "month" },
+      rows: [
+        { keys: keys("2026-01-01", "a", "Open · new"), value: 1 },
+        { keys: keys("2026-01-01", "b", "Done"), value: 2 },
+        { keys: keys("2026-02-01", "a", "Open · new"), value: 3 },
+      ],
+    }
+    const out = pivot(result)
+    expect(out.series).toEqual(["Open · new", "Done"])
+    expect(out.rows).toHaveLength(2)
+    expect(out.rows[0]).toMatchObject({ label: "2026-01-01", "Open · new": 1, Done: 2, value: 3 })
   })
 })

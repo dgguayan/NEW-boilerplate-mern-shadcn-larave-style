@@ -87,9 +87,11 @@ export const resetParams = (searchParams) => writeReportParams(new URLSearchPara
 const rangeOf = (params) => (params.range === "custom" && params.from && params.to ? { from: params.from, to: params.to } : { preset: params.range === "custom" ? DEFAULTS.range : params.range })
 
 /** The body `POST /reports/query` takes, minus dataset and measure. */
-export function toQuery(params, zone) {
+export function toQuery(params, zone, tab) {
   const filters = {}
-  for (const key of FILTER_KEYS) if (params[key]) filters[key] = params[key]
+  // A filter the tab does not use may still sit in the address bar; it must not narrow what the tab shows.
+  const used = tab ? FILTERS_BY_TAB[tab] || [] : FILTER_KEYS
+  for (const key of FILTER_KEYS) if (params[key] && used.includes(key)) filters[key] = params[key]
   return { range: rangeOf(params), ...(params.compare && { compare: params.compare }), filters, zone }
 }
 
@@ -111,3 +113,17 @@ export const filtersLabel = (params) => FILTER_KEYS.filter((k) => params[k]).map
 /** What every card and tab on the Reports page shares: the params, the query base, the time zone and the export list. */
 export const ReportScope = createContext(null)
 export const useReportScope = () => useContext(ReportScope)
+
+/** The request body of one card: the page's range, comparison and filters, unless the card sets its own range. */
+export function cardBody({ special, query, base, currency }) {
+  const own = Boolean(query?.range)
+  return {
+    ...(special ? { dataset: special, measure: "value" } : {}),
+    ...query,
+    range: own ? query.range : base.range,
+    // A card with its own range is a snapshot; comparing it with an earlier period means nothing.
+    ...(!own && base.compare && { compare: base.compare }),
+    zone: base.zone,
+    filters: { ...query?.filters, ...base.filters, ...(currency && { currency }) },
+  }
+}

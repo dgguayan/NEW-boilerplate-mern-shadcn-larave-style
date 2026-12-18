@@ -20,8 +20,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { downloadCsv } from "@/lib/csv.js"
 import { cn } from "@/lib/utils"
 import { toCsv } from "./csv.js"
-import { formatChange, formatValue, otherCurrencies, pivot, tableOf } from "./format.js"
-import { filtersLabel, rangeLabel, useReportScope } from "./params.js"
+import { formatChange, formatValue, otherCurrencies, pivot } from "./format.js"
+import { cardBody, filtersLabel, rangeLabel, useReportScope } from "./params.js"
 import { ReportChart } from "./ReportChart.jsx"
 import { ReportTable } from "./ReportTable.jsx"
 
@@ -54,14 +54,7 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
   const [state, setState] = useState({ status: "loading" })
 
   const body = useMemo(
-    () => ({
-      ...(special ? { dataset: special, measure: "value" } : {}),
-      ...query,
-      range: scope.base.range,
-      ...(scope.base.compare && { compare: scope.base.compare }),
-      zone: scope.base.zone,
-      filters: { ...query?.filters, ...scope.base.filters, ...(picked && { currency: picked }) },
-    }),
+    () => cardBody({ special, query, base: scope.base, currency: picked }),
     [special, query, scope.base, picked],
   )
   const bodyKey = JSON.stringify(body)
@@ -83,7 +76,7 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
   const view = useMemo(() => {
     if (!result) return null
     const options = { currency, valueKey: "value" }
-    const base = (meta.dims || []).length > 1 ? pivot(result, options) : { ...tableOf(result, options), series: [] }
+    const base = pivot(result, options)
     const main = base.series.length ? base.series.map((name) => ({ key: name, label: name })) : seriesProp || [{ key: "value", label: title }]
     const rows = base.rows
     const compared = main.length === 1 && rows.some((row) => row.previous !== null && row.previous !== undefined)
