@@ -55,7 +55,9 @@ export function tableOf(result, { currency, valueKey = "value" } = {}) {
       const keys = row.keys ? keyList(row, meta) : []
       const label = row.keys ? keys.map((k) => k.label).join(" · ") || "Total" : row.label ?? String(row.key ?? "")
       const key = row.keys ? keys.map((k) => k.value).join("|") : String(row.key ?? row.stage ?? row.bucket ?? row.label ?? "")
-      return { ...row, key, label, value: Number(row[valueKey] ?? 0), change: row.change ?? null, previous: row.previous ?? null, drill: row.drill ?? null }
+      // A row can count different records in different fields (`drills`); the field shown decides which link is the row's.
+      const own = row.drills?.[valueKey]
+      return { ...row, key, label, value: Number(row[valueKey] ?? 0), change: row.change ?? null, previous: row.previous ?? null, drill: own ?? row.drill ?? null, ...((own || valueKey !== "value") && { drills: undefined }) }
     })
   return { rows, meta, format: meta.format || (meta.currency || meta.currencies?.length ? "money" : "number") }
 }
@@ -92,7 +94,8 @@ const seriesKey = (keys) => `s_${keys.map((k) => encodeURIComponent(groupValue(k
 
 /**
  * Rows with a time bucket or two groupings turned into one row per first key with a column per the rest. `series` is
- * `[{ key, label }]`: the key comes from the groups' values, the label is only what is shown.
+ * `[{ key, label }]`: the key comes from the groups' values, the label is only what is shown. Each row keeps a link per series
+ * (`drills`), and its own `drill` is for the row as a whole, without the split.
  */
 export function pivot(result, options = {}) {
   const { rows: flat } = tableOf(result, options)
@@ -109,13 +112,17 @@ export function pivot(result, options = {}) {
     const name = seriesKey(rest)
     if (!series.has(name)) series.set(name, { key: name, label: rest.map((k) => k.label).join(" · ") })
     const at = groupValue(group)
-    if (!byGroup.has(at)) byGroup.set(at, { key: at, label: group.label, drill: row.drill, value: 0 })
+    if (!byGroup.has(at)) byGroup.set(at, { key: at, label: group.label, drill: sources[i].rowDrill ?? row.drill, drills: {}, value: 0 })
     const entry = byGroup.get(at)
     entry[name] = (entry[name] || 0) + row.value
+    entry.drills[name] = row.drill
     entry.value += row.value
   })
   return { rows: groupsOf([...byGroup.values()]), series: tellApart([...series.values()]) }
 }
+
+/** Where a mark leads: a series' own records when the row keeps a link per series, else the row's. The earlier period has none. */
+export const linkOf = (row, series) => (series?.key === "previous" ? null : row?.drills ? row.drills[series.key] : row?.drill) || null
 
 /** Other currencies the result has figures in: "Also in EUR, GBP". */
 export const otherCurrencies = (meta, current) => (meta?.currencies || []).filter((c) => c !== current)

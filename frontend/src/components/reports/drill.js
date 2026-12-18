@@ -1,6 +1,6 @@
-import { DateTime } from "luxon"
+import { DateTime, IANAZone } from "luxon"
 
-import { DEAL_STAGES, isOverdue, SOURCES, STATUSES, TIERS } from "../clients/format.js"
+import { DEAL_STAGES, isOverdue, SENTIMENTS, SOURCES, STATUSES, TIERS } from "../clients/format.js"
 
 // What a report link puts in the address of another page, read into filters that page can apply.
 // Each parser returns `{ filters, ignored }`: a value the page can't use (a mistyped status, a person
@@ -8,6 +8,36 @@ import { DEAL_STAGES, isOverdue, SOURCES, STATUSES, TIERS } from "../clients/for
 // shows everything it can plus one notice instead of an empty table.
 
 export const DRILL_NOTICE = "Some report filters couldn’t be applied here."
+
+// What a report link says its page can't show (`miss` in the address), and what a page found it couldn't use.
+const MISS_LABELS = {
+  dates: "dates", group: "“Other” group", currency: "currency", owner: "owner", client: "client", team: "team", tag: "tag", status: "status",
+  source: "client source", user: "person", folder: "folder", changes: "status changes", linkStatus: "link status", assignee: "assignee",
+}
+// Some lists need their own sentence.
+const MISS_SENTENCES = {
+  tasks: "Showing your teams. Tasks from several teams can’t be listed in one place.",
+  activity: "The report counts views, downloads and other activity, which isn’t listed here.",
+  events: "The report leaves out drafts and cancelled events; this week shows them too.",
+}
+const missCode = (key) => (/(?:From|To)$|^(?:from|to|expected)$/.test(key) ? "dates" : key.replace(/Id$|Text$/, ""))
+const inWords = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`)
+
+/**
+ * The toast of a page that can't show exactly what a figure counted, or "" when it can. `raw` is the link's own params
+ * (its `miss` list is read here), `ignored` the ones the page couldn't use, `noun` what the page lists.
+ */
+export function noticeText(raw, ignored = [], noun) {
+  const codes = [...new Set([...String(raw?.miss || "").split(",").filter(Boolean), ...ignored.map(missCode)])]
+  if (!codes.length) return ""
+  const own = codes.filter((code) => MISS_SENTENCES[code]).map((code) => MISS_SENTENCES[code])
+  const rest = codes.filter((code) => !MISS_SENTENCES[code])
+  if (!rest.length) return own.join(" ")
+  if (!noun) return [...own, DRILL_NOTICE].join(" ")
+  const applied = Object.keys(raw || {}).some((key) => !["miss", "zone", "files"].includes(key) && !ignored.includes(key))
+  const labels = inWords(rest.map((code) => MISS_LABELS[code] || code))
+  return [`Showing all ${applied ? "matching " : ""}${noun}. The report’s ${labels} can’t be applied here.`, ...own].join(" ")
+}
 
 const DAY_MS = 86_400_000
 const HEX = /^[0-9a-f]{24}$/i
@@ -22,6 +52,8 @@ export const MARKER_VALUE = "reports"
 export const APPLIED_VALUE = "reports-applied"
 export const isFromReports = (params) => [MARKER_VALUE, APPLIED_VALUE].includes(params.get(MARKER))
 
+const ALONGSIDE = ["zone", "miss"]
+
 /**
  * The drill in an address: `fresh` (just arrived from Reports: every key is read), `applied` (only `ownKeys`, the
  * ones no table column uses, are read), `raw` (those values or null) and `present` (any of `keys` in the address,
@@ -30,7 +62,9 @@ export const isFromReports = (params) => [MARKER_VALUE, APPLIED_VALUE].includes(
 export function readDrill(params, keys, ownKeys = keys) {
   const fresh = params.get(MARKER) === MARKER_VALUE
   const applied = params.get(MARKER) === APPLIED_VALUE
-  return { fresh, applied, raw: pickDrill(params, fresh ? keys : ownKeys), present: Boolean(pickDrill(params, keys)) }
+  // The zone and what a page can't show travel with the filters; neither is one.
+  const raw = pickDrill(params, [...(fresh ? keys : ownKeys), ...ALONGSIDE])
+  return { fresh, applied, raw: raw && Object.keys(raw).join() !== "zone" ? raw : null, present: Boolean(pickDrill(params, keys)) }
 }
 
 /** A drill link with the marker. A link with no filters (an "Other" group, a plain page) is left as it is. */
@@ -40,7 +74,7 @@ export const reportHref = (to) => (typeof to === "string" && to.includes("?") ? 
 export function clearDrillParams(params, keys) {
   const next = new URLSearchParams(params)
   next.delete(MARKER)
-  keys.forEach((key) => next.delete(key))
+  for (const key of [...keys, ...ALONGSIDE]) next.delete(key)
   return next
 }
 
@@ -64,12 +98,23 @@ const day = (value) => (ISO_DAY.test(value) && DateTime.fromISO(value).isValid ?
 // A reference to a record: a real id, and (when the page knows who exists) one of them.
 const ref = (known) => (value) => (HEX.test(value) && (!known || known.has(value)) ? value : undefined)
 const flag = (value) => (["1", "true"].includes(value) ? true : undefined)
+const yesNo = (value) => (value === "0" ? false : flag(value))
+const zoneName = (value) => (IANAZone.isValidZone(value) ? value : undefined)
+/** A group with no value: no owner, no date, no tag. */
+export const NONE = "~none"
+const orNone = (rule) => (value) => (value === NONE ? NONE : rule(value))
+const text = (value) => value || undefined
+const SENTIMENT = oneOf(SENTIMENTS)
+/** `{ <name>From, <name>To }`, each read by `day`. */
+const DAYS = (names, rule = (_key, clean) => clean) => Object.fromEntries(names.flatMap((name) => [`${name}From`, `${name}To`]).map((key) => [key, rule(key, day)]))
+const dayKeys = (...names) => names.flatMap((name) => [`${name}From`, `${name}To`])
 
 function build(raw, rules) {
   const filters = {}
   const ignored = []
   for (const [key, value] of Object.entries(raw || {})) {
-    const clean = rules[key]?.(value)
+    if (key === "miss") continue // said by the notice
+    const clean = key === "zone" ? zoneName(value) : rules[key]?.(value)
     if (clean === undefined) ignored.push(key)
     else filters[key] = clean
   }
@@ -85,35 +130,47 @@ const inDays = (value, from, to, zone) => {
   return Boolean(at) && (!from || at >= from) && (!to || at <= to)
 }
 const same = (a, b) => String(a ?? "") === String(b ?? "")
+const sameOrNone = (value, wanted) => (wanted === NONE ? !value : same(value, wanted))
+
+/**
+ * Who a page's rows belong to, from `[id, name]` pairs (an id or a name may be missing). `clean` maps an id to its name only
+ * where the name stands for that id alone: the table's filter is by name and ignores case, so a shared name would open both.
+ */
+export function peopleOf(pairs) {
+  const ids = new Set()
+  const names = new Set()
+  const namesOf = new Map()
+  const idsOf = new Map()
+  const add = (map, key, value) => map.set(key, (map.get(key) || new Set()).add(value))
+  for (const [rawId, name] of pairs) {
+    const id = rawId ? String(rawId) : ""
+    if (id) ids.add(id)
+    if (name) names.add(name)
+    add(namesOf, id, name || "")
+    if (name) add(idsOf, name.toLowerCase(), id)
+  }
+  const clean = new Map()
+  for (const id of ids) {
+    const [name, ...more] = namesOf.get(id)
+    if (name && !more.length && idsOf.get(name.toLowerCase()).size === 1) clean.set(id, name)
+  }
+  return { ids, names, clean }
+}
 
 /* ── Clients directory ─────────────────────────────────── */
 
-export const CLIENT_DRILL_KEYS = ["status", "tier", "source", "owner", "team", "tag", "tags", "health", "noContactDays"]
-
-/** `known`: `ownerIds`, `teamIds` and `tags` are sets of what exists (null skips the check). */
-export function clientsDrill(raw, known = {}) {
-  const tags = known.tags && new Set([...known.tags].map((t) => t.toLowerCase()))
-  return build(raw, {
-    status: oneOf(STATUSES),
-    tier: oneOf(TIERS),
-    source: oneOf(SOURCES),
-    owner: ref(known.ownerIds),
-    team: ref(known.teamIds),
-    tag: (value) => (!tags || tags.has(value.toLowerCase()) ? value : undefined),
-    // The report names the worst band "risk" in some places; the Clients page calls it at_risk.
-    health: oneOf(["healthy", "attention", "at_risk"], { risk: "at_risk" }),
-    noContactDays: (value) => (/^\d{1,4}$/.test(value) && Number(value) > 0 ? Number(value) : undefined),
-  })
-}
+export const CLIENT_ROW_KEYS = ["ownerId", "tagIs", "team", "health", "noContactDays", "sentiment", ...dayKeys("created", "contact")]
+export const CLIENT_DRILL_KEYS = ["status", "tier", "source", "owner", "tag", "tags", ...CLIENT_ROW_KEYS]
 
 export function matchClient(filters, client, now = new Date()) {
-  const { status, tier, source, owner, team, tag, health, noContactDays } = filters
+  const { status, tier, source, owner, team, tag, health, noContactDays, sentiment } = filters
   if (status && client.status !== status) return false
   if (tier && client.tier !== tier) return false
   if (source && client.source !== source) return false
-  if (owner && !same(client.ownerId, owner)) return false
-  if (team && !same(client.teamId, team)) return false
-  if (tag && !(client.tags || []).some((t) => t.toLowerCase() === tag.toLowerCase())) return false
+  if (owner && !sameOrNone(client.ownerId, owner)) return false
+  if (team && !sameOrNone(client.teamId, team)) return false
+  if (tag && !(tag === NONE ? !client.tags?.length : (client.tags || []).includes(tag))) return false
+  if (sentiment && client.sentiment !== sentiment) return false
   // The reports leave churned clients out of health and silence, so the list does too.
   if ((health || noContactDays) && client.status === "churned") return false
   if (health && client.health?.band !== health) return false
@@ -121,19 +178,20 @@ export function matchClient(filters, client, now = new Date()) {
     const last = client.lastContactAt ? new Date(client.lastContactAt).getTime() : null
     if (last !== null && Math.floor((now.getTime() - last) / DAY_MS) < noContactDays) return false
   }
-  return true
+  return inDays(client.createdAt, filters.createdFrom, filters.createdTo, filters.zone)
+    && inDays(client.lastContactAt, filters.contactFrom, filters.contactTo, filters.zone)
 }
 
 /* ── Invoices ──────────────────────────────────────────── */
 
-export const CLIENT_ROW_KEYS = ["team", "health", "noContactDays"]
-export const INVOICE_ROW_KEYS = ["unpaid", "currency", "ageing", "issuedFrom", "issuedTo"]
-export const PROJECT_ROW_KEYS = ["overdue", "dueFrom", "dueTo"]
-export const DOCUMENT_ROW_KEYS = ["reportType"]
-export const INVOICE_DRILL_KEYS = ["status", "unpaid", "client", "currency", "ageing", "issuedFrom", "issuedTo"]
+export const INVOICE_ROW_KEYS = ["unpaid", "invoiceStatus", "clientId", "currency", "ageing", "method", ...dayKeys("issued", "due", "paid")]
+export const INVOICE_DRILL_KEYS = ["status", "client", ...INVOICE_ROW_KEYS]
 export const AGEING = ["current", "1-30", "31-60", "61-90", "90+"]
-// draft, sent, paid and void are an invoice's own status; the rest are what the table shows or what a report counts together.
-const INVOICE_STATUS_DRILLS = ["draft", "sent", "paid", "void", "partly_paid", "overdue", "unpaid"]
+// What the table's own Status column shows. "sent" and "paid" mean something else to a report: what the invoice was set to,
+// whatever has been paid since; "issued" is either, and "unpaid" every sent invoice with a balance.
+const TABLE_STATES = oneOf(["draft", "void", "partly_paid", "overdue"])
+const OWN_STATUSES = { sent: ["sent"], paid: ["paid"], issued: ["sent", "paid"] }
+const PAYMENT_METHODS = ["bank_transfer", "card", "cash", "check", "other"]
 
 /** The ageing bucket of an unpaid invoice: "current" until it is overdue (due + 24h <= now), then the days past due. */
 export function ageingBucket(dueDate, now = new Date()) {
@@ -145,34 +203,22 @@ export function ageingBucket(dueDate, now = new Date()) {
   return "90+"
 }
 
-/** `known`: `clientIds` and `currencies` are sets of what the invoices use. */
-export function invoicesDrill(raw, known = {}) {
-  return build(raw, {
-    status: oneOf(INVOICE_STATUS_DRILLS),
-    client: ref(known.clientIds),
-    currency: (value) => {
-      const code = value.toUpperCase()
-      return /^[A-Z]{3}$/.test(code) && (!known.currencies || known.currencies.has(code)) ? code : undefined
-    },
-    ageing: oneOf(AGEING),
-    issuedFrom: day,
-    issuedTo: day,
-  })
-}
-
 export function matchInvoice(filters, invoice, now = new Date()) {
-  const { status, unpaid, client, currency, ageing, issuedFrom, issuedTo } = filters
-  const totals = invoice.totals || {}
-  const owed = invoice.status === "sent" && totals.balance > 0
+  const { unpaid, invoiceStatus, client, currency, ageing, method, issuedFrom, issuedTo, dueFrom, dueTo, paidFrom, paidTo, zone } = filters
+  // The page lists a trashed client's invoices too; the reports leave them out.
+  if (invoice.clientTrashed) return false
+  const owed = invoice.status === "sent" && invoice.totals?.balance > 0
   if (unpaid && !owed) return false
-  if (status === "overdue" && totals.state !== "overdue") return false
-  if (status === "partly_paid" && totals.state !== "partly_paid") return false
-  if (status === "unpaid" && !owed) return false
-  if (["draft", "sent", "paid", "void"].includes(status) && invoice.status !== status) return false
+  if (invoiceStatus && !OWN_STATUSES[invoiceStatus].includes(invoice.status)) return false
   if (client && !same(invoice.clientId, client)) return false
   if (currency && (invoice.currency || "USD") !== currency) return false
   if (ageing && !(owed && ageingBucket(invoice.dueDate, now) === ageing)) return false
-  return inDays(invoice.issueDate, issuedFrom, issuedTo, filters.zone)
+  // One and the same payment has to be made that way and on those days; a void invoice's payments aren't counted.
+  if (method || paidFrom || paidTo) {
+    const paid = (p) => (!method || p.method === method) && inDays(p.paidAt, paidFrom, paidTo, zone)
+    if (invoice.status === "void" || !(invoice.payments || []).some(paid)) return false
+  }
+  return inDays(invoice.issueDate, issuedFrom, issuedTo, zone) && inDays(invoice.dueDate, dueFrom, dueTo, zone)
 }
 
 // A plan says what a page does with a drill: `patch` rewrites the address (a param with a matching table
@@ -183,7 +229,9 @@ function plan(raw, rules) {
   const filters = {}
   const ignored = []
   for (const [key, value] of Object.entries(raw || {})) {
-    const rule = rules[key]
+    // Said by the notice, once: it leaves the address with the rest of what was applied.
+    if (key === "miss") { patch.miss = null; continue }
+    const rule = key === "zone" ? filterIf("zone", zoneName) : rules[key]
     const result = rule?.(value)
     if (!result) {
       patch[key] = null
@@ -204,130 +252,198 @@ const filterIf = (key, clean) => (value) => {
   const out = clean(value)
   return out === undefined ? undefined : { filter: { [key]: out } }
 }
-// A person or client named by id becomes their name (the table filters by name); a name stays if it exists.
-const byName = (param, ids, names) => (value) => {
-  if (HEX.test(value)) return ids?.has(value) ? { set: { [param]: ids.get(value) } } : undefined
+// A person or client named by id becomes their name (the table filters by name); a name stays if it exists. Where the name
+// wouldn't pick out exactly that record (two people share it, or there is none) the rows are filtered by id instead.
+const byName = (param, { ids, names, clean }) => (value) => {
+  if (value === NONE || HEX.test(value)) {
+    if (clean?.has(value)) return { set: { [param]: clean.get(value) } }
+    return value === NONE || ids?.has(value) ? { set: { [`${param}Id`]: value }, filter: { [param]: value } } : undefined
+  }
   return !names || names.has(value) ? KEEP : undefined
 }
+const byId = (param, { ids }) => filterIf(param, orNone(ref(ids)))
+const days = (...names) => DAYS(names, filterIf)
 
-/** `known`: `ownerIdToName` (members), `ownerNames`, `teamIds`, `tags` (sets of what exists). */
-export function clientsPlan(raw, known = {}) {
-  const tagOf = (value) => [...(known.tags || [])].find((t) => t.toLowerCase() === value.toLowerCase())
+/** What exists among the clients a page has loaded: it decides which of a link's filters can be applied. */
+export const clientsKnown = (items) => ({
+  // The table's Owner filter lists the owners of the clients it has, so only those can be applied.
+  owners: peopleOf(items.map((c) => [c.ownerId, c.ownerName])),
+  teamIds: new Set(items.map((c) => c.teamId).filter(Boolean).map(String)),
+  tags: new Set(items.flatMap((c) => c.tags || [])),
+})
+
+export function clientsPlan(raw, { owners = {}, teamIds, tags } = {}) {
+  const all = [...(tags || [])]
+  const tagOf = (value) => (all.includes(value) ? value : all.find((t) => t.toLowerCase() === value.toLowerCase()))
+  // The table's Tags filter looks for the text anywhere in a client's tags: "vip" would also open "vip-gold".
+  const alone = (tag) => all.filter((t) => t.toLowerCase().includes(tag.toLowerCase())).length === 1
   return plan(raw, {
     status: keepIf(oneOf(STATUSES)),
     tier: keepIf(oneOf(TIERS)),
     source: keepIf(oneOf(SOURCES)),
-    owner: byName("owner", known.ownerIdToName, known.ownerNames),
-    tag: (value) => { const t = tagOf(value); return t ? { set: { tags: t } } : undefined },
+    owner: byName("owner", owners),
+    ownerId: byId("owner", owners),
+    tag: (value) => {
+      const tag = value === NONE ? NONE : tagOf(value)
+      if (!tag) return undefined
+      return tag !== NONE && alone(tag) ? { set: { tags: tag } } : { set: { tagIs: tag }, filter: { tag } }
+    },
+    tagIs: filterIf("tag", orNone((value) => (all.includes(value) ? value : undefined))),
     tags: (value) => (tagOf(value) ? KEEP : undefined),
-    team: filterIf("team", ref(known.teamIds)),
+    team: filterIf("team", orNone(ref(teamIds))),
+    // The report names the worst band "risk" in some places; the Clients page calls it at_risk.
     health: filterIf("health", oneOf(["healthy", "attention", "at_risk"], { risk: "at_risk" })),
     noContactDays: filterIf("noContactDays", (value) => (/^\d{1,4}$/.test(value) && Number(value) > 0 ? Number(value) : undefined)),
+    sentiment: filterIf("sentiment", SENTIMENT),
+    ...days("created", "contact"),
   })
 }
 
-/** `known`: `clientIdToName`, `clientNames`, `currencies`. */
-export function invoicesPlan(raw, known = {}) {
-  const dated = Object.fromEntries(["ageing", "currency", "issuedFrom", "issuedTo"].filter((k) => raw[k]).map((k) => [k, raw[k]]))
-  const rest = invoicesDrill(dated, { currencies: known.currencies })
+export const invoicesKnown = (items) => ({
+  clients: peopleOf(items.map((i) => [i.clientId, i.clientName])),
+  currencies: new Set(items.map((i) => i.currency || "USD")),
+})
+
+export function invoicesPlan(raw, { clients = {}, currencies } = {}) {
+  const currency = (value) => {
+    const code = value.toUpperCase()
+    return /^[A-Z]{3}$/.test(code) && (!currencies || currencies.has(code)) ? code : undefined
+  }
   return plan(raw, {
-    // draft, paid, void, partly_paid and overdue are the table's own status values; “sent” and “unpaid” (every invoice still owing) are not.
     status: (value) => {
-      if (value === "sent" || value === "unpaid") return { set: { unpaid: "1" }, filter: { unpaid: true } }
-      return oneOf(["draft", "paid", "void", "partly_paid", "overdue"])(value) ? KEEP : undefined
+      if (value === "unpaid") return { set: { unpaid: "1" }, filter: { unpaid: true } }
+      if (OWN_STATUSES[value]) return { set: { invoiceStatus: value }, filter: { invoiceStatus: value } }
+      return TABLE_STATES(value) ? KEEP : undefined
     },
-    unpaid: (value) => (flag(value) ? { filter: { unpaid: true } } : undefined),
-    client: byName("client", known.clientIdToName, known.clientNames),
-    currency: (value) => (rest.filters.currency ? { filter: { currency: rest.filters.currency } } : undefined),
-    ageing: (value) => (rest.filters.ageing ? { filter: { ageing: rest.filters.ageing } } : undefined),
-    issuedFrom: (value) => (rest.filters.issuedFrom ? { filter: { issuedFrom: rest.filters.issuedFrom } } : undefined),
-    issuedTo: (value) => (rest.filters.issuedTo ? { filter: { issuedTo: rest.filters.issuedTo } } : undefined),
-  })
-}
-
-/** `known`: `clientIdToName` and `clientNames`, from the projects' own client text. */
-export function projectsPlan(raw, known = {}) {
-  return plan(raw, {
-    status: keepIf(oneOf(["active", "inactive", "archived"])),
-    category: keepIf(oneOf(["development", "design", "marketing", "infrastructure", "research"])),
-    priority: keepIf(oneOf(["low", "medium", "high", "critical"])),
-    client: byName("client", known.clientIdToName, known.clientNames),
-    overdue: filterIf("overdue", flag),
-    dueFrom: filterIf("dueFrom", day),
-    dueTo: filterIf("dueTo", day),
+    unpaid: filterIf("unpaid", flag),
+    invoiceStatus: filterIf("invoiceStatus", oneOf(Object.keys(OWN_STATUSES))),
+    client: byName("client", clients),
+    clientId: byId("client", clients),
+    currency: filterIf("currency", currency),
+    ageing: filterIf("ageing", oneOf(AGEING)),
+    method: filterIf("method", oneOf(PAYMENT_METHODS)),
+    ...days("issued", "due", "paid"),
   })
 }
 
 /* ── Pipeline ──────────────────────────────────────────── */
 
-export const DEAL_DRILL_KEYS = ["stage", "owner", "client", "outcome", "closedFrom", "closedTo"]
+export const DEAL_DRILL_KEYS = ["stage", "owner", "client", "source", "currency", "outcome", "reason", "expected", ...dayKeys("created", "closed", "expected")]
+const OUTCOMES = { won: ["won"], lost: ["lost"], closed: ["won", "lost"], open: DEAL_STAGES.filter((stage) => !["won", "lost"].includes(stage)) }
 
-/** `known`: `ownerIds` (people who can own a deal) and `clientIds` (clients with deals). */
+/** `members` can be picked in the page's Owner select; `clients` (or null when they couldn't be loaded) know each client's source. */
+export const dealsKnown = (deals, members = [], clients = null) => ({
+  ownerIds: new Set([...members.map((m) => String(m.id)), ...deals.map((d) => d.ownerId).filter(Boolean).map(String)]),
+  clientIds: new Set(deals.map((d) => String(d.clientId))),
+  sources: clients && new Map(clients.map((c) => [String(c._id), c.source])),
+})
+
 export function dealsDrill(raw, known = {}) {
   return build(raw, {
     stage: oneOf(DEAL_STAGES),
-    owner: ref(known.ownerIds),
+    owner: orNone(ref(known.ownerIds)),
     client: ref(known.clientIds),
-    outcome: oneOf(["won", "lost"]),
-    closedFrom: day,
-    closedTo: day,
+    source: (value) => (known.sources ? oneOf(SOURCES)(value) : undefined),
+    currency: (value) => (/^[A-Z]{3}$/.test(value) ? value : undefined),
+    outcome: oneOf(Object.keys(OUTCOMES)),
+    reason: text,
+    expected: oneOf([NONE]),
+    ...DAYS(["created", "closed", "expected"]),
   })
 }
 
-export function matchDeal(filters, deal) {
-  const { stage, owner, client, outcome, closedFrom, closedTo } = filters
+export function matchDeal(filters, deal, known = {}) {
+  const { stage, owner, client, source, currency, outcome, reason, expected, zone } = filters
   if (stage && deal.stage !== stage) return false
-  if (outcome && deal.stage !== outcome) return false
-  if (owner && !same(deal.ownerId, owner)) return false
+  if (outcome && !OUTCOMES[outcome].includes(deal.stage)) return false
+  if (owner && !sameOrNone(deal.ownerId, owner)) return false
   if (client && !same(deal.clientId, client)) return false
-  return inDays(deal.closedAt, closedFrom, closedTo, filters.zone)
+  if (source && known.sources?.get(String(deal.clientId)) !== source) return false
+  if (currency && (deal.currency || "USD") !== currency) return false
+  if (reason && (deal.lostReason || "").trim() !== (reason === NONE ? "" : reason)) return false
+  if (expected && deal.expectedCloseAt) return false
+  return inDays(deal.createdAt, filters.createdFrom, filters.createdTo, zone)
+    && inDays(deal.closedAt, filters.closedFrom, filters.closedTo, zone)
+    && inDays(deal.expectedCloseAt, filters.expectedFrom, filters.expectedTo, zone)
 }
 
 /* ── Projects ──────────────────────────────────────────── */
 
-export const PROJECT_DRILL_KEYS = ["status", "category", "priority", "client", "overdue", "dueFrom", "dueTo"]
+export const PROJECT_ROW_KEYS = ["clientId", "clientText", "ownerId", "noCategory", "overdue", ...dayKeys("created", "due", "completed")]
+export const PROJECT_DRILL_KEYS = ["status", "category", "priority", "client", ...PROJECT_ROW_KEYS]
 
-/** `known.clientIds`: ids of the clients the projects belong to. */
-export function projectsDrill(raw, known = {}) {
-  return build(raw, {
-    status: oneOf(["active", "inactive", "archived"]),
-    category: oneOf(["development", "design", "marketing", "infrastructure", "research"]),
-    priority: oneOf(["low", "medium", "high", "critical"]),
-    client: ref(known.clientIds),
-    overdue: flag,
-    dueFrom: day,
-    dueTo: day,
+const ownerOf = (project) => project.createdBy?._id ?? project.createdBy
+/** A project is for a client (by id), or names one in plain text. */
+export const projectsKnown = (items) => ({
+  clients: peopleOf(items.map((p) => [p.clientId, p.client])),
+  ownerIds: new Set(items.map(ownerOf).filter(Boolean).map(String)),
+})
+
+export function projectsPlan(raw, { clients = {}, ownerIds } = {}) {
+  return plan(raw, {
+    status: keepIf(oneOf(["active", "inactive", "archived"])),
+    category: (value) => (value === NONE ? { set: { noCategory: "1" }, filter: { noCategory: true } } : keepIf(oneOf(["development", "design", "marketing", "infrastructure", "research"]))(value)),
+    noCategory: filterIf("noCategory", flag),
+    priority: keepIf(oneOf(["low", "medium", "high", "critical"])),
+    client: byName("client", clients),
+    clientId: byId("client", clients),
+    clientText: filterIf("clientText", text),
+    ownerId: filterIf("owner", ref(ownerIds)),
+    overdue: filterIf("overdue", yesNo),
+    ...days("created", "due", "completed"),
   })
 }
 
 export function matchProject(filters, project, now = new Date()) {
-  const { status, category, priority, client, overdue, dueFrom, dueTo } = filters
-  if (status && project.status !== status) return false
-  if (category && project.category !== category) return false
-  if (priority && project.priority !== priority) return false
-  if (client && !same(project.clientId, client)) return false
+  const { client, clientText, owner, noCategory, overdue, zone } = filters
+  if (client === NONE ? project.clientId || project.client : client && !same(project.clientId, client)) return false
+  if (clientText && (project.clientId || project.client !== clientText)) return false
+  if (owner && !same(ownerOf(project), owner)) return false
+  if (noCategory && project.category) return false
   // Open with a deadline in the past, as the reports count it.
-  if (overdue && !(!project.completedAt && project.dueDate && new Date(project.dueDate) < now)) return false
-  // A due date is a plain day, kept as midnight UTC.
-  return inDays(project.dueDate, dueFrom, dueTo, "UTC")
+  if (overdue !== undefined && Boolean(!project.completedAt && project.dueDate && new Date(project.dueDate) < now) !== overdue) return false
+  return inDays(project.createdAt, filters.createdFrom, filters.createdTo, zone)
+    && inDays(project.completedAt, filters.completedFrom, filters.completedTo, zone)
+    // A due date is a plain day, kept as midnight UTC.
+    && inDays(project.dueDate, filters.dueFrom, filters.dueTo, "UTC")
 }
 
 /* ── Team work ─────────────────────────────────────────── */
 
-export const TASK_DRILL_KEYS = ["status", "assignee", "overdue"]
+export const TASK_DRILL_KEYS = ["status", "priority", "assignee", "overdue", "open", ...dayKeys("created", "due", "completed")]
 
 /** The assignee is checked by the server (it answers `assigneeUnknown`). */
 export function tasksDrill(raw) {
   return build(raw, {
     status: oneOf(["todo", "in_progress", "blocked", "completed"]),
-    assignee: ref(null),
-    overdue: flag,
+    priority: oneOf(["low", "medium", "high", "critical"]),
+    assignee: orNone(ref(null)),
+    overdue: yesNo,
+    open: flag,
+    ...DAYS(["created", "due", "completed"]),
   })
+}
+
+const instant = (value, zone, plus = 0) => DateTime.fromISO(value, { zone: zone || ownZone() }).plus({ days: plus }).toUTC().toISO()
+
+/** What a drill asks the server for beyond the page's own controls (status, overdue, a named assignee). */
+export function taskParams(filters) {
+  const out = {}
+  if (filters.priority) out.priority = filters.priority
+  if (filters.open) out.open = true
+  if (filters.overdue === false) out.overdue = false
+  if (filters.assignee === NONE) out.unassigned = true
+  for (const name of ["created", "due", "completed"]) {
+    if (filters[`${name}From`]) out[`${name}From`] = instant(filters[`${name}From`], filters.zone)
+    if (filters[`${name}To`]) out[`${name}Before`] = instant(filters[`${name}To`], filters.zone, 1)
+  }
+  return out
 }
 
 /* ── Documents ─────────────────────────────────────────── */
 
-export const DOCUMENT_DRILL_KEYS = ["type", "reportType"]
+export const DOCUMENT_ROW_KEYS = ["reportType", "files", "ownerId", ...dayKeys("created")]
+export const DOCUMENT_DRILL_KEYS = ["type", ...DOCUMENT_ROW_KEYS]
 const FILE_TYPES = {
   document: ["docx", "doc", "txt", "md", "rtf"],
   spreadsheet: ["xlsx", "xls", "csv"],
@@ -343,13 +459,23 @@ export function typeOfFile(ext) {
   return Object.keys(FILE_TYPES).find((type) => FILE_TYPES[type].includes(lower)) || "other"
 }
 
-export const documentsDrill = (raw) => build(raw, { type: oneOf([...Object.keys(FILE_TYPES), "other"]) })
 // The table's own Type filter groups files differently, so the report's type lives under another name.
 const FILE_TYPE = oneOf([...Object.keys(FILE_TYPES), "other"])
 export const documentsPlan = (raw) => plan(raw, {
   type: (value) => (FILE_TYPE(value) ? { set: { reportType: value }, filter: { type: value } } : undefined),
   reportType: filterIf("type", FILE_TYPE),
+  files: filterIf("files", flag),
+  ownerId: filterIf("owner", ref(null)),
+  ...days("created"),
 })
+
+/** Whether an item of the library is one of the files a report link stands for. */
+export function matchFile(filters, item) {
+  if (item.kind !== "file") return false
+  if (filters.type && typeOfFile(item.file?.ext) !== filters.type) return false
+  if (filters.owner && !same(item.owner?.id, filters.owner)) return false
+  return inDays(item.createdAt, filters.createdFrom, filters.createdTo, filters.zone)
+}
 
 /* ── Audit trail and message reports ───────────────────── */
 
@@ -369,10 +495,18 @@ export function auditDrill(raw, known = {}) {
   return { filters: user ? { ...rest, actorId: user } : rest, ignored }
 }
 
-export const MESSAGE_DRILL_KEYS = ["status", "reason"]
+export const MESSAGE_DRILL_KEYS = ["status", "reason", "from", "to"]
 export const messageReportsDrill = (raw) => build(raw, {
   status: oneOf(["open", "dismissed", "removed"]),
   reason: oneOf(["harassment", "spam", "inappropriate", "other"]),
+  from: day,
+  to: day,
+})
+
+/** The days of a drill as instants for the server: `{ from, to }`, whole days in the report's zone, `to` the last moment. */
+export const instantsOf = ({ from, to, zone }) => ({
+  ...(from && { from: instant(from, zone) }),
+  ...(to && { to: DateTime.fromISO(to, { zone: zone || ownZone() }).endOf("day").toUTC().toISO() }),
 })
 
 /* ── Calendar insights ─────────────────────────────────── */

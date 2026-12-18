@@ -4,25 +4,26 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Fun
 
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { cn } from "@/lib/utils"
-import { formatValue } from "./format.js"
+import { formatValue, linkOf } from "./format.js"
 import { DateTick, NoteMarker } from "./NoteMarkers.jsx"
 
 // Colours come from the theme's chart tokens only; the sixth group onwards reuses them.
 const colour = (index) => `var(--chart-${(index % 5) + 1})`
 const short = (n) => (Math.abs(n) >= 1000 ? `${Math.round(n / 1000)}k` : n)
 
-/** A bar a keyboard can reach: Enter opens the group's records, the label says what it is. */
-function openable(open, name) {
+/** A bar a keyboard can reach: Enter opens the records of its group and series, the label says what it is. */
+function openable(open, series, name) {
   return function Mark(props) {
     const row = props.payload
+    const link = linkOf(row, series)
     const label = `${row?.label}: ${name(row)}`
     return (
       <Rectangle
         {...props}
-        tabIndex={row?.drill ? 0 : -1}
+        tabIndex={link ? 0 : -1}
         aria-label={label}
-        className={row?.drill ? "cursor-pointer" : undefined}
-        onKeyDown={(event) => { if (event.key === "Enter" && row?.drill) open(row) }}
+        className={link ? "cursor-pointer" : undefined}
+        onKeyDown={(event) => { if (event.key === "Enter" && link) open(link) }}
       />
     )
   }
@@ -35,7 +36,7 @@ function Bars({ lines, children, ...rest }) {
 
 /**
  * Draws report rows. `rows` come from `tableOf`/`pivot`, `series` is `[{ key, label }]`, `type` is one of
- * bar, stackedBar, line, area, donut or funnel. Clicking a mark calls `open(row)`. `marks` are chart notes
+ * bar, stackedBar, line, area, donut or funnel. Clicking a mark calls `open(link)`. `marks` are chart notes
  * placed on time buckets: `[{ key, label, notes }]`, drawn on line, area and bar charts. With `onPickDate(row)` each date label on the
  * axis is a button that starts a note on that day; `onOpenNotes` is what a click on a note's flag does.
  */
@@ -49,10 +50,10 @@ export function ReportChart({ type, rows, series, format, currency, open, label,
   const tooltip = <ChartTooltipContent formatter={(value, name) => <span className="tabular-nums">{config[name]?.label || name}: {money(value)}</span>} />
   const hasLegend = series.length > 1 && !compact
   const legend = hasLegend && <ChartLegend content={<ChartLegendContent />} />
-  const describe = (row) => money(row?.[series[0].key])
+  const describe = (s) => (row) => (series.length > 1 ? `${s.label} ${money(row?.[s.key])}` : money(row?.[s.key]))
   const byRow = (state) => {
     const row = rows[Number(state?.activeTooltipIndex)]
-    if (row?.drill) open(row)
+    if (row?.drill) open(row.drill)
   }
 
   if (type === "donut" || type === "funnel") {
@@ -63,14 +64,14 @@ export function ReportChart({ type, rows, series, format, currency, open, label,
           {type === "donut" ? (
             <PieChart accessibilityLayer>
               <ChartTooltip content={<ChartTooltipContent hideLabel nameKey="label" formatter={(value, name) => <span className="tabular-nums">{name}: {money(value)}</span>} />} />
-              <Pie data={data} dataKey="value" nameKey="label" innerRadius={fit ? "55%" : 48} outerRadius={fit ? "85%" : 80} strokeWidth={2} onClick={(slice) => slice?.payload?.drill && open(slice.payload)}>
+              <Pie data={data} dataKey="value" nameKey="label" innerRadius={fit ? "55%" : 48} outerRadius={fit ? "85%" : 80} strokeWidth={2} onClick={(slice) => slice?.payload?.drill && open(slice.payload.drill)}>
                 {data.map((row) => <Cell key={row.key} fill={row.fill} className={row.drill ? "cursor-pointer" : undefined} />)}
               </Pie>
             </PieChart>
           ) : (
             <FunnelChart accessibilityLayer margin={{ right: 96 }}>
               <ChartTooltip content={<ChartTooltipContent hideLabel nameKey="label" formatter={(value, name) => <span className="tabular-nums">{name}: {money(value)}</span>} />} />
-              <Funnel data={data} dataKey="value" nameKey="label" isAnimationActive={false} onClick={(item) => item?.payload?.drill && open(item.payload)}>
+              <Funnel data={data} dataKey="value" nameKey="label" isAnimationActive={false} onClick={(item) => item?.payload?.drill && open(item.payload.drill)}>
                 <LabelList position="right" dataKey="label" className="fill-foreground" stroke="none" />
               </Funnel>
             </FunnelChart>
@@ -124,8 +125,8 @@ export function ReportChart({ type, rows, series, format, currency, open, label,
               fillOpacity={s.key === "previous" ? 0.4 : 1}
               stackId={type === "stackedBar" ? "stack" : undefined}
               radius={type === "stackedBar" ? 0 : [3, 3, 0, 0]}
-              shape={openable(open, describe)}
-              onClick={(bar) => bar?.payload?.drill && open(bar.payload)}
+              shape={openable(open, s, describe(s))}
+              onClick={(bar) => { const link = linkOf(bar?.payload, s); if (link) open(link) }}
               isAnimationActive={false}
             />
           ))}

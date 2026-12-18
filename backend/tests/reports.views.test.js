@@ -155,7 +155,7 @@ test('a stored snapshot carries its view and the list that view draws, within th
   const out = await computeFor(actorOf('Alice'), { timeZone: 'UTC' }, target, new Date(), async () => {});
   assert.equal(out.data.view, 'pipeline.lostReasons');
   assert.equal(out.data.config.view, 'pipeline.lostReasons');
-  assert.deepEqual(out.data.result.lostReasons, [{ reason: 'Went with a cheaper vendor', count: 1 }]);
+  assert.deepEqual(out.data.result.lostReasons.map(({ drill, ...r }) => r), [{ reason: 'Went with a cheaper vendor', count: 1 }]);
   // No view, no `view` key.
   const plain = await save('Alice', FUNNEL);
   const plainOut = await computeFor(actorOf('Alice'), { timeZone: 'UTC' }, await loadTarget(actorOf('Alice'), { savedReportId: plain.id }), new Date(), async () => {});

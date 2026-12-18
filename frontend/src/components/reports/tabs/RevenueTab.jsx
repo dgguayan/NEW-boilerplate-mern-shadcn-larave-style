@@ -7,9 +7,9 @@ const MONTHLY = { interval: "month" }
 const PAYMENTS_QUERY = { dataset: "payments", measure: "amount", groupBy: ["method"] }
 
 const FIGURES = [
-  { key: "invoiced", label: "Invoiced", format: "money", money: true, pick: (r) => r.totals?.invoiced, previous: (r) => r.previousTotals?.invoiced, drill: "/clients/invoices" },
+  { key: "invoiced", label: "Invoiced", format: "money", money: true, pick: (r) => r.totals?.invoiced, previous: (r) => r.previousTotals?.invoiced },
   { key: "collected", label: "Collected", format: "money", money: true, pick: (r) => r.totals?.collected, previous: (r) => r.previousTotals?.collected },
-  { key: "outstanding", label: "Outstanding at the end", format: "money", money: true, goodWhen: "down", pick: (r) => r.totals?.outstanding, drill: "/clients/invoices?status=unpaid" },
+  { key: "outstanding", label: "Outstanding at the end", format: "money", money: true, goodWhen: "down", pick: (r) => r.totals?.outstanding },
   { key: "daysToPay", label: "Average days to pay", format: "duration", goodWhen: "down", pick: (r) => r.totals?.avgDaysToPay },
 ]
 

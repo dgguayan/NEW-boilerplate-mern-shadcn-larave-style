@@ -2,9 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DateTime } from 'luxon';
 import { buckets, resolveRange } from '../services/reports/range.js';
-import { rangeDays } from '../services/reports/datasets/shared.js';
 import { configSchema, dashboardSchema, dashboardUpdateSchema, noteSchema, overviewSchema, querySchema, runSchema } from '../validators/reports.validators.js';
-import { drillPath } from '../services/reports/drill.js';
+import { drillDays, drillPath, pickFrom } from '../services/reports/drill.js';
 import { changeOf, runQuery } from '../services/reports/engine.js';
 
 test('last month is the whole month in the viewer’s zone', () => {
@@ -59,8 +58,20 @@ test('a payment at 23:30 UTC on 31 March falls in April for Manila', () => {
   assert.equal(utc.key, '2026-03-01');
 });
 
-test('drill paths drop empty values and the Other group', () => {
-  assert.equal(drillPath('/clients', { tier: 'strategic', owner: '__other', tag: '' }), '/clients?tier=strategic');
+test('drill days narrow to the time bucket, clipped to the range', () => {
+  const query = { range: { from: '2026-11-04', to: '2026-12-10' }, interval: 'month', zone: 'Asia/Manila' };
+  assert.deepEqual(drillDays(query), ['2026-11-04', '2026-12-10']);
+  assert.deepEqual(drillDays(query, '2026-11-01'), ['2026-11-04', '2026-11-30']);
+  assert.deepEqual(drillDays(query, '2026-12-01'), ['2026-12-01', '2026-12-10']);
+});
+
+test('a group with no value is not the same as no filter', () => {
+  const pick = pickFrom({ owner: null, stage: 'won' }, { filters: { owner: 'x', client: 'c' } });
+  assert.deepEqual([pick('owner'), pick('stage'), pick('client'), pick('source')], ['~none', 'won', 'c', undefined]);
+});
+
+test('drill paths drop empty values, and say when a figure is the Other group', () => {
+  assert.equal(drillPath('/clients', { tier: 'strategic', owner: '__other', tag: '' }), '/clients?tier=strategic&miss=group');
   assert.equal(drillPath('/clients', { tag: null }), '/clients');
 });
 
@@ -90,7 +101,7 @@ for (const zone of ['America/New_York', 'Asia/Manila', 'UTC']) {
       assert.equal(got.end.toISOString(), last.toISOString());
       assert.equal(got.label, 'Nov 4 – Nov 6, 2026');
       assert.deepEqual(buckets(got.start, got.end, 'day', zone).map((b) => b.key), ['2026-11-04', '2026-11-05', '2026-11-06']);
-      assert.deepEqual(rangeDays({ range, zone }), ['2026-11-04', '2026-11-06']);
+      assert.deepEqual(drillDays({ range, zone }), ['2026-11-04', '2026-11-06']);
     }
   });
 }

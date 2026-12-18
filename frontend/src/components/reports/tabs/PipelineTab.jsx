@@ -4,10 +4,10 @@ import { TabLayout } from "./parts.jsx"
 
 const NONE = {}
 const FIGURES = [
-  { key: "winRate", label: "Win rate", format: "percent", pick: (r) => r.totals?.winRate, drill: "/clients/pipeline?outcome=won" },
+  { key: "winRate", label: "Win rate", format: "percent", pick: (r) => r.totals?.winRate },
   { key: "cycle", label: "Average sales cycle", format: "duration", goodWhen: "down", pick: (r) => r.totals?.avgCycleDays },
   { key: "avgDeal", label: "Average deal size", format: "money", money: true, pick: (r) => r.totals?.avgDealValue },
-  { key: "deals", label: "Deals created", format: "number", pick: (r) => r.totals?.deals, drill: "/clients/pipeline" },
+  { key: "deals", label: "Deals created", format: "number", pick: (r) => r.totals?.deals },
 ]
 const CLOSED_QUERY = { dataset: "deals", measure: "count", groupBy: ["stage"], interval: "month", dateField: "closedAt" }
 const OWNER_QUERY = { dataset: "deals", measure: "count", groupBy: ["owner"] }

@@ -239,6 +239,7 @@ async function runDataset(user, query, entry, range) {
   const names = await labelRefs(user, entry, dims, [...current.values()]);
   const orderOf = new Map(ranked.map((s) => [s.key, s.total]));
   const seriesList = [...finalSeries.entries()];
+  const onlyCurrency = money && !ctx.currency && Object.keys(totals.byCurrency || {}).length < 2;
   const rows = [];
   for (const [key, s] of seriesList) {
     for (const bucket of bucketList || [{ key: undefined }]) {
@@ -250,7 +251,12 @@ async function runDataset(user, query, entry, range) {
       if (bucket.key) keys[TIME_DIM] = { value: bucket.key, label: timeLabel(bucket.key, interval, zone) };
       const value = round(cell?.value || 0, 2);
       const drillKeys = Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, v.value]));
-      const row = { keys, value, drill: entry.drill ? entry.drill(drillKeys, query) : null };
+      // A money figure is in one currency, so its link is too. A page that can't filter by currency needn't say so when there is only one.
+      const inMoney = money ? { currency: s.c, onlyCurrency } : {};
+      const row = { keys, value, drill: entry.drill ? entry.drill({ ...drillKeys, ...inMoney }, query) : null };
+      // Split into series, the row as a whole stands for every series: its link leaves the split out.
+      const [whole] = interval ? [TIME_DIM] : dims;
+      if (entry.drill && Object.keys(keys).length > 1) row.rowDrill = entry.drill({ [whole]: keys[whole].value, ...inMoney }, query);
       if (money) row.currency = s.c;
       if (previous) {
         const before = round(previous.get(cellKey)?.value || 0, 2);

@@ -123,7 +123,7 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
 
   // Notes belong to figures: a card that answers with an access or money message offers none.
   const noteMenu = result?.unavailable ? null : noteFlow
-  const open = (row) => row?.drill && navigate(reportHref(row.drill))
+  const open = (link) => link && navigate(reportHref(link))
   const types = allowTypes?.length > 1 ? allowTypes : null
   const chartSeries = view && view.compared && !["donut", "funnel"].includes(type) ? [...view.series, { key: "previous", label: "Previous period" }] : view?.series
   // Counts (lost reasons, deals by owner) have no currency to pick, even when the report has money elsewhere.

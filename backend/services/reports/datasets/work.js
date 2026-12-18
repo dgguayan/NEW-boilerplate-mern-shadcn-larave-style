@@ -7,15 +7,16 @@ import { currentMember } from '../../teams/access.js';
 import { projectFilter, visibleWorkTeamIds } from '../../teams/work.js';
 import { getAnalytics } from '../../analytics.service.js';
 import { register } from '../catalog.js';
-import { drillPath } from '../drill.js';
+import { datesOf, drillDays, drillPath, NONE, pickFrom } from '../drill.js';
 import { aggregate, changeOf, TEXT_KEY } from '../engine.js';
-import { chooseCurrency, idFilter, joinLiveClient, labels, oid, orderedCurrencies, rangeDays, round } from './shared.js';
+import { chooseCurrency, idFilter, joinLiveClient, labels, oid, orderedCurrencies, round } from './shared.js';
 import { invoiceMoney, ISSUED } from './sales.js';
 
 const ROW_CAP = 50;
 const HEX_ID = /^[0-9a-f]{24}$/i;
 const isTrue = (v) => v === true || v === 'true';
-const textOf = (v) => (typeof v === 'string' && v.startsWith(TEXT_KEY) ? null : v);
+const isText = (v) => typeof v === 'string' && v.startsWith(TEXT_KEY);
+const flagOf = (v) => (v == null || v === '' || v === '__other' ? v : isTrue(v) ? 1 : 0);
 
 // ---- projects ----
 // Everything projectFilter allows (role user: their own). Its ids are strings; an aggregate does not cast them.
@@ -72,13 +73,15 @@ register({
   },
   filters: ['status', 'category', 'priority', 'client', 'owner', 'overdue'],
   drill: (keys, query = {}) => {
-    const f = query.filters || {};
-    const pick = (name) => (keys[name] !== undefined ? keys[name] : f[name]);
-    const due = query.dateField === 'dueDate' ? rangeDays(query) : [];
+    const pick = pickFrom(keys, query);
+    const client = pick('client');
     return drillPath('/projects', {
-      status: pick('status'), category: pick('category'), priority: pick('priority'), client: textOf(pick('client')),
-      overdue: isTrue(pick('overdue')) ? 1 : null, dueFrom: due[0], dueTo: due[1],
-    });
+      status: pick('status'), category: pick('category'), priority: pick('priority'),
+      ...(isText(client) ? { clientText: client.slice(TEXT_KEY.length) } : { client }),
+      ownerId: pick('owner'), overdue: flagOf(pick('overdue')),
+      ...datesOf({ createdAt: 'created', dueDate: 'due', completedAt: 'completed' }, 'createdAt', keys, query),
+      // The page doesn't know a project's currency (it is its client's).
+    }, [keys.currency && !keys.onlyCurrency && 'currency']);
   },
 });
 
@@ -128,7 +131,7 @@ register({
       value: round(p.spent),
       values: { [currency]: round(p.spent) },
       count: 1,
-      drill: drillPath('/projects', { client: p.clientId }),
+      drill: drillPath('/projects', { project: p._id }),
     }));
     return {
       rows,
@@ -171,11 +174,14 @@ register({
   measures: { count: { label: 'Tasks', op: 'count', format: 'number' } },
   filters: ['status', 'priority', 'team', 'assignee', 'overdue'],
   drill: (keys, query = {}) => {
-    const f = query.filters || {};
-    const pick = (name) => (keys[name] !== undefined ? keys[name] : f[name]);
+    const pick = pickFrom(keys, query);
     const team = String(pick('team') ?? '');
-    if (!HEX_ID.test(team)) return '/teams';
-    return drillPath(`/teams/${team}`, { tab: 'work', status: pick('status'), assignee: pick('assignee'), overdue: isTrue(pick('overdue')) ? 1 : null });
+    // Tasks are listed team by team: without one team there is no page that holds them all.
+    if (!HEX_ID.test(team)) return drillPath('/teams', {}, ['tasks']);
+    return drillPath(`/teams/${team}`, {
+      tab: 'work', status: pick('status'), priority: pick('priority'), assignee: pick('assignee'), overdue: flagOf(pick('overdue')),
+      ...datesOf({ createdAt: 'created', dueAt: 'due', completedAt: 'completed' }, 'createdAt', keys, query),
+    });
   },
 });
 
@@ -246,7 +252,7 @@ register({
           availability: p.id ? availability.get(String(p.id)) ?? null : null,
           value: p.open,
           count: p.open,
-          drill: single ? drillPath(`/teams/${single}`, { tab: 'work', assignee: p.id }) : '/teams',
+          drill: single ? drillPath(`/teams/${single}`, { tab: 'work', open: 1, assignee: p.id || NONE }) : drillPath('/teams', {}, ['tasks']),
         };
       })
       .sort((a, b) => b.open - a.open || b.overdue - a.overdue || a.label.localeCompare(b.label));
@@ -258,7 +264,7 @@ register({
 // ---- calendar ----
 const insightsLink = (query) => {
   if (query.range?.preset) return drillPath('/calendar/insights', { range: query.range.preset });
-  const [from, to] = rangeDays(query);
+  const [from, to] = drillDays(query);
   return drillPath('/calendar/insights', { range: 'custom', from, to });
 };
 
@@ -272,13 +278,16 @@ register({
   filters: [],
   run: async ({ user, range, zone, query }) => {
     const { perWeek, totals, ...rest } = await getAnalytics({ user, start: range.start, end: range.end, zone });
+    const [from, to] = drillDays(query);
+    const clipped = (week) => week < from || DateTime.fromISO(week).plus({ days: 6 }).toISODate() > to;
     const out = {
       rows: perWeek.map(({ week, count }) => ({
         week,
         label: `Week of ${DateTime.fromISO(week, { zone }).toFormat('MMM d')}`,
         value: count,
         count,
-        drill: drillPath('/calendar', { date: week, view: 'week' }),
+        // The week view shows every event; the figure leaves out drafts, cancelled ones and days outside the range.
+        drill: drillPath('/calendar', { date: week, view: 'week' }, ['events', clipped(week) && 'dates']),
       })),
       totals: { ...totals, value: totals.events },
       meta: { ...rest, insights: insightsLink(query) },

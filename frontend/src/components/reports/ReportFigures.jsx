@@ -8,7 +8,7 @@ import { currencyOf } from "./readCard.js"
 
 /**
  * A row of headline figures drawn from one report. Each figure is `{ key, label, format, pick(result), previous?(result),
- * drill?, goodWhen?, money? }`; the number is read from the result (`pick`) and set against the comparison period when
+ * goodWhen?, money? }`; the number is read from the result (`pick`) and set against the comparison period when
  * the page has one. A money figure is left out for a viewer who cannot see money.
  */
 export function ReportFigures({ title, special, query, figures, className }) {
@@ -43,7 +43,8 @@ export function ReportFigures({ title, special, query, figures, className }) {
             currency,
             value: figure.pick(result) ?? null,
             previous: figure.previous?.(result) ?? null,
-            drill: figure.drill || null,
+            // Where its records are: the report knows, as it depends on the range and the filters.
+            drill: result.drills?.[figure.key] || null,
           }}
         />
       ))}

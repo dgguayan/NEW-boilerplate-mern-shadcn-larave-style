@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import {
   clearDrillParams, readDrill, CLIENT_ROW_KEYS, DOCUMENT_ROW_KEYS, INVOICE_ROW_KEYS, DOCUMENT_DRILL_KEYS, INVOICE_DRILL_KEYS, clientsPlan, documentsPlan, invoicesPlan, isFromReports, projectsPlan, reportHref,
-  ageingBucket, clientsDrill, dealsDrill, documentsDrill, insightsRange, invoicesDrill, matchClient, matchDeal, matchInvoice, matchProject,
-  messageReportsDrill, pickDrill, projectsDrill, tasksDrill, auditDrill, typeOfFile,
+  ageingBucket, clientsKnown, dealsDrill, dealsKnown, insightsRange, invoicesKnown, matchClient, matchDeal, matchFile, matchInvoice, matchProject,
+  messageReportsDrill, NONE, noticeText, pickDrill, projectsKnown, taskParams, tasksDrill, auditDrill, typeOfFile,
 } from "./drill.js"
 
 const NOW = new Date("2026-06-30T12:00:00Z")
@@ -38,17 +38,18 @@ describe("pickDrill", () => {
   })
 })
 
-describe("clientsDrill", () => {
-  const known = { ownerIds: new Set([OWNER]), teamIds: new Set(), tags: new Set(["vip"]) }
+describe("clients", () => {
+  const known = clientsKnown([{ ownerId: OWNER, ownerName: "Jane Doe", teamId: OWNER, tags: ["VIP"] }])
   it("applies valid values and accepts risk as at_risk", () => {
-    const { filters, ignored } = clientsDrill({ status: "active", tier: "key", health: "risk", owner: OWNER, tag: "vip", noContactDays: "30" }, known)
-    expect(filters).toEqual({ status: "active", tier: "key", health: "at_risk", owner: OWNER, tag: "vip", noContactDays: 30 })
+    const { patch, filters, ignored } = clientsPlan({ status: "active", tier: "key", health: "risk", owner: OWNER, tag: "vip", noContactDays: "30", sentiment: "happy" }, known)
+    expect(filters).toEqual({ health: "at_risk", noContactDays: 30, sentiment: "happy" })
+    expect(patch).toEqual({ owner: "Jane Doe", tag: null, tags: "VIP" })
     expect(ignored).toEqual([])
   })
   it("ignores unknown values, a deleted owner and an unknown team", () => {
-    const { filters, ignored } = clientsDrill({ status: "nope", owner: GONE, team: OWNER, health: "bad" }, known)
+    const { filters, ignored } = clientsPlan({ status: "nope", owner: GONE, team: GONE, health: "bad", noContactDays: "-1" }, known)
     expect(filters).toEqual({})
-    expect(ignored.sort()).toEqual(["health", "owner", "status", "team"])
+    expect(ignored.sort()).toEqual(["health", "noContactDays", "owner", "status", "team"])
   })
   it("matches clients on the applied filters; churned clients are out of health and silence", () => {
     const client = { status: "active", tier: "key", ownerId: OWNER, tags: ["vip"], health: { band: "at_risk" }, lastContactAt: null }
@@ -58,21 +59,27 @@ describe("clientsDrill", () => {
     expect(matchClient({ noContactDays: 30 }, { ...client, lastContactAt: "2026-06-25T00:00:00Z" }, NOW)).toBe(false)
     expect(matchClient({ noContactDays: 30 }, { ...client, lastContactAt: "2026-05-01T00:00:00Z" }, NOW)).toBe(true)
   })
+  it("no owner, no team and no tag are groups of their own", () => {
+    const bare = { status: "active", tags: [] }
+    expect(matchClient({ owner: NONE, team: NONE, tag: NONE }, bare, NOW)).toBe(true)
+    expect(matchClient({ owner: NONE }, { ...bare, ownerId: OWNER }, NOW)).toBe(false)
+    expect(clientsPlan({ owner: NONE, team: NONE, tag: NONE }, known).filters).toEqual({ owner: NONE, team: NONE, tag: NONE })
+  })
 })
 
 describe("invoices", () => {
-  const known = { clientIds: new Set([OWNER]), currencies: new Set(["USD"]) }
+  const known = invoicesKnown([{ clientId: OWNER, clientName: "Acme", currency: "USD" }])
   const invoice = (over) => ({
     status: "sent", clientId: OWNER, currency: "USD", issueDate: "2026-06-01T00:00:00Z", dueDate: day("2026-05-01"),
     totals: { state: "overdue", balance: 100 }, ...over,
   })
   it("parses status aliases, ageing, dates and currency", () => {
-    const { filters, ignored } = invoicesDrill({ status: "overdue", ageing: "31-60", currency: "usd", issuedFrom: "2026-06-01", issuedTo: "bad" }, known)
-    expect(filters).toEqual({ status: "overdue", ageing: "31-60", currency: "USD", issuedFrom: "2026-06-01" })
+    const { filters, ignored } = invoicesPlan({ status: "overdue", ageing: "31-60", currency: "usd", issuedFrom: "2026-06-01", issuedTo: "bad" }, known)
+    expect(filters).toEqual({ ageing: "31-60", currency: "USD", issuedFrom: "2026-06-01" })
     expect(ignored).toEqual(["issuedTo"])
   })
   it("ignores a client or currency that has no invoices", () => {
-    expect(invoicesDrill({ client: GONE, currency: "EUR" }, known).ignored.sort()).toEqual(["client", "currency"])
+    expect(invoicesPlan({ client: GONE, currency: "EUR" }, known).ignored.sort()).toEqual(["client", "currency"])
   })
   it("uses the shared overdue rule for ageing: due + 24h <= now", () => {
     // due 30 Jun 00:00 is overdue only from 1 Jul 00:00.
@@ -87,13 +94,25 @@ describe("invoices", () => {
     expect(matchInvoice({ ageing: "31-60" }, invoice({ dueDate: day("2026-06-20") }), NOW)).toBe(false)
     expect(matchInvoice({ ageing: "31-60" }, invoice({ dueDate: day("2026-05-20"), totals: { state: "paid", balance: 0 } }), NOW)).toBe(false)
   })
-  it("status=overdue is any overdue bucket; unpaid is every sent invoice with a balance", () => {
-    expect(matchInvoice({ status: "overdue" }, invoice(), NOW)).toBe(true)
-    expect(matchInvoice({ status: "overdue" }, invoice({ totals: { state: "sent", balance: 50 } }), NOW)).toBe(false)
-    expect(matchInvoice({ status: "unpaid" }, invoice({ totals: { state: "partly_paid", balance: 50 } }), NOW)).toBe(true)
-    expect(matchInvoice({ status: "unpaid" }, invoice({ status: "draft", totals: { state: "draft", balance: 50 } }), NOW)).toBe(false)
-    expect(matchInvoice({ status: "unpaid" }, invoice({ status: "paid", totals: { state: "paid", balance: 0 } }), NOW)).toBe(false)
-    expect(matchInvoice({ status: "sent" }, invoice(), NOW)).toBe(true)
+  it("unpaid is every sent invoice with a balance; sent and paid are what an invoice was set to", () => {
+    expect(matchInvoice({ unpaid: true }, invoice({ totals: { state: "partly_paid", balance: 50 } }), NOW)).toBe(true)
+    expect(matchInvoice({ unpaid: true }, invoice({ status: "draft", totals: { state: "draft", balance: 50 } }), NOW)).toBe(false)
+    expect(matchInvoice({ unpaid: true }, invoice({ status: "paid", totals: { state: "paid", balance: 0 } }), NOW)).toBe(false)
+    const settled = invoice({ totals: { state: "paid", balance: 0 } }) // sent, and paid in full since
+    expect(matchInvoice({ invoiceStatus: "sent" }, settled, NOW)).toBe(true)
+    expect(matchInvoice({ invoiceStatus: "paid" }, settled, NOW)).toBe(false)
+    expect(matchInvoice({ invoiceStatus: "issued" }, settled, NOW)).toBe(true)
+    expect(matchInvoice({ invoiceStatus: "issued" }, invoice({ status: "void" }), NOW)).toBe(false)
+  })
+  it("a payment filter needs one payment made that way on those days, and never counts a void invoice", () => {
+    const paid = invoice({ payments: [{ method: "card", paidAt: day("2026-06-05") }, { method: "cash", paidAt: day("2026-06-20") }] })
+    const on = (method, from, to) => matchInvoice({ method, paidFrom: from, paidTo: to, zone: "UTC" }, paid, NOW)
+    expect(on("card", "2026-06-01", "2026-06-10")).toBe(true)
+    expect(on("cash", "2026-06-01", "2026-06-10")).toBe(false)
+    expect(matchInvoice({ method: "card" }, { ...paid, status: "void" }, NOW)).toBe(false)
+  })
+  it("leaves out a trashed client's invoices, as the reports do", () => {
+    expect(matchInvoice({}, invoice({ clientTrashed: true }), NOW)).toBe(false)
   })
   it("filters on client, currency and the issue day", () => {
     expect(matchInvoice({ client: GONE }, invoice(), NOW)).toBe(false)
@@ -105,7 +124,7 @@ describe("invoices", () => {
 
 describe("deals", () => {
   it("parses stage, outcome and closed dates; an unknown owner is ignored", () => {
-    const { filters, ignored } = dealsDrill({ stage: "proposal", outcome: "won", owner: GONE, closedFrom: "2026-01-01", closedTo: "2026-03-31" }, { ownerIds: new Set([OWNER]), clientIds: new Set() })
+    const { filters, ignored } = dealsDrill({ stage: "proposal", outcome: "won", owner: GONE, closedFrom: "2026-01-01", closedTo: "2026-03-31" }, dealsKnown([], [{ id: OWNER }]))
     expect(filters).toEqual({ stage: "proposal", outcome: "won", closedFrom: "2026-01-01", closedTo: "2026-03-31" })
     expect(ignored).toEqual(["owner"])
   })
@@ -120,8 +139,9 @@ describe("deals", () => {
 
 describe("projects", () => {
   it("parses status, category, priority, overdue and due dates", () => {
-    const { filters, ignored } = projectsDrill({ status: "active", category: "x", priority: "high", overdue: "1", dueFrom: "2026-01-01" }, { clientIds: new Set() })
-    expect(filters).toEqual({ status: "active", priority: "high", overdue: true, dueFrom: "2026-01-01" })
+    const { patch, filters, ignored } = projectsPlan({ status: "active", category: "x", priority: "high", overdue: "1", dueFrom: "2026-01-01" }, projectsKnown([]))
+    expect(filters).toEqual({ overdue: true, dueFrom: "2026-01-01" })
+    expect(patch).toEqual({ category: null })
     expect(ignored).toEqual(["category"])
   })
   it("overdue means not completed with a due date in the past", () => {
@@ -142,8 +162,10 @@ describe("team tasks, documents, audit and message reports", () => {
     expect(typeOfFile("PDF")).toBe("pdf")
     expect(typeOfFile("xlsx")).toBe("spreadsheet")
     expect(typeOfFile("weird")).toBe("other")
-    expect(documentsDrill({ type: "image" }).filters).toEqual({ type: "image" })
-    expect(documentsDrill({ type: "movie" }).ignored).toEqual(["type"])
+    const file = { kind: "file", file: { ext: "pdf" }, owner: { id: OWNER }, createdAt: "2026-06-01T12:00:00Z" }
+    expect(matchFile({ type: "pdf", owner: OWNER, createdFrom: "2026-06-01", createdTo: "2026-06-01" }, file)).toBe(true)
+    expect(matchFile({ type: "image" }, file)).toBe(false)
+    expect(matchFile({ files: true }, { kind: "folder" })).toBe(false)
   })
   it("audit: category, result, person and days", () => {
     const { filters, ignored } = auditDrill({ category: "client", status: "failure", user: OWNER, from: "2026-01-01", to: "x" }, { actorIds: new Set([OWNER]) })
@@ -179,7 +201,7 @@ describe("insightsRange", () => {
 
 describe("plans: what moves onto the table's own filters", () => {
   const JANE = "c".repeat(24)
-  const knownClients = { ownerIdToName: new Map([[JANE, "Jane Doe"]]), ownerNames: new Set(["Jane Doe"]), teamIds: new Set([OWNER]), tags: new Set(["VIP"]) }
+  const knownClients = clientsKnown([{ ownerId: JANE, ownerName: "Jane Doe", teamId: OWNER, tags: ["VIP"] }])
   it("maps an owner id to the owner's name and a tag to the tags filter; team and health stay for the rows", () => {
     const plan = clientsPlan({ owner: JANE, tag: "vip", team: OWNER, health: "risk", tier: "key" }, knownClients)
     expect(plan.patch).toEqual({ owner: "Jane Doe", tag: null, tags: "VIP" })
@@ -197,7 +219,18 @@ describe("plans: what moves onto the table's own filters", () => {
     expect(plan.ignored.sort()).toEqual(["owner", "status", "tag"])
     expect(clientsPlan({ owner: "Nobody" }, knownClients).patch).toEqual({ owner: null })
   })
-  const knownInvoices = { clientIdToName: new Map([[OWNER, "Acme"]]), clientNames: new Set(["Acme"]), currencies: new Set(["USD"]) }
+  it("two owners with one name, or a tag inside another, filter the rows by id instead of the table by name", () => {
+    const two = clientsKnown([{ ownerId: JANE, ownerName: "Ann Lee", tags: ["vip"] }, { ownerId: OWNER, ownerName: "ann lee", tags: ["vip-gold"] }])
+    expect(clientsPlan({ owner: JANE, tag: "vip" }, two)).toEqual({ patch: { owner: null, ownerId: JANE, tag: null, tagIs: "vip" }, filters: { owner: JANE, tag: "vip" }, ignored: [] })
+    expect(clientsPlan({ ownerId: JANE, tagIs: "vip" }, two)).toEqual({ patch: {}, filters: { owner: JANE, tag: "vip" }, ignored: [] })
+  })
+  it("a project's client by id never opens one that only names the same client in text", () => {
+    const known = projectsKnown([{ clientId: OWNER, client: "Acme" }, { clientId: null, client: "Acme" }])
+    expect(projectsPlan({ client: OWNER }, known)).toMatchObject({ patch: { client: null, clientId: OWNER }, filters: { client: OWNER } })
+    expect(matchProject({ clientText: "Acme" }, { clientId: OWNER, client: "Acme" })).toBe(false)
+    expect(matchProject({ clientText: "Acme" }, { clientId: null, client: "Acme" })).toBe(true)
+  })
+  const knownInvoices = invoicesKnown([{ clientId: OWNER, clientName: "Acme", currency: "USD" }])
   it("invoices: a client id becomes the client's name; unpaid has no status column value so it moves to its own param", () => {
     const plan = invoicesPlan({ client: OWNER, status: "unpaid", ageing: "1-30", currency: "USD" }, knownInvoices)
     expect(plan.patch).toEqual({ client: "Acme", status: null, unpaid: "1" })
@@ -211,7 +244,7 @@ describe("plans: what moves onto the table's own filters", () => {
     expect(matchInvoice({ unpaid: true }, { ...inv, totals: { state: "paid", balance: 0 } }, NOW)).toBe(false)
   })
   it("projects: a client id becomes the project's client name", () => {
-    const known = { clientIdToName: new Map([[OWNER, "Acme"]]), clientNames: new Set(["Acme"]) }
+    const known = projectsKnown([{ clientId: OWNER, client: "Acme" }])
     const plan = projectsPlan({ client: OWNER, overdue: "1", status: "active" }, known)
     expect(plan.patch).toEqual({ client: "Acme" })
     expect(plan.filters).toEqual({ overdue: true })
@@ -285,5 +318,32 @@ describe("report dates are compared by day in the zone the report used", () => {
       expect(matchProject({ dueFrom: "2026-11-04", dueTo: "2026-11-04", zone }, project)).toBe(true)
       expect(matchProject({ dueFrom: "2026-11-03", dueTo: "2026-11-03", zone }, project)).toBe(false)
     }
+  })
+})
+
+describe("what a page says when it shows more than the figure", () => {
+  it("names what the link or the page couldn't apply, once each", () => {
+    expect(noticeText({ outcome: "won", miss: "dates" }, [], "deals")).toBe("Showing all matching deals. The report’s dates can’t be applied here.")
+    expect(noticeText({ miss: "dates,currency" }, [], "projects")).toBe("Showing all projects. The report’s dates and currency can’t be applied here.")
+    expect(noticeText({ owner: GONE, createdFrom: "x", createdTo: "y" }, ["owner", "createdFrom", "createdTo"], "clients")).toBe("Showing all clients. The report’s owner and dates can’t be applied here.")
+    expect(noticeText({ miss: "tasks" }, [], "teams")).toBe("Showing your teams. Tasks from several teams can’t be listed in one place.")
+    expect(noticeText({ range: "zzz" }, ["range"])).toBe("Some report filters couldn’t be applied here.")
+  })
+  it("says nothing when everything applies, and the zone is never a filter", () => {
+    expect(noticeText({ stage: "won", zone: "UTC" }, [], "deals")).toBe("")
+    expect(noticeText(null)).toBe("")
+    expect(readDrill(new URLSearchParams("via=reports-applied&zone=UTC"), ["stage"], ["stage"])).toMatchObject({ raw: null, present: false })
+  })
+  it("a plan drops what was said from the address, and Clear drops the zone", () => {
+    expect(projectsPlan({ status: "active", miss: "currency", zone: "UTC" }, {})).toEqual({ patch: { miss: null }, filters: { zone: "UTC" }, ignored: [] })
+    expect(clearDrillParams(new URLSearchParams("via=reports&zone=UTC&miss=dates&q=x"), []).toString()).toBe("q=x")
+  })
+})
+
+describe("team tasks asked of the server", () => {
+  it("sends the report's days as instants in its zone, and only what the page has no control for", () => {
+    const { filters } = tasksDrill({ status: "blocked", assignee: NONE, overdue: "0", open: "1", completedFrom: "2026-11-04", completedTo: "2026-11-05", zone: "Asia/Manila" })
+    expect(taskParams(filters)).toEqual({ unassigned: true, overdue: false, open: true, completedFrom: "2026-11-03T16:00:00.000Z", completedBefore: "2026-11-05T16:00:00.000Z" })
+    expect(taskParams({ status: "blocked", assignee: OWNER, overdue: true })).toEqual({})
   })
 })

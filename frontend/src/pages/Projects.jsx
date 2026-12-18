@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ProjectsDataTable } from '@/components/projects/projects-data-table.jsx';
 import { projectAccess } from '@/components/projects/access.js';
 import { DrillChip } from '@/components/reports/DrillChip';
-import { PROJECT_DRILL_KEYS, PROJECT_ROW_KEYS, matchProject, projectsPlan } from '@/components/reports/drill';
+import { PROJECT_DRILL_KEYS, PROJECT_ROW_KEYS, matchProject, projectsKnown, projectsPlan } from '@/components/reports/drill';
 import { useDrill, useDrillNotice, useDrillPlan } from '@/components/reports/useDrill';
 import { ProjectDocumentsSheet } from '@/components/projects/ProjectDocumentsSheet.jsx';
 import { fetchAllPages } from '@/lib/fetch-all-pages';
@@ -274,15 +274,11 @@ export default function Projects() {
   // A link from Reports: the clients that have projects decide which of its filters can be applied.
   const parsed = useMemo(() => {
     if (!drill.raw || !projects) return null;
-    const linked = projects.filter((p) => p.clientId && p.client);
-    return projectsPlan(drill.raw, {
-      clientIdToName: new Map(linked.map((p) => [String(p.clientId), p.client])),
-      clientNames: new Set(projects.map((p) => p.client).filter(Boolean)),
-    });
+    return projectsPlan(drill.raw, projectsKnown(projects));
   }, [drill.raw, projects]);
-  // The table has status, category, priority and client columns (moved onto them); overdue and due dates filter the rows here.
+  // The table has status, category, priority and client columns (moved onto them); the rest filter the rows here.
   const planPending = useDrillPlan(drill, parsed);
-  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed));
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed), 'projects');
   const visible = useMemo(() => {
     const own = linkedProject ? (projects || []).filter((project) => project._id === linkedProject) : projects;
     if (!own || !parsed) return own;

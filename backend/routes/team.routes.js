@@ -12,6 +12,9 @@ import {
   object, id, requiredId, revision, text, name, search, short, date, boolean, sequence, permissions, paging, url, visibility, status, kind, role, memberKind, availability, taskStatus, postKinds, linkKind, day, profile, membership, task, post, goal, boundedLookup, timeZone,
 } from '../validators/teams.validators.js';
 
+// One edge of a range of days, in the zone the reader chose.
+const instant = Joi.date().iso();
+
 const router = Router();
 router.use(auth, tenant);
 
@@ -112,6 +115,9 @@ router.post('/:teamId/admissions/:id', write(item(people.resolveAdmission), obje
 router.get('/:teamId/tasks', read(work.workPage, object({
   ...paging, status: taskStatus, mine: boolean, q: search, sort: Joi.string().valid('updated', 'due'),
   filter: Joi.string().valid('overdue', 'unassigned'), assignee: Joi.string().hex().length(24),
+  // Sent only by a link from Reports, so the list holds the tasks a figure counted.
+  priority: Joi.string().valid('low', 'medium', 'high', 'critical'), open: boolean, overdue: boolean, unassigned: boolean,
+  createdFrom: instant, createdBefore: instant, dueFrom: instant, dueBefore: instant, completedFrom: instant, completedBefore: instant,
 })));
 router.get('/:teamId/project-options', read(work.linkedProjectOptions, boundedLookup));
 router.post('/:teamId/tasks', write((user, team, data) => work.saveTask(user, team, null, data), object({ ...task, title: task.title.required() }), true));

@@ -9,7 +9,7 @@ import { TabLayout } from "./parts.jsx"
 const MONTHLY = { interval: "month" }
 const NONE = {}
 const FIGURES = [
-  { key: "new", label: "New clients", format: "number", pick: (r) => r.totals?.new, previous: (r) => r.previousTotals?.new, drill: "/clients" },
+  { key: "new", label: "New clients", format: "number", pick: (r) => r.totals?.new, previous: (r) => r.previousTotals?.new },
   { key: "churned", label: "Churned", format: "number", goodWhen: "down", pick: (r) => r.totals?.churned, previous: (r) => r.previousTotals?.churned },
   { key: "reactivated", label: "Reactivated", format: "number", pick: (r) => r.totals?.reactivated, previous: (r) => r.previousTotals?.reactivated },
   { key: "net", label: "Net change", format: "number", pick: (r) => r.totals?.net, previous: (r) => r.previousTotals?.net },

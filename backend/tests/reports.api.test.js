@@ -175,11 +175,11 @@ test('grouping counts the workspace’s clients and never another workspace’s'
     assert.equal(rowOf(data, 'status', 'active').keys.status.label, 'Active');
     assert.equal(rowOf(data, 'status', 'lead').value, 1);
     assert.equal(data.totals.value, 3);
-    assert.equal(rowOf(data, 'status', 'active').drill, '/clients?status=active');
+    assert.match(rowOf(data, 'status', 'active').drill, /^\/clients\?status=active&createdFrom=[\d-]+&createdTo=[\d-]+&zone=UTC$/);
   }
   const tier = await query('Alice', { groupBy: ['tier'], filters: { owner: alice } });
   assert.equal(tier.totals.value, 2);
-  assert.equal(rowOf(tier, 'tier', 'strategic').drill, `/clients?tier=strategic&owner=${alice}`);
+  assert.ok(rowOf(tier, 'tier', 'strategic').drill.startsWith(`/clients?tier=strategic&owner=${alice}&createdFrom=`));
 });
 
 test('an owner who no longer exists is a “Former account”; no owner is “Unassigned”', async () => {
@@ -210,7 +210,7 @@ test('more than 50 groups become the top 50 plus Other', async () => {
   assert.equal(other.keys.tag.value, '__other');
   assert.equal(other.keys.tag.label, 'Other');
   assert.equal(other.value, 10);
-  assert.equal(other.drill, '/clients');
+  assert.match(other.drill, /^\/clients\?created.*&miss=group$/);
 });
 
 test('unknown dataset is 404, bad measure or dimension or range is 422, role gating is 403', async () => {
@@ -367,7 +367,7 @@ test('deals: grouped by stage, owner and the client’s source; trashed clients 
   await deal(trashed, { stage: 'proposal', value: 7777 });
   const byStage = await salesQuery('SalesMgr', 'deals', 'value', { groupBy: ['stage'], filters: { currency: 'USD' } });
   assert.equal(byStage.rows.find((r) => r.keys.stage.value === 'proposal').value, 1500);
-  assert.equal(byStage.rows.find((r) => r.keys.stage.value === 'proposal').drill, '/clients/pipeline?stage=proposal');
+  assert.match(byStage.rows.find((r) => r.keys.stage.value === 'proposal').drill, /^\/clients\/pipeline\?stage=proposal&currency=USD&createdFrom=/);
   const bySource = await salesQuery('SalesMgr', 'deals', 'count', { groupBy: ['source'] });
   assert.equal(bySource.rows.find((r) => r.keys.source.value === 'referral').value, 2);
   const avg = await salesQuery('SalesMgr', 'deals', 'avgValue', { filters: { currency: 'USD' } });
@@ -390,10 +390,10 @@ test('pipeline funnel: win rate is null when nothing closed; then counts and rat
   assert.equal(data.totals.winRate, 40);
   assert.equal(data.totals.avgCycleDays, 14);
   assert.equal(data.totals.avgDealValue, 500);
-  assert.deepEqual(data.lostReasons, [{ reason: 'Price', count: 2 }, { reason: 'No reason given', count: 1 }]);
+  assert.deepEqual(data.lostReasons.map(({ drill, ...r }) => r), [{ reason: 'Price', count: 2 }, { reason: 'No reason given', count: 1 }]);
   const won = data.rows.find((r) => r.stage === 'won');
   assert.equal(won.count, 2);
-  assert.equal(won.drill, '/clients/pipeline?stage=won');
+  assert.match(won.drill, /^\/clients\/pipeline\?stage=won&createdFrom=/);
 });
 
 test('forecast: weighted per deal by expected month, “No date” row, won and lost left out', async () => {
@@ -403,8 +403,12 @@ test('forecast: weighted per deal by expected month, “No date” row, won and 
   await deal({ stage: 'negotiation', probability: 90, expectedCloseAt: next.set({ day: 12 }).toJSDate() });
   await deal({ stage: 'proposal' });
   await deal({ stage: 'won', expectedCloseAt: next.toJSDate() });
+  // Open, but its month has gone by: still in the forecast, in a row of its own.
+  await deal({ stage: 'proposal', value: 200, expectedCloseAt: next.minus({ months: 3 }).toJSDate() });
   const data = await salesQuery('SalesMgr', 'forecast', 'weighted', { filters: { currency: 'SEK' } });
-  assert.equal(data.rows.length, 7);
+  assert.equal(data.rows.length, 8);
+  assert.deepEqual([data.rows[0].label, data.rows[0].value, data.rows[0].count], ['Past due', 100, 1]);
+  assert.match(data.rows[0].drill, /outcome=open/);
   const month = data.rows.find((r) => r.month === next.startOf('month').toISODate());
   assert.equal(month.value, Math.round((333 * 25 / 100 + 333 * 90 / 100) * 100) / 100);
   assert.equal(month.count, 2);
@@ -412,7 +416,7 @@ test('forecast: weighted per deal by expected month, “No date” row, won and 
   assert.equal(none.label, 'No date');
   assert.equal(none.month, null);
   assert.equal(none.value, 166.5);
-  assert.equal(data.totals.value, Math.round((166.5 + month.value) * 100) / 100);
+  assert.equal(data.totals.value, Math.round((100 + 166.5 + month.value) * 100) / 100);
 });
 
 test('revenue summary: invoiced, collected, outstanding, days to pay and top clients per currency', async () => {
@@ -498,7 +502,7 @@ test('projects: role user sees only their own, grouped and with drill links', as
   const bob = await work('Bob', 'projects', 'count', { groupBy: ['status'] });
   assert.equal(bob.totals.value, 1);
   assert.equal(rowOf(bob, 'status', 'active').value, 1);
-  assert.equal(rowOf(bob, 'status', 'active').drill, '/projects?status=active');
+  assert.match(rowOf(bob, 'status', 'active').drill, /^\/projects\?status=active&createdFrom=/);
   const alice = await work('Alice', 'projects', 'count', { groupBy: ['category'] });
   assert.equal(alice.totals.value, 3);
   assert.equal(rowOf(alice, 'category', 'design').value, 2);
@@ -515,7 +519,7 @@ test('projects: overdue means not completed and past due; completed late is not 
   await project({ title: 'Future', dueDate: new Date(Date.now() + 5 * DAY), createdBy: owner });
   const data = await work('Alice', 'projects', 'count', { groupBy: ['overdue'], dateField: 'dueDate' });
   assert.equal(rowOf(data, 'overdue', true)?.value, 1);
-  assert.match(rowOf(data, 'overdue', true).drill, /^\/projects\?overdue=1&dueFrom=\d{4}-\d{2}-\d{2}&dueTo=\d{4}-\d{2}-\d{2}$/);
+  assert.match(rowOf(data, 'overdue', true).drill, /^\/projects\?overdue=1&dueFrom=\d{4}-\d{2}-\d{2}&dueTo=\d{4}-\d{2}-\d{2}&zone=UTC$/);
   assert.equal(rowOf(data, 'overdue', false)?.value, 1); // “Future” is due after the range ends
   const only = await work('Alice', 'projects', 'count', { filters: { overdue: true }, dateField: 'dueDate' });
   assert.equal(only.totals.value, 1);
@@ -563,11 +567,11 @@ test('teamTasks: a private team’s tasks count for its member, not for a non-me
   await task(team._id, { deletedAt: new Date() });
   const bob = await work('Bob', 'teamTasks', 'count', { groupBy: ['team'] });
   assert.equal(rowOf(bob, 'team', String(team._id)).value, 2);
-  assert.equal(rowOf(bob, 'team', String(team._id)).drill, `/teams/${team._id}?tab=work`);
+  assert.ok(rowOf(bob, 'team', String(team._id)).drill.startsWith(`/teams/${team._id}?tab=work&createdFrom=`));
   assert.equal(rowOf(bob, 'team', String(open._id)), undefined);
   const alice = await work('Alice', 'teamTasks', 'count', { groupBy: ['status'] });
   assert.equal(alice.totals.value, 3);
-  assert.equal(rowOf(alice, 'status', 'blocked').drill, '/teams');
+  assert.equal(rowOf(alice, 'status', 'blocked').drill, '/teams?miss=tasks');
   const stranger = await work('Outsider', 'teamTasks', 'count');
   assert.equal(stranger.totals.value, 0);
   const nonMember = await work('Admin', 'teamTasks', 'count');
@@ -600,7 +604,7 @@ test('calendar report: managers get the insights payload, role user gets 403', a
   await work('Bob', 'calendar', 'count', {}, 403);
   const data = await work('Alice', 'calendar', 'count', { range: { preset: 'last30' }, compare: 'previous' });
   assert.ok(Array.isArray(data.rows) && data.rows.length >= 4);
-  assert.match(data.rows[0].drill, /^\/calendar\?date=\d{4}-\d{2}-\d{2}&view=week$/);
+  assert.match(data.rows[0].drill, /^\/calendar\?date=\d{4}-\d{2}-\d{2}&view=week&miss=events/);
   assert.equal(data.meta.insights, '/calendar/insights?range=last30');
   assert.equal(typeof data.totals.events, 'number');
   assert.ok(data.meta.perWeekday && data.meta.resources);
@@ -640,7 +644,7 @@ test('documents: a private file the viewer cannot open is not counted, trashed f
   assert.equal(admin.totals.value, 2); // private means private, even for administrators
   const types = await contentQuery('Bob', 'documents', 'count', { groupBy: ['type'] });
   assert.deepEqual(Object.fromEntries(types.rows.map((r) => [r.keys.type.value, r.value])), { pdf: 2, image: 1 });
-  assert.match(types.rows.find((r) => r.keys.type.value === 'pdf').drill, /^\/documents\?type=pdf$/);
+  assert.match(types.rows.find((r) => r.keys.type.value === 'pdf').drill, /^\/documents\?files=1&type=pdf&createdFrom=/);
   const bytes = await contentQuery('Bob', 'documents', 'bytes');
   assert.equal(bytes.totals.value, 1240);
   const folders = await contentQuery('Bob', 'documents', 'count', { groupBy: ['folder'] });
@@ -692,7 +696,7 @@ test('messages, message reports and audit are admin only; messages carry no per-
   await MessageReport.create({ tenantId: workspace._id, reporterId: accounts.Bob.id, conversationId: m.conversationId, messageId: m._id, reportedUserId: accounts.Alice.id, reason: 'spam' });
   const reports = await contentQuery('Admin', 'messageReports', 'count', { groupBy: ['reason'] });
   assert.equal(reports.rows[0].keys.reason.value, 'spam');
-  assert.equal(reports.rows[0].drill, '/message-reports?reason=spam');
+  assert.match(reports.rows[0].drill, /^\/message-reports\?reason=spam&from=/);
 
   await AuditLog.create([
     { tenantId: workspace._id, actor: { userId: accounts.Alice.id, name: 'Alice' }, action: 'user.login', category: 'auth', status: 'success' },
@@ -701,7 +705,7 @@ test('messages, message reports and audit are admin only; messages carry no per-
   const byUser = await contentQuery('Admin', 'audit', 'count', { groupBy: ['user'] });
   assert.equal(byUser.rows[0].keys.user.label, 'Alice');
   const byCategory = await contentQuery('Admin', 'audit', 'count', { groupBy: ['category'], filters: { status: 'failure' } });
-  assert.match(byCategory.rows[0].drill, /^\/audit-trail\?category=auth&status=failure&from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/);
+  assert.match(byCategory.rows[0].drill, /^\/audit-trail\?category=auth&status=failure&from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}&zone=UTC$/);
   const other = await contentQuery('Outsider', 'audit', 'count');
   assert.equal(other.totals.value, 0);
 });

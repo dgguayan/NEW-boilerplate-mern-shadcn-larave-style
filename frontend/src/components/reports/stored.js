@@ -12,7 +12,7 @@ export { formatDay }
 export function stripLinks(value) {
   if (Array.isArray(value)) return value.map(stripLinks)
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !["drill", "id", "_id"].includes(key)).map(([key, item]) => [key, stripLinks(item)]))
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !["drill", "drills", "rowDrill", "id", "_id"].includes(key)).map(([key, item]) => [key, stripLinks(item)]))
   }
   return value
 }
@@ -86,7 +86,7 @@ export function storedCard({ view: viewKey, chart: chartKey, title: titleProp, r
   return {
     ...common, kind: card.empty ? "empty" : kind, emptyText: shortened && card.empty ? SHORT_EMPTY : "Nothing in this range.", type: chart === "table" ? "bar" : chart, series, compared, goodWhen: draw.goodWhen ?? "up",
     // No row of a stored result leads anywhere, whatever a view’s own rows say.
-    rows: card.rows.map((row) => ({ ...row, drill: null })),
+    rows: card.rows.map(({ drills: _drills, ...row }) => ({ ...row, drill: null })),
     firstColumn: draw.firstColumn || (meta.dims?.[0] === "date" || meta.interval ? "Period" : "Group"),
   }
 }

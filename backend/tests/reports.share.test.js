@@ -442,7 +442,6 @@ async function frontendFormat() {
   return frontend;
 }
 const shape = (view) => view.rows.map((r) => ({ ...r, drill: null }));
-const strip = (rows) => rows.map(({ key, keys, ...rest }) => rest);
 
 async function sharedAndSigned(actor, config, extra = {}) {
   const report = await save(actor, config, extra);
@@ -464,9 +463,11 @@ test('a shared chart groups exactly like the signed-in one: two groupings, and a
     const { shared, signed } = await sharedAndSigned('Alice', config);
     const a = pivot(shared);
     const b = pivot(signed);
-    assert.deepEqual(a.series, b.series, JSON.stringify(config.groupBy));
+    // A public copy holds opaque group values, so its series are keyed on those; names and figures are the same.
+    assert.deepEqual(a.series.map((s) => s.label), b.series.map((s) => s.label), JSON.stringify(config.groupBy));
     assert.equal(a.rows.length, b.rows.length);
-    assert.deepEqual(strip(a.rows).map((r) => ({ ...r, drill: null })), strip(b.rows).map((r) => ({ ...r, drill: null })));
+    const drawn = ({ rows, series }) => rows.map((r) => [r.label, r.value, ...series.map((s) => r[s.key])]);
+    assert.deepEqual(drawn(a), drawn(b));
     assert.deepEqual(tableOf(shared).rows.map((r) => [r.label, r.value]), tableOf(signed).rows.map((r) => [r.label, r.value]));
     assert.equal(new Set(tableOf(shared).rows.map((r) => r.key)).size, new Set(tableOf(signed).rows.map((r) => r.key)).size);
   }

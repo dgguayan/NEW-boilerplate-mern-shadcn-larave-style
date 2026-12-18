@@ -29,7 +29,7 @@ const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 
 // ---- charts: rows, series and units
 const rows = (result) => result.rows || []
-const reasons = (result) => (result.lostReasons || []).map((r) => ({ key: r.reason ?? "Hidden", label: r.reason ?? "Hidden", value: r.count, drill: "/clients/pipeline?outcome=lost" }))
+const reasons = (result) => (result.lostReasons || []).map((r) => ({ key: r.reason ?? "Hidden", label: r.reason ?? "Hidden", value: r.count, drill: r.drill }))
 const weekdays = (result) => (result.meta?.perWeekday || []).map((d) => ({ key: String(d.weekday), label: WEEKDAYS[d.weekday - 1], value: d.count }))
 const categories = (result) => (result.meta?.perCategory || []).map((c) => ({ key: c.name, label: c.name, value: c.count }))
 const resources = (result) => (result.meta?.resources || []).map((r) => ({ key: r.id ?? r.name, label: r.name, value: Math.round(r.utilization * 100) }))

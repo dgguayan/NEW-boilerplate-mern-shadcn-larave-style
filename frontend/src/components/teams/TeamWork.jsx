@@ -4,7 +4,7 @@ import { BarChart3, CircleCheck, FolderKanban, MoreHorizontal, Pencil, Plus, Tar
 import { teamPath } from '@/api/teams.api';
 import { fieldClass, useDebounced } from '@/components/admin/shared';
 import { DrillChip } from '@/components/reports/DrillChip';
-import { TASK_DRILL_KEYS, tasksDrill } from '@/components/reports/drill';
+import { NONE, TASK_DRILL_KEYS, taskParams, tasksDrill } from '@/components/reports/drill';
 import { useDrill, useDrillNotice } from '@/components/reports/useDrill';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -128,6 +128,9 @@ function Goals({ id, access, version, setDialog }) {
   </Panel>;
 }
 
+// The one person a report link names; “no one” is asked of the server instead.
+const namedIn = (drilled) => (drilled?.filters.assignee && drilled.filters.assignee !== NONE ? drilled.filters.assignee : '');
+
 export function TeamWork({ id, profile, version, setDialog, chooseTab, run }) {
   const { access } = profile;
   const [page, setPage] = useState(1);
@@ -138,22 +141,24 @@ export function TeamWork({ id, profile, version, setDialog, chooseTab, run }) {
   const drilled = useMemo(() => (drill.raw ? tasksDrill(drill.raw) : null), [drill.raw]);
   const [status, setStatus] = useState(() => drilled?.filters.status || '');
   const [scope, setScope] = useState(() => (drilled?.filters.overdue ? 'overdue' : ''));
-  const [assignee, setAssignee] = useState(() => drilled?.filters.assignee || '');
+  const [assignee, setAssignee] = useState(() => namedIn(drilled));
   useEffect(() => {
     if (!drilled) return;
     const { filters } = drilled;
     if (filters.status) setStatus(filters.status);
     if (filters.overdue) setScope('overdue');
-    setAssignee(filters.assignee || '');
+    setAssignee(namedIn(drilled));
     setPage(1);
   }, [drilled]);
+  // What the filters below have no choice for: a priority, dates, unassigned or unfinished work.
+  const extra = useMemo(() => (drilled ? taskParams(drilled.filters) : null), [drilled]);
   const q = useDebounced(query);
   const tasks = useTeamData(teamPath(id, 'tasks'), {
-    page, q, sort, status: status || undefined, assignee: assignee || undefined, mine: scope === 'mine', filter: ['overdue', 'unassigned'].includes(scope) ? scope : undefined,
+    page, q, sort, status: status || undefined, assignee: assignee || undefined, mine: scope === 'mine', filter: ['overdue', 'unassigned'].includes(scope) ? scope : undefined, ...extra, ...(extra && scope === 'overdue' && { overdue: true }),
   }, version);
   // The server says when the named person is gone; their tasks are then not filtered out.
   const unknownAssignee = Boolean(assignee) && Boolean(tasks.value?.assigneeUnknown);
-  useDrillNotice(drill.raw, [...(drilled?.ignored || []), ...(unknownAssignee ? ['assignee'] : [])], Boolean(drilled) && (!assignee || Boolean(tasks.value || tasks.error)));
+  useDrillNotice(drill.raw, [...(drilled?.ignored || []), ...(unknownAssignee ? ['assignee'] : [])], Boolean(drilled) && (!assignee || Boolean(tasks.value || tasks.error)), 'tasks');
   const clearDrill = () => {
     if (drilled?.filters.status) setStatus('');
     if (drilled?.filters.overdue) setScope('');

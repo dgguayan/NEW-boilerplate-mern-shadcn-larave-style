@@ -1,8 +1,6 @@
 import mongoose from 'mongoose';
-import { DateTime } from 'luxon';
 import { Client } from '../../../models/Client.model.js';
 import { clientScope } from '../../clients/directory.js';
-import { resolveRange } from '../range.js';
 
 // Helpers the dataset files share.
 export const fail = (message, status = 422) => Object.assign(new Error(message), { status });
@@ -29,13 +27,6 @@ export const joinLiveClient = (user) => [
   { $match: { ...Object.fromEntries(Object.entries(clientScope(user)).map(([k, v]) => [`_client.${k}`, v])), '_client.tenantId': oid(user.tenantId) } },
   { $addFields: { _client: { name: '$_client.name', ownerId: '$_client.ownerId', teamId: '$_client.teamId', tier: '$_client.tier', source: '$_client.source', status: '$_client.status' } } },
 ];
-
-/** `/clients/pipeline`-style date params for a drill: the report's range as inclusive ISO days. */
-export function rangeDays(query = {}) {
-  const zone = query.zone || 'UTC';
-  const { start, end } = resolveRange({ ...(query.range || {}) }, zone);
-  return [DateTime.fromJSDate(start, { zone }).toISODate(), DateTime.fromJSDate(end, { zone }).minus({ days: 1 }).toISODate()];
-}
 
 // The currency a figure is shown in: the requested one, else the one with the most value.
 export function chooseCurrency(requested, byCurrency) {

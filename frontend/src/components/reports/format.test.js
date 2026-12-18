@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { changeTone, formatChange, formatValue, pivot, tableOf } from "./format.js"
+import { changeTone, formatChange, formatValue, linkOf, pivot, tableOf } from "./format.js"
 
 describe("formatChange", () => {
   it("shows a dash when there is nothing to compare with", () => {
@@ -121,5 +121,28 @@ describe("groups are told apart by their value, not their name", () => {
   })
   it("a group's value can't break out of a style name", () => {
     expect(split([["Jan", "</style><b>", "x", 1]]).series[0].key).not.toMatch(/[<>;{}]/)
+  })
+})
+
+describe("links of a split chart", () => {
+  const keys = (d, s) => ({ date: { value: d, label: d }, status: { value: s, label: s } })
+  const rows = [
+    { keys: keys("Jan", "won"), value: 7, drill: "/d?stage=won&m=1", rowDrill: "/d?m=1" },
+    { keys: keys("Jan", "lost"), value: 2, drill: "/d?stage=lost&m=1", rowDrill: "/d?m=1" },
+  ]
+  it("keeps one link per series, and the row's own leaves the split out", () => {
+    const out = pivot({ meta: { dims: ["status"], interval: "month" }, rows })
+    expect(out.rows[0].drill).toBe("/d?m=1")
+    expect(out.series.map((s) => linkOf(out.rows[0], s))).toEqual(["/d?stage=won&m=1", "/d?stage=lost&m=1"])
+  })
+  it("a plain row has one link, the earlier period none", () => {
+    expect(linkOf({ drill: "/x" }, { key: "value" })).toBe("/x")
+    expect(linkOf({ drill: "/x" }, { key: "previous" })).toBeNull()
+    expect(linkOf({ drill: "/x", drills: { new: "/n" } }, { key: "net" })).toBeNull()
+  })
+  it("a row that counts different records in different fields links the field that is shown", () => {
+    const result = { meta: {}, rows: [{ stage: "won", label: "Won", count: 7, value: 300, drill: "/d?stage=won", drills: { value: "/d?stage=won&currency=USD" } }] }
+    expect(linkOf(pivot(result, { valueKey: "count" }).rows[0], { key: "value" })).toBe("/d?stage=won")
+    expect(linkOf(pivot(result).rows[0], { key: "value" })).toBe("/d?stage=won&currency=USD")
   })
 })

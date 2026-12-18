@@ -4,10 +4,10 @@ import User from '../../../models/User.model.js';
 import { clientScope, measure } from '../../clients/directory.js';
 import { seesMoney } from '../../clients/access.js';
 import { register } from '../catalog.js';
-import { drillPath } from '../drill.js';
+import { datesOf, daysAs, drillPath, pickFrom } from '../drill.js';
 import { aggregate, MAX_TIME_MS, timeLabel, TIMEOUT_MESSAGE } from '../engine.js';
 import { buckets, INTERVALS } from '../range.js';
-import { fail, idFilter, joinLiveClient, labels, oid, rangeDays, round } from './shared.js';
+import { fail, idFilter, joinLiveClient, labels, oid, round } from './shared.js';
 
 const DAY = 86_400_000;
 
@@ -30,12 +30,11 @@ register({
   },
   measures: { count: { label: 'Clients', op: 'count', format: 'number' } },
   filters: ['status', 'tier', 'source', 'owner', 'team', 'tag', 'sentiment'],
-  // Sentiment has no drill param on the Clients page, so it isn't carried.
   drill: (keys, query = {}) => {
-    const f = query.filters || {};
-    const pick = (name) => (keys[name] !== undefined ? keys[name] : f[name]);
+    const pick = pickFrom(keys, query);
     return drillPath('/clients', {
-      status: pick('status'), tier: pick('tier'), source: pick('source'), owner: pick('owner'), team: pick('team'), tag: pick('tag'),
+      status: pick('status'), tier: pick('tier'), source: pick('source'), owner: pick('owner'), team: pick('team'), tag: pick('tag'), sentiment: pick('sentiment'),
+      ...datesOf({ createdAt: 'created', lastContactAt: 'contact' }, 'createdAt', keys, query),
     });
   },
 });
@@ -108,10 +107,10 @@ register({
     const rows = list.map((b) => {
       const cells = current.get(b.key) || { new: 0, churned: 0, reactivated: 0 };
       const sums = sumOf([cells]);
-      return { keys: { date: { value: b.key, label: timeLabel(b.key, interval, zone) } }, ...sums, value: sums.net, drill: drillPath('/clients') };
+      return { keys: { date: { value: b.key, label: timeLabel(b.key, interval, zone) } }, ...sums, value: sums.net, ...lifecycleLinks(filters, query, b.key) };
     });
     const totals = { ...sumOf(current.values()) };
-    const out = { rows, totals: { ...totals, value: totals.net }, meta: { interval, historyStart: first?.at ?? null } };
+    const out = { rows, drills: lifecycleLinks(filters, query).drills, totals: { ...totals, value: totals.net }, meta: { interval, historyStart: first?.at ?? null } };
     if (previous) {
       const before = sumOf(previous.values());
       out.previousTotals = { ...before, value: before.net };
@@ -120,6 +119,21 @@ register({
     return out;
   },
 });
+
+// Every change in status is recorded, but the Clients page only knows each client's status today: those lists say so.
+function lifecycleLinks(filters, query, bucket) {
+  const scope = { owner: filters.owner, team: filters.team, tier: filters.tier, source: filters.source };
+  const all = drillPath('/clients', scope, ['changes', 'dates']);
+  return {
+    drill: all,
+    drills: {
+      new: drillPath('/clients', { ...scope, ...daysAs('created', query, bucket) }),
+      churned: drillPath('/clients', { ...scope, status: 'churned' }, ['dates']),
+      reactivated: drillPath('/clients', { ...scope, status: 'active' }, ['changes', 'dates']),
+      net: all,
+    },
+  };
+}
 
 const BAND_LABELS = { healthy: 'Healthy', attention: 'Needs attention', risk: 'At risk' };
 const HEALTH_CHUNK = 500;
@@ -174,7 +188,7 @@ register({
     const ownerName = new Map(owners.map((o) => [String(o._id), o.name]));
     const ref = (c) => ({ id: String(c._id), name: c.name });
     return {
-      rows: Object.entries(bands).map(([band, count]) => ({ band, label: BAND_LABELS[band], count, value: count, drill: drillPath('/clients', { health: band === 'risk' ? 'at_risk' : band }) })),
+      rows: Object.entries(bands).map(([band, count]) => ({ band, label: BAND_LABELS[band], count, value: count, drill: drillPath('/clients', { health: band === 'risk' ? 'at_risk' : band, owner: filters.owner, team: filters.team }) })),
       totals: { value: clients.length, clients: clients.length, atRisk: atRiskAll.length, noContact: silent.length },
       bands,
       atRisk: atRisk.map(({ c, score }) => ({ client: ref(c), score, ownerName: ownerName.get(String(c.ownerId)) || null })),

@@ -17,7 +17,7 @@ import {
 } from "@/components/clients/format"
 import { ErrorNotice, Metric } from "@/components/clients/shared"
 import { DrillChip } from "@/components/reports/DrillChip"
-import { DEAL_DRILL_KEYS, dealsDrill, matchDeal } from "@/components/reports/drill"
+import { DEAL_DRILL_KEYS, dealsDrill, dealsKnown, matchDeal } from "@/components/reports/drill"
 import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
 import { ConfirmDialog } from "@/components/documents/dialogs"
 import { Badge } from "@/components/ui/badge"
@@ -118,6 +118,7 @@ export default function ClientPipeline() {
   const [ownerId, setOwnerId] = useState("")
   const [members, setMembers] = useState(null)
   const [clients, setClients] = useState([])
+  const [sourced, setSourced] = useState(undefined) // the clients a report link’s source filter needs, null when they can’t be loaded
   const drill = useDrill(DEAL_DRILL_KEYS)
   const [version, setVersion] = useState(0)
   const [activeId, setActiveId] = useState(null)
@@ -129,7 +130,7 @@ export default function ClientPipeline() {
 
   useEffect(() => {
     clientsApi.listMembers().then((res) => setMembers(res.data.data.members)).catch(() => setMembers([]))
-    clientsApi.listClients().then((res) => setClients(res.data.data.items)).catch(() => {})
+    clientsApi.listClients().then((res) => { setClients(res.data.data.items); setSourced(res.data.data.items) }).catch(() => setSourced(null))
   }, [])
   useEffect(() => {
     const controller = new AbortController()
@@ -140,24 +141,21 @@ export default function ClientPipeline() {
   }, [ownerId, version])
 
   // A link from Reports: who owns deals and which clients have them decides which of its filters can be applied.
-  const parsed = useMemo(() => {
-    if (!drill.raw || !stages || !members) return null
-    const deals = stages.flatMap((s) => s.deals)
-    return dealsDrill(drill.raw, {
-      ownerIds: new Set(members.map((m) => String(m.id))),
-      clientIds: new Set(deals.map((d) => String(d.clientId))),
-    })
-  }, [drill.raw, stages, members])
-  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed))
-  // The owner filter is the page's own server-side select; the rest narrow the cards on screen.
-  const drillOwner = parsed?.filters.owner
+  const known = useMemo(
+    () => (drill.raw && stages && members && (!drill.raw.source || sourced !== undefined) ? dealsKnown(stages.flatMap((s) => s.deals), members, sourced || null) : null),
+    [drill.raw, stages, members, sourced],
+  )
+  const parsed = useMemo(() => (known ? dealsDrill(drill.raw, known) : null), [drill.raw, known])
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed), "deals")
+  // An owner the page's own server-side select offers is picked there; everything else narrows the cards on screen.
+  const picked = parsed?.filters.owner
+  const drillOwner = picked && members?.some((m) => String(m.id) === picked) ? picked : undefined
   useEffect(() => { if (drillOwner) setOwnerId(drillOwner) }, [drillOwner])
   const shown = useMemo(() => {
     if (!stages || !parsed) return stages
-    const { owner, ...rest } = parsed.filters
-    if (!Object.keys(rest).length) return stages
-    return stages.map((column) => withTotals(column.stage, column.deals.filter((deal) => matchDeal(rest, deal))))
-  }, [stages, parsed])
+    const filters = { ...parsed.filters, ...(drillOwner && { owner: undefined }) }
+    return stages.map((column) => withTotals(column.stage, column.deals.filter((deal) => matchDeal(filters, deal, known))))
+  }, [stages, parsed, known, drillOwner])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),

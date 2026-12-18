@@ -13,7 +13,7 @@ import { fieldClass, PageHeader } from "@/components/admin/shared"
 import { ClientForm } from "@/components/clients/ClientForm"
 import { ClientProfile } from "@/components/clients/ClientProfile"
 import { DrillChip } from "@/components/reports/DrillChip"
-import { CLIENT_DRILL_KEYS, CLIENT_ROW_KEYS, clientsPlan, matchClient } from "@/components/reports/drill"
+import { CLIENT_DRILL_KEYS, CLIENT_ROW_KEYS, clientsKnown, clientsPlan, matchClient } from "@/components/reports/drill"
 import { useDrill, useDrillNotice, useDrillPlan } from "@/components/reports/useDrill"
 import { ImportDialog } from "@/components/clients/ImportDialog"
 import {
@@ -424,19 +424,12 @@ function ClientDirectory() {
   const known = useMemo(() => {
     const items = active.value?.items
     if (!items) return null
-    // The table's Owner filter lists the owners of the clients it has, so only those can be applied.
-    const owners = items.filter((c) => c.ownerId && c.ownerName).map((c) => [String(c.ownerId), c.ownerName])
-    return {
-      ownerIdToName: new Map(owners),
-      ownerNames: new Set(owners.map(([, name]) => name)),
-      teamIds: new Set(items.map((c) => c.teamId).filter(Boolean).map(String)),
-      tags: new Set(items.flatMap((c) => c.tags || [])),
-    }
+    return clientsKnown(items)
   }, [active.value])
-  // Filters the table has a column for (status, tier, source, owner, tags) are moved onto it; team, health and silence filter the rows here.
+  // Filters the table has a column for (status, tier, source, owner, tags) are moved onto it; the rest filter the rows here.
   const parsed = useMemo(() => (drill.raw && known ? clientsPlan(drill.raw, known) : null), [drill.raw, known])
   const planPending = useDrillPlan(drill, parsed)
-  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed))
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed), "clients")
   const waitingForDrill = Boolean(drill.raw) && !trashView && !current.error && (!parsed || planPending)
 
   const clients = useMemo(() => {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 
-import { APPLIED_VALUE, clearDrillParams, DRILL_NOTICE, isFromReports, MARKER, readDrill } from "./drill.js"
+import { APPLIED_VALUE, clearDrillParams, isFromReports, MARKER, MARKER_VALUE, noticeText, readDrill } from "./drill.js"
 
 /**
  * The filters a link from Reports put in the address (only when it carries the `via=reports` marker).
@@ -33,7 +33,7 @@ export function useDrill(keys, ownKeys = keys) {
     }, { replace: true })
   }, [setParams])
   // A link with none of the drill's filters has nothing to apply.
-  useEffect(() => { if (fresh && !present) rewrite({ [MARKER]: APPLIED_VALUE }) }, [fresh, present, rewrite])
+  useEffect(() => { if (fresh && !present && !raw) rewrite({ [MARKER]: APPLIED_VALUE }) }, [fresh, present, raw, rewrite])
   const clear = useCallback(() => setParams((old) => clearDrillParams(old, keys), { replace: true }), [setParams, keys])
   const keep = useCallback(() => setKept(true), [])
   return { raw, fresh, active: marked && (present || kept), rewrite, clear, keep }
@@ -56,16 +56,33 @@ export function useDrillPlan(drill, plan) {
   return pending
 }
 
-/** One toast per drill when some of its filters couldn’t be applied. `ready` waits for the data that decides it. */
-export function useDrillNotice(raw, ignored, ready = true) {
+// One id, so two effects (or a page opened twice in a row) never stack the same message.
+const say = (text) => toast.info(text, { id: "report-drill" })
+
+/**
+ * One toast per drill when the page shows more than the figure counted: filters it couldn’t use (`ignored`) or that the link
+ * itself says it can’t. `ready` waits for the data that decides it, `noun` is what the page lists ("deals").
+ */
+export function useDrillNotice(raw, ignored, ready = true, noun) {
   const shown = useRef("")
   const key = raw ? JSON.stringify(raw) : ""
-  const count = ignored.length
+  const text = raw ? noticeText(raw, ignored, noun) : ""
   useEffect(() => {
     if (!key) shown.current = ""
-    else if (ready && count && shown.current !== key) {
+    else if (ready && text && shown.current !== key) {
       shown.current = key
-      toast.info(DRILL_NOTICE)
+      say(text)
     }
-  }, [key, ready, count])
+  }, [key, ready, text])
+}
+
+/** The same toast on a page that takes no filters from a report at all; what the link carried leaves the address. */
+export function useDrillMiss(noun) {
+  const [params, setParams] = useSearchParams()
+  const miss = params.get(MARKER) === MARKER_VALUE ? params.get("miss") : null
+  useEffect(() => {
+    if (!miss) return
+    say(noticeText({ miss }, [], noun))
+    setParams((old) => clearDrillParams(old, []), { replace: true })
+  }, [miss, noun, setParams])
 }

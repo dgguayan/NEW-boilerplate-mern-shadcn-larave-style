@@ -7,12 +7,12 @@ import MessageReport, { REPORT_REASONS } from '../../../models/MessageReport.mod
 import AuditLog, { LOG_CATEGORIES } from '../../../models/AuditLog.model.js';
 import { accessContext, canView } from '../../documents.service.js';
 import { register } from '../catalog.js';
-import { drillPath } from '../drill.js';
+import { datesOf, drillPath, NONE, pickFrom } from '../drill.js';
 import { aggregate, MAX_TIME_MS, TEXT_KEY, TIMEOUT_MESSAGE } from '../engine.js';
-import { fail, labels, oid, rangeDays } from './shared.js';
+import { fail, labels, oid } from './shared.js';
 
 const ADMINS = ['admin', 'superadmin'];
-const pickFrom = (keys, query) => (name) => (keys[name] !== undefined ? keys[name] : query.filters?.[name]);
+const HEX_ID = /^[0-9a-f]{24}$/i;
 
 // ---- Documents the viewer may open ----
 // Access is judged by the library's own canView; the aggregation only ever sees the ids it allows.
@@ -102,8 +102,14 @@ register({
   filters: ['type', 'folder', 'owner'],
   drill: (keys, query = {}) => {
     const pick = pickFrom(keys, query);
-    const folder = String(pick('folder') ?? '');
-    return drillPath('/documents', { type: pick('type'), folder: /^[0-9a-f]{24}$/i.test(folder) ? folder : null });
+    const folder = pick('folder');
+    const known = HEX_ID.test(String(folder ?? ''));
+    return drillPath('/documents', {
+      // A report counts files, never folders.
+      files: 1, type: pick('type'), ownerId: pick('owner'), ...(known && { folder }),
+      ...datesOf({ createdAt: 'created' }, 'createdAt', keys, query),
+      // The page lists the library root and files shared from a folder the reader can't open together.
+    }, [folder && !known && 'folder']);
   },
 });
 
@@ -127,7 +133,7 @@ register({
   filters: ['action', 'doc'],
   drill: (keys, query = {}) => {
     const doc = String(pickFrom(keys, query)('doc') ?? '');
-    return drillPath('/documents', { doc: /^[0-9a-f]{24}$/i.test(doc) ? doc : null });
+    return drillPath('/documents', { doc: HEX_ID.test(doc) ? doc : null }, ['activity']);
   },
 });
 
@@ -148,8 +154,8 @@ register({
       { $group: { _id: { $cond: [{ $ne: [{ $ifNull: ['$revokedAt', null] }, null] }, 'revoked', { $cond: [{ $gt: ['$expiresAt', now] }, 'active', 'expired'] }] }, n: { $sum: 1 } } },
     ]);
     const counts = Object.fromEntries(rows.map((r) => [r._id, r.n]));
-    const out = LINK_STATES.map(([key, label]) => ({ key, label, value: counts[key] || 0, count: counts[key] || 0, drill: '/documents' }));
-    return { rows: out, totals: { value: out.reduce((n, r) => n + r.count, 0), active: counts.active || 0, expired: counts.expired || 0, revoked: counts.revoked || 0 }, meta: {} };
+    const out = LINK_STATES.map(([key, label]) => ({ key, label, value: counts[key] || 0, count: counts[key] || 0, drill: drillPath('/documents', {}, ['linkStatus']) }));
+    return { rows: out, drills: { active: out[0].drill }, totals: { value: out.reduce((n, r) => n + r.count, 0), active: counts.active || 0, expired: counts.expired || 0, revoked: counts.revoked || 0 }, meta: {} };
   },
 });
 
@@ -211,7 +217,7 @@ register({
   filters: ['status', 'reason'],
   drill: (keys, query = {}) => {
     const pick = pickFrom(keys, query);
-    return drillPath('/message-reports', { status: pick('status'), reason: pick('reason') });
+    return drillPath('/message-reports', { status: pick('status'), reason: pick('reason'), ...datesOf({ createdAt: '' }, 'createdAt', keys, query) });
   },
 });
 
@@ -235,7 +241,9 @@ register({
   filters: ['category', 'status', 'user'],
   drill: (keys, query = {}) => {
     const pick = pickFrom(keys, query);
-    const [from, to] = rangeDays(query);
-    return drillPath('/audit-trail', { category: pick('category'), status: pick('status'), user: pick('user'), from, to });
+    const user = pick('user');
+    return drillPath('/audit-trail', {
+      category: pick('category'), status: pick('status'), ...(user !== NONE && { user }), ...datesOf({ createdAt: '' }, 'createdAt', keys, query),
+    }, [user === NONE && 'user']);
   },
 });

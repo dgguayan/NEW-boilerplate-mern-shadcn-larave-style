@@ -23,6 +23,7 @@ import LaneView from "@/components/calendar/views/LaneView"
 import { useCalendarData, useUndoRedo } from "@/components/calendar/hooks/useCalendarData"
 import { MAX_RANGE_DAYS, rangeForView, stepDate, viewTitle } from "@/components/calendar/lib/dates"
 import { EMPTY_FILTERS, activeFilterChips, applyFilters, facets as getFacets } from "@/components/calendar/lib/filters"
+import { useDrillMiss } from "@/components/reports/useDrill"
 import { VIEWS, VIEW_VALUES, loadPrefs, savePrefs } from "@/components/calendar/lib/prefs"
 
 // FullCalendar is the heaviest dependency: load it only for the grid views.
@@ -83,6 +84,7 @@ export default function CalendarPage() {
     savePrefs(next)
   }, [])
   const [searchParams, setSearchParams] = useSearchParams()
+  useDrillMiss("events in this week")
   const [isNarrow] = useState(() => window.matchMedia?.("(max-width: 767px)").matches ?? false)
 
   // View and date live in the URL so reloads, back/forward and shared links keep them.

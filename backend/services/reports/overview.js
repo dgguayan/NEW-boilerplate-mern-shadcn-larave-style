@@ -1,10 +1,10 @@
 import { DateTime } from 'luxon';
 import { seesMoney } from '../clients/access.js';
 import { allowedRole, getEntry } from './catalog.js';
-import { drillPath } from './drill.js';
+import { daysAs, drillPath } from './drill.js';
 import { changeOf, runQuery } from './engine.js';
 import { buckets, resolveRange } from './range.js';
-import { chooseCurrency, rangeDays, round } from './datasets/shared.js';
+import { chooseCurrency, round } from './datasets/shared.js';
 
 const DAY = 86_400_000;
 const sum = (list) => list.reduce((n, v) => n + v, 0);
@@ -57,6 +57,8 @@ export async function overview(user, params = {}, { now = new Date() } = {}) {
     drill,
   });
 
+  const days = (name) => daysAs(name, { range: rangeInput, zone });
+
   const moneyKpis = async () => {
     const [payments, ageing, funnel, funnelBefore] = await Promise.all([
       run({ dataset: 'payments', measure: 'amount', interval }),
@@ -67,21 +69,20 @@ export async function overview(user, params = {}, { now = new Date() } = {}) {
     const collectedIn = params.currency || chooseCurrency(null, payments.totals.byCurrency || {});
     const owed = ageing.meta.currency || null;
     const overdue = sum(ageing.rows.filter((r) => r.bucket !== 'current').map((r) => r.value));
-    const [from, to] = rangeDays({ range: rangeInput, zone });
     return [
       kpi('collected', 'Collected', 'money', {
         currency: collectedIn,
         value: payments.totals.byCurrency?.[collectedIn],
         previous: payments.previousTotals ? payments.previousTotals.byCurrency?.[collectedIn] || 0 : null,
         spark: series(payments.rows, collectedIn),
-        drill: drillPath('/clients/invoices', { currency: collectedIn }),
+        drill: drillPath('/clients/invoices', { currency: collectedIn, ...days('paid') }),
       }),
-      kpi('outstanding', 'Outstanding', 'money', { currency: owed, value: ageing.totals.value, drill: drillPath('/clients/invoices', { currency: owed }) }),
+      kpi('outstanding', 'Outstanding', 'money', { currency: owed, value: ageing.totals.value, drill: drillPath('/clients/invoices', { status: 'unpaid', currency: owed }) }),
       kpi('overdue', 'Overdue', 'money', { currency: owed, value: overdue, drill: drillPath('/clients/invoices', { status: 'overdue', currency: owed }) }),
       kpi('winRate', 'Win rate', 'percent', {
         value: funnel.totals.winRate ?? 0,
         previous: funnelBefore ? funnelBefore.totals.winRate ?? 0 : null,
-        drill: drillPath('/clients/pipeline', { closedFrom: from, closedTo: to }),
+        drill: funnel.drills.winRate,
       }),
     ];
   };
@@ -104,7 +105,7 @@ export async function overview(user, params = {}, { now = new Date() } = {}) {
         value: lifecycle.totals.new,
         previous: lifecycle.previousTotals ? lifecycle.previousTotals.new : null,
         spark: lifecycle.rows.map((r) => r.new),
-        drill: '/clients',
+        drill: lifecycle.drills.new,
       }),
       kpi('atRiskClients', 'At-risk clients', 'number', { value: health.totals.atRisk, drill: drillPath('/clients', { health: 'at_risk' }) }),
       kpi('activeProjects', 'Active projects', 'number', { value: active.totals.value, drill: drillPath('/projects', { status: 'active' }) }),
@@ -113,7 +114,7 @@ export async function overview(user, params = {}, { now = new Date() } = {}) {
         value: completed.totals.value,
         previous: completed.previousTotals ? completed.previousTotals.value : null,
         spark: series(completed.rows),
-        drill: '/teams',
+        drill: drillPath('/teams', {}, ['tasks']),
       }),
       events && kpi('eventsHeld', 'Events held', 'number', {
         value: events.totals.value,

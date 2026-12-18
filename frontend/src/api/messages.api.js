@@ -55,7 +55,7 @@ export const listBlocked = () => api.get(`${base}/blocks`);
 export const block = (userId) => api.put(`${base}/blocks/${userId}`);
 export const unblock = (userId) => api.delete(`${base}/blocks/${userId}`);
 
-export const listReports = (status) => api.get(`${base}/reports`, { params: { status } });
+export const listReports = (status, extra) => api.get(`${base}/reports`, { params: { status, ...extra } });
 export const resolveReport = (id, action) => api.put(`${base}/reports/${id}`, { action });
 
 export { errorMessage } from './calendar.api.js';

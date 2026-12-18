@@ -139,5 +139,5 @@ export const updatePrefs = handle(async (req, res) => {
 export const blocked = handle(async (req, res) => ok(res, { blocked: await moderation.listBlocked({ user: req.user }) }));
 export const block = handle(async (req, res) => ok(res, { blocked: await moderation.block({ user: req.user, userId: req.params.userId }) }));
 export const unblock = handle(async (req, res) => ok(res, { blocked: await moderation.unblock({ user: req.user, userId: req.params.userId }) }));
-export const reports = handle(async (req, res) => ok(res, await moderation.listReports({ user: req.user, status: String(req.query.status || 'open') })));
+export const reports = handle(async (req, res) => ok(res, await moderation.listReports({ user: req.user, status: String(req.query.status || 'open'), reason: req.query.reason, from: req.query.from, to: req.query.to })));
 export const resolveReport = handle(async (req, res) => ok(res, await moderation.resolveReport({ user: req.user, id: req.params.reportId, action: req.body.action })));

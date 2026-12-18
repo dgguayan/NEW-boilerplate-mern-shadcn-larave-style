@@ -2,10 +2,10 @@ import { DateTime } from 'luxon';
 import { ClientDeal, ClientInvoice, DEAL_STAGE_LIST, INVOICE_STATUSES, PAYMENT_METHODS } from '../../../models/Client.model.js';
 import { cents, DEAL_STAGES, STAGE_PROBABILITY } from '../../clients/money.js';
 import { register } from '../catalog.js';
-import { drillPath } from '../drill.js';
+import { datesOf, daysAs, drillDays, drillPath, NONE, pickFrom } from '../drill.js';
 import { aggregate, changeOf, timeLabel } from '../engine.js';
 import { buckets, INTERVALS } from '../range.js';
-import { chooseCurrency, fail, idFilter, joinLiveClient, labels, orderedCurrencies, oid, rangeDays, round } from './shared.js';
+import { chooseCurrency, fail, idFilter, joinLiveClient, labels, orderedCurrencies, oid, round } from './shared.js';
 
 const DAY = 86_400_000;
 const EPSILON = Number.EPSILON;
@@ -83,11 +83,11 @@ register({
   },
   filters: ['stage', 'owner', 'client', 'source', 'currency'],
   drill: (keys, query = {}) => {
-    const f = query.filters || {};
-    const pick = (name) => (keys[name] !== undefined ? keys[name] : f[name]);
-    const closed = query.dateField === 'closedAt' ? rangeDays(query) : [];
+    const pick = pickFrom(keys, query);
+    // A currency filter only narrows money, so a count's link doesn't carry it.
     return drillPath('/clients/pipeline', {
-      stage: pick('stage'), owner: pick('owner'), client: pick('client'), closedFrom: closed[0], closedTo: closed[1],
+      stage: pick('stage'), owner: pick('owner'), client: pick('client'), source: pick('source'), currency: keys.currency,
+      ...datesOf({ createdAt: 'created', closedAt: 'closed', expectedCloseAt: 'expected' }, 'createdAt', keys, query),
     });
   },
 });
@@ -116,11 +116,10 @@ register({
   },
   filters: ['status', 'client', 'currency'],
   drill: (keys, query = {}) => {
-    const f = query.filters || {};
-    const pick = (name) => (keys[name] !== undefined ? keys[name] : f[name]);
-    const issued = (query.dateField || 'issueDate') === 'issueDate' ? rangeDays(query) : [];
+    const pick = pickFrom(keys, query);
     return drillPath('/clients/invoices', {
-      status: pick('status'), client: pick('client'), currency: pick('currency'), issuedFrom: issued[0], issuedTo: issued[1],
+      status: pick('status'), client: pick('client'), currency: pick('currency'),
+      ...datesOf({ issueDate: 'issued', dueDate: 'due' }, 'issueDate', keys, query),
     });
   },
 });
@@ -151,7 +150,11 @@ register({
   },
   measures: { amount: { label: 'Collected', op: 'sum', path: 'amount', money: true, format: 'money' } },
   filters: ['method', 'client', 'currency'],
-  drill: (keys, query = {}) => drillPath('/clients/invoices', { client: keys.client ?? query.filters?.client, currency: query.filters?.currency }),
+  // A payment is listed as the invoice it was made on.
+  drill: (keys, query = {}) => {
+    const pick = pickFrom(keys, query);
+    return drillPath('/clients/invoices', { method: pick('method'), client: pick('client'), currency: keys.currency, ...datesOf({ paidAt: 'paid' }, 'paidAt', keys, query) });
+  },
 });
 
 // Deals visible to this viewer, narrowed by the shared special-report filters.
@@ -163,6 +166,7 @@ const dealBase = (user, filters, extra = {}) => [
 const stageLabel = labels(DEAL_STAGE_LIST);
 
 // ---- pipelineFunnel ----
+const NO_REASON = 'No reason given';
 register({
   key: 'pipelineFunnel',
   label: 'Pipeline funnel',
@@ -171,7 +175,9 @@ register({
   money: true,
   dateFields: [],
   filters: ['owner', 'client', 'currency'],
-  run: async ({ user, range, filters }) => {
+  run: async ({ user, range, filters, query }) => {
+    const people = { owner: filters.owner, client: filters.client };
+    const closedDays = daysAs('closed', query);
     const span = (field) => ({ [field]: { $gte: range.start, $lt: range.end } });
     const [created, closed, reasons] = await Promise.all([
       aggregate(ClientDeal, [...dealBase(user, filters, span('createdAt')), { $group: { _id: { stage: '$stage', c: '$currency' }, n: { $sum: 1 }, value: { $sum: '$value' } } }]),
@@ -210,7 +216,9 @@ register({
       value: currency ? values[stage][currency] || 0 : 0,
       values: values[stage],
       conversion: total ? round((reached(stage) / total) * 100, 1) : 0,
-      drill: drillPath('/clients/pipeline', { stage, owner: filters.owner, client: filters.client }),
+      // The count is of every deal; the value is of the deals in one currency.
+      drill: drillPath('/clients/pipeline', { stage, ...people, ...daysAs('created', query) }),
+      drills: { value: drillPath('/clients/pipeline', { stage, ...people, currency, ...daysAs('created', query) }) },
     }));
 
     const won = closed.filter((r) => r._id.stage === 'won');
@@ -220,7 +228,7 @@ register({
     const avgByCurrency = Object.fromEntries(won.filter((r) => r._id.c).map((r) => [r._id.c, round(r.value / r.n)]));
     const reasonCounts = new Map();
     for (const r of reasons) {
-      const key = String(r._id ?? '').trim() || 'No reason given';
+      const key = String(r._id ?? '').trim() || NO_REASON;
       reasonCounts.set(key, (reasonCounts.get(key) || 0) + r.n);
     }
     return {
@@ -233,13 +241,20 @@ register({
         avgDealValue: currency && avgByCurrency[currency] !== undefined ? avgByCurrency[currency] : null,
         avgDealValueByCurrency: avgByCurrency,
       },
-      lostReasons: [...reasonCounts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+      lostReasons: [...reasonCounts].map(([reason, count]) => ({
+        reason, count, drill: drillPath('/clients/pipeline', { outcome: 'lost', reason: reason === NO_REASON ? NONE : reason, ...people, ...closedDays }),
+      })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+      drills: {
+        winRate: drillPath('/clients/pipeline', { outcome: 'closed', ...people, ...closedDays }),
+        deals: drillPath('/clients/pipeline', { ...people, ...daysAs('created', query) }),
+      },
       meta: { currency, currencies },
     };
   },
 });
 
 // ---- forecast ----
+const PAST_DUE = 'past';
 register({
   key: 'forecast',
   label: 'Revenue forecast',
@@ -252,19 +267,25 @@ register({
     const first = DateTime.fromJSDate(now, { zone }).startOf('month');
     const months = Array.from({ length: 6 }, (_, i) => first.plus({ months: i }));
     const windowEnd = first.plus({ months: 6 }).toJSDate();
-    // Open deals expected in the next six months, or with no expected date. Earlier dates are left out.
+    // Every open deal expected before the six months are over: the past months together, each month, and those with no date.
     const deals = await aggregate(ClientDeal, [
       ...dealBase(user, filters, {
         stage: { $nin: ['won', 'lost'] },
-        $or: [{ expectedCloseAt: null }, { expectedCloseAt: { $gte: first.toJSDate(), $lt: windowEnd } }],
+        $or: [{ expectedCloseAt: null }, { expectedCloseAt: { $lt: windowEnd } }],
       }),
       { $project: { value: 1, currency: 1, stage: 1, probability: 1, expectedCloseAt: 1 } },
     ]);
-    const slots = [...months.map((m) => ({ month: m.toISODate(), label: m.toFormat('MMM yyyy'), values: {}, count: 0 })), { month: null, label: 'No date', values: {}, count: 0 }];
+    const before = (date) => date.minus({ days: 1 }).toISODate();
+    const slots = [
+      { month: PAST_DUE, label: 'Past due', values: {}, count: 0, expected: { expectedTo: before(first) } },
+      ...months.map((m) => ({ month: m.toISODate(), label: m.toFormat('MMM yyyy'), values: {}, count: 0, expected: { expectedFrom: m.toISODate(), expectedTo: before(m.plus({ months: 1 })) } })),
+      { month: null, label: 'No date', values: {}, count: 0, expected: { expected: NONE } },
+    ];
     const byMonth = new Map(slots.map((s) => [s.month, s]));
     const totalByCurrency = {};
     for (const deal of deals) {
-      const slot = byMonth.get(deal.expectedCloseAt ? DateTime.fromJSDate(deal.expectedCloseAt, { zone }).startOf('month').toISODate() : null);
+      const due = deal.expectedCloseAt ? DateTime.fromJSDate(deal.expectedCloseAt, { zone }) : null;
+      const slot = byMonth.get(due && (due < first ? PAST_DUE : due.startOf('month').toISODate()));
       if (!slot || !deal.currency) continue;
       const weighted = cents((deal.value * (deal.probability ?? STAGE_PROBABILITY[deal.stage] ?? 0)) / 100);
       slot.values[deal.currency] = cents((slot.values[deal.currency] || 0) + weighted);
@@ -272,7 +293,10 @@ register({
       totalByCurrency[deal.currency] = cents((totalByCurrency[deal.currency] || 0) + weighted);
     }
     const currency = chooseCurrency(filters.currency, totalByCurrency);
-    const rows = slots.map((s) => ({ ...s, value: currency ? s.values[currency] || 0 : 0, drill: drillPath('/clients/pipeline', { owner: filters.owner, client: filters.client }) }));
+    const rows = slots.map(({ expected, ...s }) => ({
+      ...s, value: currency ? s.values[currency] || 0 : 0,
+      drill: drillPath('/clients/pipeline', { outcome: 'open', ...expected, currency, owner: filters.owner, client: filters.client, zone }),
+    }));
     return {
       rows,
       totals: { value: currency ? totalByCurrency[currency] || 0 : 0, byCurrency: totalByCurrency },
@@ -427,7 +451,7 @@ register({
   money: true,
   dateFields: [],
   filters: ['client', 'currency'],
-  run: async ({ user, range, filters, zone, query }) => {
+  run: async ({ user, range, filters, zone, query, now }) => {
     const interval = query.interval || 'month';
     if (!INTERVALS.includes(interval)) throw fail('Unknown interval.');
     const list = buckets(range.start, range.end, interval, zone);
@@ -466,6 +490,11 @@ register({
       totals: { ...mine, value: mine.invoiced, avgDaysToPay: daysToPay, byCurrency },
       topClients: topClientsInRange,
       topLifetime,
+      drills: {
+        invoiced: drillPath('/clients/invoices', { status: 'issued', currency, client: filters.client, ...daysAs('issued', query) }),
+        // What is owed now is the balance at the end of the range only when the range hasn't ended.
+        outstanding: drillPath('/clients/invoices', { status: 'unpaid', currency, client: filters.client }, [range.end <= now && 'dates']),
+      },
       meta: { currency, currencies, interval },
     };
     if (previousCells) {

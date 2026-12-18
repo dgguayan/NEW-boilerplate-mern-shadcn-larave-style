@@ -26,7 +26,7 @@ const noTick = async () => {};
 // Text is kept only under these keys: labels the chart draws. Anything else that is a string is dropped. A view can add
 // a few of its own (a person's name, their availability) for its card only.
 const TEXT = new Set(['label', 'name', 'title', 'band', 'key', 'stage', 'bucket', 'status', 'month', 'week', 'date', 'reason', 'currency', 'currencies', 'chart', 'measure', 'format', 'interval', 'dims']);
-const DENIED_KEY = /^(?:drill|config|filters|token|_?id|ids)$|^(?:email|tenant|report|widget)|[a-z0-9]Ids?$/; // case-sensitive on purpose: `userId` goes, `paid` stays
+const DENIED_KEY = /^(?:drills?|rowDrill|config|filters|token|_?id|ids)$|^(?:email|tenant|report|widget)|[a-z0-9]Ids?$/; // case-sensitive on purpose: `userId` goes, `paid` stays
 // A record id, or an email address. `logo@2x.png` and `a@3x.jpg` are file names, not emails.
 const INTERNAL_TEXT = /\b[a-f0-9]{24}\b|[^\s@]+@(?!\d+x\b)(?:[a-z0-9-]+\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|bmp|tiff?|avif)\b)[a-z]{2,}\b/i;
 const HIDDEN = 'Hidden';

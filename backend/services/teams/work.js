@@ -39,6 +39,25 @@ export async function linkedProjectOptions(user, teamId, { q }) {
   ]);
 }
 
+// The conditions only a link from Reports asks for, counted as `teamTasks` counts them (see reports/datasets/work.js).
+function reportFilter({ priority, open, overdue, unassigned, status, ...input }) {
+  const out = [];
+  if (priority) out.push({ priority });
+  if (open) out.push({ status: { $ne: 'completed' } });
+  if (unassigned) out.push({ assigneeId: null });
+  const late = { status: { $ne: 'completed' }, dueAt: { $ne: null, $lt: new Date() } };
+  // The page's own Overdue choice replaces its status; a figure can be both (blocked and overdue).
+  if (overdue !== undefined) out.push(overdue ? late : { $nor: [late] }, ...(status ? [{ status }] : []));
+  for (const [name, field] of [['created', 'createdAt'], ['due', 'dueAt'], ['completed', 'completedAt']]) {
+    const from = input[`${name}From`];
+    const before = input[`${name}Before`];
+    if (from || before) out.push({ [field]: { $ne: null, ...(from && { $gte: from }), ...(before && { $lt: before }) } });
+    // A reopened task keeps the day it was once completed.
+    if (field === 'completedAt' && (from || before)) out.push({ status: 'completed' });
+  }
+  return out;
+}
+
 export async function workPage(user, teamId, input) {
   const context = await teamContext(user, teamId);
   permit(context, 'viewWork');
@@ -56,6 +75,8 @@ export async function workPage(user, teamId, input) {
     filter.dueAt = { $ne: null, $lt: new Date() };
   }
   if (input.filter === 'unassigned') filter.assigneeId = null;
+  const also = reportFilter(input);
+  if (also.length) filter.$and = also;
   const result = await pageOf(TeamTask, filter, input,
     input.sort === 'due' ? { dueAt: 1, _id: 1 } : { updatedAt: -1, _id: -1 });
   const [accounts, projects, assignments] = await Promise.all([
