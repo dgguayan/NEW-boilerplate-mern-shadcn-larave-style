@@ -15,3 +15,26 @@ export const getOverview = (params, { signal } = {}) => api.get(`${base}/overvie
 
 /** A request that was cancelled on purpose (the view changed) is not an error to show. */
 export const wasCancelled = (err) => err?.code === "ERR_CANCELED" || err?.name === "CanceledError"
+
+const data = (promise) => promise.then((res) => res.data.data)
+
+/** Saved reports. `scope` is `mine`, `shared` or `favorites`. */
+export const listSaved = ({ scope = "mine", q } = {}, { signal } = {}) => data(api.get(`${base}/saved`, { params: { scope, ...(q && { q }) }, signal }))
+export const getSaved = (id, { signal } = {}) => data(api.get(`${base}/saved/${id}`, { signal }))
+export const createSaved = (body) => data(api.post(`${base}/saved`, body))
+export const updateSaved = (id, body) => data(api.patch(`${base}/saved/${id}`, body))
+export const deleteSaved = (id) => data(api.delete(`${base}/saved/${id}`))
+export const duplicateSaved = (id) => data(api.post(`${base}/saved/${id}/duplicate`))
+export const setFavorite = (id, favorite) => data(api.put(`${base}/saved/${id}/favorite`, { favorite }))
+/** Runs a saved report as this viewer with the page's range and filters: `{ range, filters, zone }`. May answer `{ unavailable, reason }`. */
+export const runSaved = (id, body, { signal } = {}) => data(api.post(`${base}/saved/${id}/run`, body, { signal }))
+
+export const listNotes = (id, { signal } = {}) => data(api.get(`${base}/saved/${id}/notes`, { signal }))
+export const createNote = (id, body) => data(api.post(`${base}/saved/${id}/notes`, body))
+export const deleteNote = (noteId) => data(api.delete(`${base}/notes/${noteId}`))
+
+/** Dashboards: the list, one with its widgets, create, and a patch (`widgets` replaces the whole list). */
+export const listDashboards = ({ signal } = {}) => data(api.get(`${base}/dashboards`, { signal }))
+export const getDashboard = (id, { signal } = {}) => data(api.get(`${base}/dashboards/${id}`, { signal }))
+export const createDashboard = (body) => data(api.post(`${base}/dashboards`, body))
+export const updateDashboard = (id, body) => data(api.patch(`${base}/dashboards/${id}`, body))

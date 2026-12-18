@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { cardBody, readReportParams, toOverviewParams, toQuery, writeReportParams } from "./params.js"
+import { cardBody, readReportParams, resetParams, toOverviewParams, toQuery, writeReportParams } from "./params.js"
 
 describe("readReportParams", () => {
   it("falls back to the defaults", () => {
@@ -65,5 +65,22 @@ describe("cardBody", () => {
     const body = cardBody({ query: { dataset: "x", measure: "count", range: { preset: "today" } }, base })
     expect(body.range).toEqual({ preset: "today" })
     expect(body).not.toHaveProperty("compare")
+  })
+})
+
+describe("the open saved report", () => {
+  const id = "64b7f0c2a1b2c3d4e5f60718"
+  it("is read only when it looks like an id", () => {
+    expect(readReportParams(new URLSearchParams(`tab=saved&report=${id}`)).report).toBe(id)
+    expect(readReportParams(new URLSearchParams("tab=saved&report=nope")).report).toBe("")
+  })
+  it("survives a change of range and a reset, and goes when the tab changes", () => {
+    const start = new URLSearchParams(`tab=saved&report=${id}`)
+    expect(writeReportParams(start, { range: "last30" }).toString()).toBe(`tab=saved&report=${id}&range=last30`)
+    expect(resetParams(new URLSearchParams(`tab=saved&report=${id}&range=last30&owner=u1`)).toString()).toBe(`tab=saved&report=${id}`)
+    expect(writeReportParams(start, { tab: "revenue" }).toString()).toBe("tab=revenue")
+  })
+  it("lets the saved tab use every filter", () => {
+    expect(toQuery(readReportParams(new URLSearchParams("tab=saved&owner=u1&currency=eur")), "UTC", "saved").filters).toEqual({ owner: "u1", currency: "EUR" })
   })
 })

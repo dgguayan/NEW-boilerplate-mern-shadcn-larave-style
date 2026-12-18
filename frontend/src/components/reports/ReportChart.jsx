@@ -1,6 +1,6 @@
 import { reportHref } from "./drill.js"
 import { Link } from "react-router-dom"
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Funnel, FunnelChart, LabelList, Line, LineChart, Pie, PieChart, Rectangle, XAxis, YAxis } from "recharts"
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Funnel, FunnelChart, LabelList, Line, LineChart, Pie, PieChart, Rectangle, ReferenceLine, XAxis, YAxis } from "recharts"
 
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { formatValue } from "./format.js"
@@ -26,6 +26,21 @@ function openable(open, name) {
   }
 }
 
+// A note on a time series: a small flag at the top of a dashed line. The browser's own tooltip names author, date and text,
+// and the same notes are listed under the chart for people who cannot hover.
+function NoteMarker({ viewBox, notes }) {
+  const text = notes.map((n) => `${String(n.date).slice(0, 10)}, ${n.createdByName || "Someone"}: ${n.text}`).join("\n")
+  const x = viewBox?.x ?? 0
+  const y = viewBox?.y ?? 0
+  return (
+    <g tabIndex={0} role="img" aria-label={`${notes.length === 1 ? "Note" : `${notes.length} notes`}: ${text}`} className="cursor-help outline-none focus-visible:[&>circle]:stroke-ring">
+      <title>{text}</title>
+      <circle cx={x} cy={y + 6} r={6} fill="var(--chart-4)" stroke="var(--background)" strokeWidth={1.5} />
+      <text x={x} y={y + 9.5} textAnchor="middle" fontSize={9} fontWeight={700} fill="var(--background)" pointerEvents="none">{notes.length > 1 ? notes.length : "i"}</text>
+    </g>
+  )
+}
+
 // A bar chart; a series marked `line` (the net change, say) is drawn over the stacked bars as a line.
 function Bars({ lines, children, ...rest }) {
   return lines.length ? <ComposedChart {...rest}>{children}</ComposedChart> : <BarChart {...rest}>{children}</BarChart>
@@ -33,9 +48,10 @@ function Bars({ lines, children, ...rest }) {
 
 /**
  * Draws report rows. `rows` come from `tableOf`/`pivot`, `series` is `[{ key, label }]`, `type` is one of
- * bar, stackedBar, line, area, donut or funnel. Clicking a mark calls `open(row)`.
+ * bar, stackedBar, line, area, donut or funnel. Clicking a mark calls `open(row)`. `marks` are chart notes
+ * placed on time buckets: `[{ key, label, notes }]`, drawn on line, area and bar charts.
  */
-export function ReportChart({ type, rows, series, format, currency, open, label }) {
+export function ReportChart({ type, rows, series, format, currency, open, label, marks = [] }) {
   const config = Object.fromEntries(series.map((s, i) => [s.key, { label: s.label, color: colour(i) }]))
   const money = (value) => formatValue(value, format, currency)
   const tooltip = <ChartTooltipContent formatter={(value, name) => <span className="tabular-nums">{config[name]?.label || name}: {money(value)}</span>} />
@@ -88,6 +104,7 @@ export function ReportChart({ type, rows, series, format, currency, open, label 
       <YAxis width={52} tickLine={false} axisLine={false} tickFormatter={format === "money" ? short : undefined} allowDecimals={false} />
       <ChartTooltip content={tooltip} />
       {legend}
+      {marks.map((m) => <ReferenceLine key={m.key} x={m.label} stroke="var(--chart-4)" strokeDasharray="3 3" label={<NoteMarker notes={m.notes} />} />)}
     </>
   )
   const common = { data: rows, margin: { right: 8, bottom: 4, left: 0 }, accessibilityLayer: true }

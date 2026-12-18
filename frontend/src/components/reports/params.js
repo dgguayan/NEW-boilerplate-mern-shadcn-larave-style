@@ -3,7 +3,7 @@ import { createContext, useContext } from "react"
 // The Reports page keeps its state in the address bar. These helpers read it, write it back (leaving
 // defaults out so links stay short) and turn it into what the API takes.
 
-export const TABS = ["overview", "revenue", "pipeline", "clients", "projects", "teams", "calendar", "documents", "messaging", "activity"]
+export const TABS = ["overview", "revenue", "pipeline", "clients", "projects", "teams", "calendar", "documents", "messaging", "activity", "saved"]
 
 export const PRESETS = [
   { value: "today", label: "Today" },
@@ -41,9 +41,11 @@ export const FILTERS_BY_TAB = {
   documents: ["owner"],
   messaging: [],
   activity: [],
+  saved: FILTER_KEYS,
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
+const REPORT_ID = /^[a-f0-9]{24}$/i
 const text = (searchParams, key) => (searchParams.get(key) || "").trim()
 
 /** The address bar as `{ tab, range, from, to, compare, owner, team, client, tag, currency }`. */
@@ -59,6 +61,8 @@ export function readReportParams(searchParams) {
     from: DAY.test(from) ? from : "",
     to: DAY.test(to) ? to : "",
     compare: COMPARES.some((c) => c.value === compare) ? compare : "",
+    // The saved report that is open on the Saved tab.
+    report: REPORT_ID.test(text(searchParams, "report")) ? text(searchParams, "report") : "",
   }
   for (const key of FILTER_KEYS) params[key] = key === "currency" ? text(searchParams, key).toUpperCase() : text(searchParams, key)
   return params
@@ -72,8 +76,10 @@ export function writeReportParams(searchParams, patch) {
     merged.from = ""
     merged.to = ""
   }
+  // An open saved report belongs to the Saved tab.
+  if (merged.tab !== "saved") merged.report = ""
   const next = new URLSearchParams()
-  for (const key of ["tab", "range", "from", "to", "compare", ...FILTER_KEYS]) {
+  for (const key of ["tab", "report", "range", "from", "to", "compare", ...FILTER_KEYS]) {
     const value = merged[key]
     if (!value || value === DEFAULTS[key]) continue
     next.set(key, value)
@@ -82,7 +88,10 @@ export function writeReportParams(searchParams, patch) {
 }
 
 /** Reset: every filter, range and comparison back to its default; the tab stays. */
-export const resetParams = (searchParams) => writeReportParams(new URLSearchParams(), { tab: readReportParams(searchParams).tab })
+export const resetParams = (searchParams) => {
+  const { tab, report } = readReportParams(searchParams)
+  return writeReportParams(new URLSearchParams(), { tab, report })
+}
 
 const rangeOf = (params) => (params.range === "custom" && params.from && params.to ? { from: params.from, to: params.to } : { preset: params.range === "custom" ? DEFAULTS.range : params.range })
 

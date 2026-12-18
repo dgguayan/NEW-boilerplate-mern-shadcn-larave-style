@@ -1,7 +1,7 @@
 import { reportHref } from "./drill.js"
 import { useEffect, useId, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Download, MoreHorizontal, Table2 } from "lucide-react"
+import { BookmarkPlus, Download, MoreHorizontal, Pin, Table2 } from "lucide-react"
 
 import { errorMessage, runReport, wasCancelled } from "@/api/reports.api"
 import { Button } from "@/components/ui/button"
@@ -20,13 +20,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { downloadCsv } from "@/lib/csv.js"
 import { cn } from "@/lib/utils"
+import { cardConfig, cardSaveBlock, placeNotes } from "./builder.js"
 import { toCsv } from "./csv.js"
 import { formatChange, formatValue, otherCurrencies, pivot } from "./format.js"
 import { cardBody, filtersLabel, rangeLabel, useReportScope } from "./params.js"
+import { CardFlows } from "./CardFlows.jsx"
 import { ReportChart } from "./ReportChart.jsx"
 import { ReportTable } from "./ReportTable.jsx"
 
 const TYPE_LABELS = { bar: "Bar", stackedBar: "Stacked bar", line: "Line", area: "Area", donut: "Donut", funnel: "Funnel" }
+const MONEY_MESSAGE = "This report needs access to money figures."
+const ACCESS_MESSAGE = "You no longer have access to this report’s data."
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "report"
 
 /** The CSV for a card’s rows: title, range and filters on top, then one column per series (and the comparison). */
@@ -44,7 +48,7 @@ export function cardCsv({ title, rows, series, params, compared, firstColumn }) 
  * result as a chart or table. `query` is the card's own part of the query (dataset, measure, groupBy, interval);
  * `special` names a special report (its measure defaults to "value"). Clicking a mark opens the records behind it.
  */
-export function ReportCard({ title, description, query, special, chart = "bar", allowTypes, goodWhen = "up", series: seriesProp, firstColumn, valueKey = "value", unit: unitProp, rowsOf, footer, extraActions, className }) {
+export function ReportCard({ title, description, query, special, chart = "bar", allowTypes, goodWhen = "up", series: seriesProp, firstColumn, valueKey = "value", unit: unitProp, rowsOf, footer, extraActions, className, runner = runReport, keepPrevious = false, notes, saveable = true, savedId }) {
   const scope = useReportScope()
   const navigate = useNavigate()
   const id = useId()
@@ -53,6 +57,12 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
   const [picked, setPicked] = useState("")
   const [version, setVersion] = useState(0)
   const [state, setState] = useState({ status: "loading" })
+  const [flow, setFlow] = useState(null)
+  // A card that is told its chart changes with it (the builder's preview); a viewer's own pick in the menu holds until then.
+  useEffect(() => {
+    setType(chart === "table" ? "bar" : chart)
+    setShowData(chart === "table")
+  }, [chart])
 
   const body = useMemo(
     () => cardBody({ special, query, base: scope.base, currency: picked }),
@@ -62,20 +72,22 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
 
   useEffect(() => {
     const controller = new AbortController()
-    setState({ status: "loading" })
-    runReport(JSON.parse(bodyKey), { signal: controller.signal })
+    // A preview keeps what it last drew while the next answer loads.
+    setState((old) => (keepPrevious && old.result ? { ...old, status: "loading" } : { status: "loading" }))
+    runner(JSON.parse(bodyKey), { signal: controller.signal })
       .then((result) => setState({ status: "ready", result }))
       .catch((err) => {
         if (!wasCancelled(err)) setState({ status: "error", message: errorMessage(err, "Couldn’t load this report.") })
       })
     return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bodyKey, version])
 
   const result = state.result
   const meta = result?.meta || {}
   const currency = picked || scope.params.currency || meta.currency || meta.currencies?.[0] || null
   const view = useMemo(() => {
-    if (!result) return null
+    if (!result || result.unavailable) return null
     const options = { currency, valueKey }
     // `rowsOf` lifts a list that is not the result's rows (lost reasons, weekdays) into rows.
     const base = pivot(rowsOf ? { ...result, rows: rowsOf(result) } : result, options)
@@ -101,6 +113,13 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
   const chartSeries = view && view.compared && !["donut", "funnel"].includes(type) ? [...view.main, { key: "previous", label: "Previous period" }] : view?.main
   // Counts (lost reasons, deals by owner) have no currency to pick, even when the report has money elsewhere.
   const isMoney = view?.unit === "money"
+  // The viewer sees the result of the last answer that arrived; a preview keeps it on screen while the next one loads.
+  const shown = result && (state.status === "ready" || (keepPrevious && state.status === "loading"))
+  const timeSeries = view && !view.empty && !showData && chart !== "number" && ["line", "area", "bar", "stackedBar"].includes(type) && Boolean(meta.interval)
+  const placed = useMemo(() => (timeSeries && notes?.length ? placeNotes(notes, view.rows, meta.interval) : null), [timeSeries, notes, view, meta.interval])
+  // What the card would save as a report: its own query as it is on screen, or nothing when the API cannot take it.
+  const block = savedId || !saveable ? "" : cardSaveBlock({ body, rowsOf, valueKey, special, series: seriesProp })
+  const saved = savedId || block || !saveable ? null : cardConfig({ body, chart: chart === "number" ? "number" : showData ? "table" : type })
   const others = isMoney ? otherCurrencies(meta, currency) : []
   const currencies = isMoney ? meta.currencies || [] : []
 
@@ -148,37 +167,55 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
                 <Download /> Download CSV
               </DropdownMenuItem>
               {extraActions}
+              {(saved || (savedId && saveable)) && <DropdownMenuSeparator />}
+              {saved && (
+                <DropdownMenuItem onSelect={() => setFlow("save")}>
+                  <BookmarkPlus /> Save as report
+                </DropdownMenuItem>
+              )}
+              {(saved || (savedId && saveable)) && (
+                <DropdownMenuItem onSelect={() => setFlow("pin")}>
+                  <Pin /> Pin to dashboard
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </div>
 
-      {state.status === "loading" && <Skeleton className="h-52 w-full" />}
+      {state.status === "loading" && !(keepPrevious && result) && <Skeleton className="h-52 w-full" />}
       {state.status === "error" && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           <span>{state.message}</span>
           <Button size="sm" variant="outline" onClick={() => setVersion((v) => v + 1)}>Retry</Button>
         </div>
       )}
-      {state.status === "ready" && view.empty && (
+      {shown && result.unavailable && (
+        <p role="status" className="py-6 text-center text-sm text-muted-foreground">{result.reason === "money" ? MONEY_MESSAGE : ACCESS_MESSAGE}</p>
+      )}
+      {shown && view && view.empty && (
         <div className="flex flex-col items-center gap-2 py-6">
           <p className="text-center text-sm text-muted-foreground">Nothing in this range.</p>
           <Button size="sm" variant="outline" onClick={() => document.getElementById("reports-range")?.focus()}>Change range</Button>
         </div>
       )}
-      {state.status === "ready" && !view.empty && (
-        <>
+      {shown && view && !view.empty && (
+        <div className={cn(state.status === "loading" && "opacity-60 transition-opacity")}>
           {chart === "number" ? (
             <p className="py-4 text-3xl font-semibold tabular-nums">{formatValue(result.totals?.[valueKey], view.unit, currency)}</p>
           ) : showData ? (
             <ReportTable rows={view.rows} series={view.main} format={view.unit} currency={currency} firstColumn={first} goodWhen={goodWhen} />
           ) : (
-            <ReportChart type={type} rows={view.rows} series={chartSeries} format={view.unit} currency={currency} open={open} label={title} />
+            <ReportChart type={type} rows={view.rows} series={chartSeries} format={view.unit} currency={currency} open={open} label={title} marks={placed?.placed} />
           )}
           {footer?.(result)}
           {others.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Also in {others.join(", ")}</p>}
-        </>
+          {placed && placed.outside > 0 && (
+            <p className="mt-2 text-xs text-muted-foreground">{placed.outside === 1 ? "1 note is" : `${placed.outside} notes are`} outside this range.</p>
+          )}
+        </div>
       )}
+      {flow && <CardFlows flow={flow} onClose={() => setFlow(null)} title={title} description={description} saved={saved} savedId={savedId} viewChart={chart === "number" ? "number" : showData ? "table" : type} money={isMoney} />}
     </section>
   )
 }

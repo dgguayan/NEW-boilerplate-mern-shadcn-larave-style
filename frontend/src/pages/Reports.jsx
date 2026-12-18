@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useSearchParams } from "react-router-dom"
-import { ChevronDown, Download, Printer } from "lucide-react"
+import { Link, useSearchParams } from "react-router-dom"
+import { ChevronDown, Download, Plus, Printer } from "lucide-react"
 
 import { errorMessage, getCatalog, wasCancelled } from "@/api/reports.api"
 import { PageHeader } from "@/components/admin/shared"
@@ -21,6 +21,7 @@ import { MessagingTab } from "@/components/reports/tabs/MessagingTab.jsx"
 import { OverviewTab } from "@/components/reports/tabs/OverviewTab.jsx"
 import { PipelineTab } from "@/components/reports/tabs/PipelineTab.jsx"
 import { ProjectsTab } from "@/components/reports/tabs/ProjectsTab.jsx"
+import { SavedTab } from "@/components/reports/tabs/SavedTab.jsx"
 import { RevenueTab } from "@/components/reports/tabs/RevenueTab.jsx"
 import { TeamsTab } from "@/components/reports/tabs/TeamsTab.jsx"
 
@@ -36,6 +37,7 @@ const TABS = {
   documents: DocumentsTab,
   messaging: MessagingTab,
   activity: ActivityTab,
+  saved: SavedTab,
 }
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
 
@@ -56,7 +58,8 @@ export default function Reports() {
   }, [version])
 
   const params = readReportParams(searchParams)
-  const tabs = catalog?.tabs || []
+  // Saved reports are for everyone: the catalog lists the tabs that depend on a role, this one does not.
+  const tabs = catalog ? [...catalog.tabs.filter((key) => key !== "saved"), "saved"] : []
   // A tab this viewer cannot see (a link from someone with more access) falls back to the overview.
   const tab = tabs.includes(params.tab) ? params.tab : "overview"
   const change = useCallback((patch) => setSearchParams((current) => writeReportParams(current, patch), { replace: true }), [setSearchParams])
@@ -76,6 +79,9 @@ export default function Reports() {
     <div className="reports-page flex w-full min-w-0 flex-col p-4">
       <PageHeader title="Reports" description="Revenue, pipeline, clients, projects and more, with every figure linked to its records.">
         <div className="flex flex-wrap items-center gap-2" data-print-hide>
+          <Button asChild size="sm">
+            <Link to="/reports/builder"><Plus data-icon="inline-start" /> New report</Link>
+          </Button>
           <DropdownMenu onOpenChange={(open) => open && setExports([...registry.current.values()])}>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" disabled={!catalog}>
