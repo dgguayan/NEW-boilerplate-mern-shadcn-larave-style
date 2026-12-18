@@ -3,6 +3,7 @@ import { Link } from "react-router-dom"
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Funnel, FunnelChart, LabelList, Line, LineChart, Pie, PieChart, Rectangle, ReferenceLine, XAxis, YAxis } from "recharts"
 
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
+import { cn } from "@/lib/utils"
 import { formatValue } from "./format.js"
 import { DateTick, NoteMarker } from "./NoteMarkers.jsx"
 
@@ -38,11 +39,15 @@ function Bars({ lines, children, ...rest }) {
  * placed on time buckets: `[{ key, label, notes }]`, drawn on line, area and bar charts. With `onPickDate(row)` each date label on the
  * axis is a button that starts a note on that day; `onOpenNotes` is what a click on a note's flag does.
  */
-export function ReportChart({ type, rows, series, format, currency, open, label, marks = [], onPickDate, onOpenNotes }) {
+export function ReportChart({ type, rows, series, format, currency, open, label, marks = [], onPickDate, onOpenNotes, fit = false, compact = false }) {
+  // On a dashboard (`fit`) the chart takes the height its widget has; elsewhere it keeps its fixed size. A short widget
+  // (`compact`) drops the legend, the value axis and the grid and keeps the date labels, so the marks stay readable.
+  const donutSize = fit ? "min-h-20 flex-1" : "h-52"
+  const plotSize = fit ? "min-h-20 flex-1" : "h-56"
   const config = Object.fromEntries(series.map((s, i) => [s.key, { label: s.label, color: colour(i) }]))
   const money = (value) => formatValue(value, format, currency)
   const tooltip = <ChartTooltipContent formatter={(value, name) => <span className="tabular-nums">{config[name]?.label || name}: {money(value)}</span>} />
-  const hasLegend = series.length > 1
+  const hasLegend = series.length > 1 && !compact
   const legend = hasLegend && <ChartLegend content={<ChartLegendContent />} />
   const describe = (row) => money(row?.[series[0].key])
   const byRow = (state) => {
@@ -53,12 +58,12 @@ export function ReportChart({ type, rows, series, format, currency, open, label,
   if (type === "donut" || type === "funnel") {
     const data = rows.filter((row) => row.value > 0).map((row, i) => ({ ...row, fill: colour(i) }))
     return (
-      <div className="flex flex-col gap-3">
-        <ChartContainer config={{ value: { label } }} className="aspect-auto h-52 w-full">
+      <div className={cn("flex flex-col gap-3", fit && "min-h-0 flex-1")}>
+        <ChartContainer config={{ value: { label } }} className={cn("aspect-auto w-full", donutSize)}>
           {type === "donut" ? (
             <PieChart accessibilityLayer>
               <ChartTooltip content={<ChartTooltipContent hideLabel nameKey="label" formatter={(value, name) => <span className="tabular-nums">{name}: {money(value)}</span>} />} />
-              <Pie data={data} dataKey="value" nameKey="label" innerRadius={48} outerRadius={80} strokeWidth={2} onClick={(slice) => slice?.payload?.drill && open(slice.payload)}>
+              <Pie data={data} dataKey="value" nameKey="label" innerRadius={fit ? "55%" : 48} outerRadius={fit ? "85%" : 80} strokeWidth={2} onClick={(slice) => slice?.payload?.drill && open(slice.payload)}>
                 {data.map((row) => <Cell key={row.key} fill={row.fill} className={row.drill ? "cursor-pointer" : undefined} />)}
               </Pie>
             </PieChart>
@@ -71,7 +76,7 @@ export function ReportChart({ type, rows, series, format, currency, open, label,
             </FunnelChart>
           )}
         </ChartContainer>
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        {!compact && <ul className={cn("flex flex-wrap gap-x-4 gap-y-1 text-xs", fit && "max-h-16 shrink-0 overflow-y-auto")}>
           {data.map((row) => (
             <li key={row.key} className="flex items-center gap-1.5">
               <span className="size-2 rounded-[2px]" style={{ background: row.fill }} aria-hidden="true" />
@@ -79,16 +84,16 @@ export function ReportChart({ type, rows, series, format, currency, open, label,
               <span className="tabular-nums text-muted-foreground">{money(row.value)}</span>
             </li>
           ))}
-        </ul>
+        </ul>}
       </div>
     )
   }
 
   const axes = (
     <>
-      <CartesianGrid vertical={false} />
+      {!compact && <CartesianGrid vertical={false} />}
       <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={16} tick={onPickDate ? <DateTick rows={rows} onPick={onPickDate} /> : undefined} />
-      <YAxis width={52} tickLine={false} axisLine={false} tickFormatter={format === "money" ? short : undefined} allowDecimals={false} />
+      <YAxis hide={compact} width={52} tickLine={false} axisLine={false} tickFormatter={format === "money" ? short : undefined} allowDecimals={false} />
       <ChartTooltip content={tooltip} />
       {legend}
       {marks.map((m) => <ReferenceLine key={m.key} x={m.label} stroke="var(--chart-4)" strokeDasharray="3 3" label={<NoteMarker notes={m.notes} onOpen={onOpenNotes} />} />)}
@@ -97,7 +102,7 @@ export function ReportChart({ type, rows, series, format, currency, open, label,
   const common = { data: rows, margin: { right: 8, bottom: 4, left: 0 }, accessibilityLayer: true }
 
   return (
-    <ChartContainer config={config} className="aspect-auto h-56 w-full">
+    <ChartContainer config={config} className={cn("aspect-auto w-full", plotSize)}>
       {type === "line" ? (
         <LineChart {...common} onClick={byRow}>
           {axes}

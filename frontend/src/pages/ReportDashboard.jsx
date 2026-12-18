@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
-import { ArrowLeft, LayoutGrid, Pencil, Plus, Settings2, Star } from "lucide-react"
+import { ArrowLeft, LayoutGrid, Pencil, Plus, Printer, Settings2, Star } from "lucide-react"
 import { toast } from "sonner"
 
 import { errorMessage, getCatalog, getDashboard, setDefaultDashboard, updateDashboard, wasCancelled } from "@/api/reports.api"
@@ -41,12 +41,16 @@ export default function ReportDashboard() {
   const [notice, setNotice] = useState("")
   const [dialog, setDialog] = useState(null)
   const [version, setVersion] = useState(0)
-  const versionRef = useRef(null)
+  // The version the page last read, and which dashboard it belongs to: an answer for one dashboard never lands on another.
+  const versionRef = useRef({ id: null, value: null })
+  const idRef = useRef(id)
+  idRef.current = id
+  const [eager, setEager] = useState(false)
   const widgetsRef = useRef([])
   widgetsRef.current = widgets
 
   const adopt = useCallback((item) => {
-    versionRef.current = item.updatedAt
+    versionRef.current = { id: item.id, value: item.updatedAt }
     setDash(item)
     // Widgets saved on top of each other are shown pulled apart; nothing is saved until the owner changes something.
     setWidgets(compact(item.widgets))
@@ -55,6 +59,7 @@ export default function ReportDashboard() {
   // Another tab or a pin saved first: take the latest layout and say so, rather than overwrite it.
   const reload = useCallback(async (conflict) => {
     const item = await getDashboard(id)
+    if (idRef.current !== id) return item
     adopt(item)
     if (conflict) setNotice("This dashboard was changed in another tab or window, so the latest version has been loaded. Your last change wasn’t saved.")
     return item
@@ -62,10 +67,14 @@ export default function ReportDashboard() {
 
   const saver = useMemo(() => createSaver({
     delay: 800,
-    save: (payload) => updateDashboard(id, { widgets: widgetsForSave(payload), expectedUpdatedAt: versionRef.current }),
+    save: (payload) => updateDashboard(id, { widgets: widgetsForSave(payload), expectedUpdatedAt: versionRef.current.id === id ? versionRef.current.value : undefined }),
     onStatus: setStatus,
-    onSaved: (result) => { versionRef.current = result.updatedAt; setDash((old) => old && { ...old, updatedAt: result.updatedAt }) },
-    onConflict: () => { reload(true).catch(() => setNotice("This dashboard was changed elsewhere. Reload the page to see the latest version.")) },
+    onSaved: (result) => {
+      if (idRef.current !== id) return
+      versionRef.current = { id, value: result.updatedAt }
+      setDash((old) => old && old.id === id && { ...old, updatedAt: result.updatedAt })
+    },
+    onConflict: () => { if (idRef.current === id) reload(true).catch(() => setNotice("This dashboard was changed elsewhere. Reload the page to see the latest version.")) },
   }), [id, reload])
 
   useEffect(() => {
@@ -84,7 +93,10 @@ export default function ReportDashboard() {
 
   // Leaving saves what is waiting; if that fails the person is told, not left to find the change gone.
   useEffect(() => () => {
-    saver.flush().then(() => { if (saver.status() === "error") toast.error(`Your last layout changes to this dashboard couldn’t be saved.`) })
+    saver.flush().then(() => {
+      if (saver.status() === "error") toast.error("Your last layout changes to this dashboard couldn’t be saved.")
+      if (saver.status() === "conflict") toast.error("This dashboard was changed in another tab or window, so your last layout changes weren’t saved.")
+    })
   }, [saver])
   useEffect(() => {
     if (status !== "saving" && status !== "error") return undefined
@@ -92,6 +104,20 @@ export default function ReportDashboard() {
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
   }, [status])
+
+  // Printing needs every widget, not only the ones scrolled into view.
+  useEffect(() => {
+    const all = () => setEager(true)
+    window.addEventListener("beforeprint", all)
+    return () => window.removeEventListener("beforeprint", all)
+  }, [])
+  async function printAll() {
+    setEager(true)
+    const started = Date.now()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    while (Date.now() - started < 20000 && document.querySelector(".reports-page [aria-busy=true]")) await new Promise((resolve) => setTimeout(resolve, 150))
+    window.print()
+  }
 
   const canEdit = Boolean(dash?.canEdit)
   const canArrange = canEdit && !isMobile
@@ -104,17 +130,21 @@ export default function ReportDashboard() {
   const change = useCallback((next) => { setWidgets(next); saver.schedule(next) }, [saver])
 
   // For the things that save at once (name, sharing, the bar's settings): wait for the layout, name the version, and reload on a clash.
-  async function patchNow(body) {
-    await saver.flush()
-    try {
-      const item = await updateDashboard(id, { ...body, expectedUpdatedAt: versionRef.current })
-      versionRef.current = item.updatedAt
-      setDash((old) => ({ ...old, ...item, widgets: old.widgets }))
-      return item
-    } catch (err) {
-      if (isConflict(err)) await reload(true).catch(() => {})
-      throw err
-    }
+  // It goes through the saver's queue, so it never races the layout save for the version.
+  function patchNow(body) {
+    return saver.exclusive(async () => {
+      try {
+        const item = await updateDashboard(id, { ...body, expectedUpdatedAt: versionRef.current.id === id ? versionRef.current.value : undefined })
+        if (idRef.current === id) {
+          versionRef.current = { id, value: item.updatedAt }
+          setDash((old) => ({ ...old, ...item, widgets: old.widgets }))
+        }
+        return item
+      } catch (err) {
+        if (isConflict(err)) await reload(true).catch(() => {})
+        throw err
+      }
+    })
   }
 
   async function saveBarSettings() {
@@ -175,6 +205,7 @@ export default function ReportDashboard() {
             <Star data-icon="inline-start" className={dash.isDefault ? "fill-amber-400 text-amber-500" : undefined} aria-hidden="true" />
             {dash.isDefault ? "Default dashboard" : "Set as default"}
           </Button>
+          <Button variant="outline" size="sm" onClick={printAll}><Printer data-icon="inline-start" aria-hidden="true" /> Print</Button>
           {canEdit && <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "details" })}><Settings2 data-icon="inline-start" /> Rename and sharing</Button>}
           {canArrange && editing && <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "add" })}><Plus data-icon="inline-start" /> Add widget</Button>}
           {canArrange && (
@@ -217,7 +248,7 @@ export default function ReportDashboard() {
           widgets={widgets} editing={editing} stacked={isMobile} titleOf={widgetTitle} onChange={change}
           render={(widget, handles) => (
             <DashboardWidget
-              widget={widget} editing={editing} handles={handles} override={override} catalog={catalog} zone={ZONE} seesMoney={Boolean(catalog?.seesMoney)}
+              widget={widget} editing={editing} handles={handles} override={override} catalog={catalog} zone={ZONE} seesMoney={Boolean(catalog?.seesMoney)} eager={eager}
               onRename={(w) => setDialog({ kind: "rename", widget: w })} onRemove={remove}
             />
           )}

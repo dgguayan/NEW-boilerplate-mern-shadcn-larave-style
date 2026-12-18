@@ -7,7 +7,6 @@ export const isConflict = (err) => err?.response?.status === 409
 export function createSaver({ save, delay = 800, onStatus = () => {}, onSaved = () => {}, onConflict = () => {} }) {
   let pending = null
   let timer = null
-  let running = null
   let status = "idle"
   const set = (next) => { status = next; onStatus(next) }
   const clear = () => { if (timer) { clearTimeout(timer); timer = null } }
@@ -36,16 +35,22 @@ export function createSaver({ save, delay = 800, onStatus = () => {}, onSaved = 
     set("saved")
   }
 
-  async function run() {
+  // Everything that writes the dashboard goes through one queue, so none of it can arrive with a version the one before has moved on.
+  let lock = Promise.resolve()
+  let active = 0
+  function queued(job) {
+    const idle = active === 0
+    active += 1
+    const guarded = async () => { try { return await job() } finally { active -= 1 } }
+    // With nothing ahead of it the job starts now, so it saves what is waiting at this moment, not what arrives a tick later.
+    const next = idle ? guarded() : lock.then(guarded)
+    lock = next.then(() => {}, () => {})
+    return next
+  }
+
+  function run() {
     clear()
-    // One save at a time: whoever asks while one is in flight waits for it.
-    if (running) {
-      await running
-      return pending && status !== "error" && status !== "conflict" ? run() : undefined
-    }
-    if (!pending) return undefined
-    running = drain().finally(() => { running = null })
-    return running
+    return queued(() => (pending ? drain() : undefined))
   }
 
   return {
@@ -56,8 +61,17 @@ export function createSaver({ save, delay = 800, onStatus = () => {}, onSaved = 
       timer = setTimeout(run, delay)
     },
     flush: run,
+    // `task()` saves something other than the layout (the name, sharing, the dashboard's own range). It runs after the save in flight
+    // and after any layout change that is waiting; a layout change made while it runs goes after it.
+    exclusive(task) {
+      clear()
+      return queued(async () => {
+        if (pending) await drain()
+        return task()
+      })
+    },
     cancel() { clear(); pending = null },
-    hasPending: () => Boolean(pending) || Boolean(running),
+    hasPending: () => Boolean(pending) || active > 0,
     status: () => status,
   }
 }

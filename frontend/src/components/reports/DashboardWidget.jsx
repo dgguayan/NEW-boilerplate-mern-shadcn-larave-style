@@ -39,7 +39,7 @@ function Handle({ handle, label, className, children }) {
 /** A widget this viewer may not use: the usual message, never the report's name or its figures. Editors can still move and remove it. */
 function UnavailableCard({ widget }) {
   return (
-    <section className="flex h-full min-w-0 flex-col rounded-xl border bg-card p-4" aria-label="Unavailable report">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border bg-card p-4" aria-label="Unavailable report">
       <h2 className="text-sm font-semibold">Unavailable report</h2>
       <p role="status" className="py-6 text-center text-sm text-muted-foreground">{widget.reason === "money" ? MONEY_MESSAGE : ACCESS_MESSAGE}</p>
     </section>
@@ -50,13 +50,13 @@ function UnavailableCard({ widget }) {
  * One dashboard widget: a ReportCard that loads itself (once it is near the screen) and fails on its own. A saved report is run as the
  * viewer through `runSaved`; an inline widget runs its own config. The dashboard's range and filters are laid over it by `widgetPlan`.
  */
-export function DashboardWidget({ widget, editing, handles, override, catalog, zone, seesMoney, onRename, onRemove }) {
+export function DashboardWidget({ widget, editing, handles, override, catalog, zone, seesMoney, eager = false, onRename, onRemove }) {
   const frame = useRef(null)
-  const near = useNearViewport(frame)
+  const near = useNearViewport(frame, undefined, eager)
   const title = widgetTitle(widget)
 
   return (
-    <div ref={frame} className="flex h-full min-w-0 flex-col gap-1">
+    <div ref={frame} className="flex h-full min-w-0 flex-1 flex-col gap-1">
       {editing && handles?.moveHandle && (
         <div className="flex items-center gap-1 rounded-lg border bg-muted/50 px-1 py-0.5" data-print-hide>
           <Handle handle={handles.moveHandle} label={`Move ${title}`} className="p-1"><GripVertical className="size-4" aria-hidden="true" /></Handle>
@@ -65,10 +65,10 @@ export function DashboardWidget({ widget, editing, handles, override, catalog, z
           <Button variant="ghost" size="icon-sm" aria-label={`Remove ${title}`} onClick={() => onRemove(widget)}><Trash2 aria-hidden="true" /></Button>
         </div>
       )}
-      <div className="relative min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 flex-col">
         {widget.unavailable ? <UnavailableCard widget={widget} />
           : near ? <LoadedWidget widget={widget} override={override} catalog={catalog} zone={zone} seesMoney={seesMoney} />
-            : <Skeleton className="h-full min-h-24 w-full rounded-xl" aria-busy="true" aria-label="Loading when it comes into view" />}
+            : <Skeleton className="min-h-24 w-full flex-1 rounded-xl" aria-busy="true" aria-label="Loading when it comes into view" />}
         {editing && handles?.sizeHandle && (
           <Handle handle={handles.sizeHandle} label={`Resize ${title}`} className="absolute right-1 bottom-1 z-10 bg-card/90 p-1 shadow-xs"><MoveDiagonal2 className="size-4 rotate-90" aria-hidden="true" /></Handle>
         )}
@@ -92,11 +92,13 @@ function LoadedWidget({ widget, override, catalog, zone, seesMoney }) {
   const [dialog, setDialog] = useState(null)
   const title = widgetTitle(widget)
   const noteFlow = timeSeries ? { onAdd: (date) => setDialog({ kind: "add", date }), onOpen: () => setDialog({ kind: "list" }) } : undefined
-  const notesText = widgetNotes(plan)
+  // A widget that answers with an access or money message has nothing for a filter to apply to, so it says nothing about filters.
+  const [result, setResult] = useState(null)
+  const notesText = result?.unavailable ? [] : widgetNotes(plan)
 
   return (
     <ReportScope.Provider value={scope}>
-      <div className="flex h-full min-w-0 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ReportCard
           title={title}
           description={saved?.description || undefined}
@@ -109,6 +111,9 @@ function LoadedWidget({ widget, override, catalog, zone, seesMoney }) {
           notes={timeSeries ? notes : undefined}
           noteFlow={noteFlow}
           className="min-h-0 flex-1 overflow-auto"
+          fit
+          onResult={setResult}
+          compact={widget.h <= 2}
         />
         {notesText.length > 0 && <p className="mt-1 px-1 text-xs text-muted-foreground">{notesText.join(" · ")}</p>}
       </div>

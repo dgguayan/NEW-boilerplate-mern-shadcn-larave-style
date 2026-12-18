@@ -319,15 +319,42 @@ test('a dashboard hides a widget the viewer can’t use and leaks nothing about 
   assert.deepEqual(hidden, { id: 's', x: 0, y: 0, w: 4, h: 3, unavailable: true, reason: 'access' });
   assert.equal(visible.report.name, 'Shared clients');
   assert.deepEqual(inlineMoney, { id: 'm', x: 0, y: 0, w: 4, h: 3, unavailable: true, reason: 'money' });
-  assert.equal(savedMoney.report.name, 'Shared money'); // visible; running it answers "unavailable"
-  const text = JSON.stringify(hidden) + JSON.stringify(inlineMoney);
-  for (const leak of ['Secret', 'confidential', 'test-money', secret.id, 'Money title']) assert.ok(!text.includes(leak), leak);
+  // A report the viewer may see but not run is just as anonymous: no name, config or id.
+  assert.deepEqual(savedMoney, { id: 'r', x: 0, y: 0, w: 4, h: 3, unavailable: true, reason: 'money' });
+  const text = JSON.stringify(hidden) + JSON.stringify(inlineMoney) + JSON.stringify(savedMoney);
+  for (const leak of ['Secret', 'confidential', 'test-money', 'Shared money', secret.id, money.id, 'Money title']) assert.ok(!text.includes(leak), leak);
   const owner = await call('Alice', 'GET', `/reports/dashboards/${board.id}`);
   assert.equal(owner.widgets[0].report.name, 'Secret revenue plan');
   // A deleted report looks the same as one the viewer can't see.
   await call('Alice', 'DELETE', `/reports/saved/${shared.id}`);
   const after = await call('Bob', 'GET', `/reports/dashboards/${board.id}`);
   assert.deepEqual(after.widgets[1], { id: 'v', x: 0, y: 0, w: 4, h: 3, unavailable: true, reason: 'access' });
+});
+
+test('a viewer who edits a dashboard holding a money report echoes it back and it survives the save', async () => {
+  const money = await save('Alice', { name: 'Shared money', config: MONEY, visibility: 'tenant' });
+  const board = await dash('Alice', { visibility: 'tenant', widgets: [widget('r', { savedReportId: money.id, title: 'Kept title' }), widget('c', { config: CLIENTS })] });
+  await ReportDashboard.updateOne({ _id: board.id }, { $set: { ownerId: accounts.Bob.id } }); // Bob (role user) now owns it
+  const seen = await call('Bob', 'GET', `/reports/dashboards/${board.id}`);
+  assert.equal(seen.canEdit, true);
+  assert.deepEqual(seen.widgets[0], { id: 'r', x: 0, y: 0, w: 4, h: 3, unavailable: true, reason: 'money' });
+  const moved = seen.widgets.map((w) => (w.id === 'r' ? { ...w, x: 4, y: 3 } : w));
+  const saved = await call('Bob', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: moved });
+  assert.deepEqual(saved.widgets.find((w) => w.id === 'r'), { id: 'r', x: 4, y: 3, w: 4, h: 3, unavailable: true, reason: 'money' });
+  const stored = await ReportDashboard.findById(board.id).lean();
+  const kept = stored.widgets.find((w) => w.id === 'r');
+  assert.equal(String(kept.savedReportId), money.id);
+  assert.equal(kept.title, 'Kept title');
+  assert.equal(kept.x, 4);
+  const admin = await call('Admin', 'GET', `/reports/dashboards/${board.id}`);
+  assert.equal(admin.widgets.find((w) => w.id === 'r').report.name, 'Shared money');
+});
+
+test('concurrent saves that name no version all land and never share a version', async () => {
+  const board = await dash('Alice', { name: 'Race' });
+  const results = await Promise.all(['a', 'b', 'c', 'd'].map((n) => call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: `Race ${n}` })));
+  const versions = results.map((r) => r.updatedAt);
+  assert.equal(new Set(versions).size, versions.length, versions.join(' '));
 });
 
 test('dashboards: visibility, edits, default and soft delete', async () => {

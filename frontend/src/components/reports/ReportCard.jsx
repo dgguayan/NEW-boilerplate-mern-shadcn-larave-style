@@ -57,7 +57,7 @@ export function ReportCard(props) {
  * `query` is the card's own part of the query (dataset, measure, groupBy, interval); `special` names a special report
  * (its measure defaults to "value"). Clicking a mark opens the records behind it.
  */
-function ChartCard({ view: viewKey, title: titleProp, description: descriptionProp, query, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, noteFlow, saveable = true, savedId }) {
+function ChartCard({ view: viewKey, title: titleProp, description: descriptionProp, query, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, noteFlow, saveable = true, savedId, fit = false, compact = false, onResult }) {
   const draw = drawing(viewKey, { title: titleProp, description: descriptionProp, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, groupBy: query?.groupBy })
   const { title, description, special, allowTypes, series: seriesProp, firstColumn, unit: unitProp, rowsOf, footer } = draw
   const chart = draw.chart ?? "bar"
@@ -101,6 +101,7 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
   }, [bodyKey, version])
 
   const result = state.result
+  useEffect(() => { onResult?.(result) }, [result]) // eslint-disable-line react-hooks/exhaustive-deps
   const meta = result?.meta || {}
   const currency = picked || scope.params.currency || meta.currency || meta.currencies?.[0] || null
   const view = useMemo(() => {
@@ -125,6 +126,8 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
     return () => scope.registry.current.delete(id)
   }, [view, title, params, first, id, scope.registry])
 
+  // Notes belong to figures: a card that answers with an access or money message offers none.
+  const noteMenu = result?.unavailable ? null : noteFlow
   const open = (row) => row?.drill && navigate(reportHref(row.drill))
   const types = allowTypes?.length > 1 ? allowTypes : null
   const chartSeries = view && view.compared && !["donut", "funnel"].includes(type) ? [...view.main, { key: "previous", label: "Previous period" }] : view?.main
@@ -195,13 +198,13 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
                   <Pin /> Pin to dashboard
                 </DropdownMenuItem>
               )}
-              {noteFlow && (timeSeries || notes?.length > 0) && <DropdownMenuSeparator />}
-              {noteFlow && timeSeries && (
+              {noteMenu && (timeSeries || notes?.length > 0) && <DropdownMenuSeparator />}
+              {noteMenu && timeSeries && (
                 <DropdownMenuItem onSelect={() => noteFlow.onAdd(view.rows[view.rows.length - 1]?.key)}>
                   <MessageSquarePlus /> Add note…
                 </DropdownMenuItem>
               )}
-              {noteFlow?.onOpen && notes?.length > 0 && (
+              {noteMenu?.onOpen && notes?.length > 0 && (
                 <DropdownMenuItem onSelect={noteFlow.onOpen}>
                   <NotebookText /> Notes ({notes.length})
                 </DropdownMenuItem>
@@ -211,7 +214,7 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
         </div>
       </div>
 
-      {state.status === "loading" && !(keepPrevious && result) && <Skeleton className="h-52 w-full" />}
+      {state.status === "loading" && !(keepPrevious && result) && <Skeleton className={cn("w-full", fit ? "min-h-24 flex-1" : "h-52")} />}
       {state.status === "error" && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           <span>{state.message}</span>
@@ -219,22 +222,22 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
         </div>
       )}
       {shown && result.unavailable && (
-        <p role="status" className="py-6 text-center text-sm text-muted-foreground">{result.reason === "money" ? MONEY_MESSAGE : ACCESS_MESSAGE}</p>
+        <p role="status" className={cn("py-6 text-center text-sm text-muted-foreground", fit && "flex-1")}>{result.reason === "money" ? MONEY_MESSAGE : ACCESS_MESSAGE}</p>
       )}
       {shown && view && view.empty && (
-        <div className="flex flex-col items-center gap-2 py-6">
+        <div className={cn("flex flex-col items-center gap-2 py-6", fit && "flex-1 justify-center")}>
           <p className="text-center text-sm text-muted-foreground">Nothing in this range.</p>
           <Button size="sm" variant="outline" onClick={() => document.getElementById("reports-range")?.focus()}>Change range</Button>
         </div>
       )}
       {shown && view && !view.empty && (
-        <div className={cn((state.status !== "ready" || dimmed) && "opacity-60 transition-opacity")}>
+        <div className={cn(fit && "flex min-h-0 flex-1 flex-col", (state.status !== "ready" || dimmed) && "opacity-60 transition-opacity")}>
           {chart === "number" ? (
             <p className="py-4 text-3xl font-semibold tabular-nums">{formatValue(result.totals?.[valueKey], view.unit, currency)}</p>
           ) : showData ? (
-            <ReportTable rows={view.rows} series={view.main} format={view.unit} currency={currency} firstColumn={first} goodWhen={goodWhen} />
+            <div className={cn(fit && "min-h-0 flex-1 overflow-auto")}><ReportTable rows={view.rows} series={view.main} format={view.unit} currency={currency} firstColumn={first} goodWhen={goodWhen} /></div>
           ) : (
-            <ReportChart type={type} rows={view.rows} series={chartSeries} format={view.unit} currency={currency} open={open} label={title} marks={placed?.placed} onPickDate={noteFlow && timeSeries ? (row) => noteFlow.onAdd(row.key) : undefined} onOpenNotes={noteFlow?.onOpen} />
+            <ReportChart type={type} rows={view.rows} series={chartSeries} format={view.unit} currency={currency} open={open} label={title} marks={placed?.placed} onPickDate={noteFlow && timeSeries ? (row) => noteFlow.onAdd(row.key) : undefined} onOpenNotes={noteFlow?.onOpen} fit={fit} compact={compact} />
           )}
           {footer?.(result)}
           {others.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Also in {others.join(", ")}</p>}

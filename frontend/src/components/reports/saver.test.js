@@ -121,4 +121,47 @@ describe("createSaver", () => {
     expect(calls).toEqual([])
     expect(saver.hasPending()).toBe(false)
   })
+
+  describe("exclusive: a save of something else goes through the same queue", () => {
+    it("waits for a save in flight and for the layout that is waiting, then runs", async () => {
+      let release
+      const order = []
+      const { saver } = make({ save: (payload) => { order.push(`save ${payload}`); return new Promise((resolve) => { release = () => resolve({}) }) } })
+      saver.schedule("a")
+      const flushed = saver.flush()
+      saver.schedule("b")
+      const task = saver.exclusive(async () => { order.push("task"); return "done" })
+      await later()
+      expect(order).toEqual(["save a"])
+      release()
+      await later()
+      release()
+      expect(await task).toBe("done")
+      await flushed
+      expect(order).toEqual(["save a", "save b", "task"])
+    })
+
+    it("a layout change made during the task is saved after it", async () => {
+      let finish
+      const order = []
+      const { saver } = make({ save: async (payload) => { order.push(`save ${payload}`); return {} } })
+      const task = saver.exclusive(() => new Promise((resolve) => { order.push("task start"); finish = () => { order.push("task end"); resolve(1) } }))
+      await later()
+      saver.schedule("c")
+      const flushed = saver.flush()
+      await later()
+      expect(order).toEqual(["task start"])
+      finish()
+      await Promise.all([task, flushed])
+      expect(order).toEqual(["task start", "task end", "save c"])
+    })
+
+    it("a task that throws rejects for its caller and the queue carries on", async () => {
+      const { saver, calls } = make()
+      await expect(saver.exclusive(async () => { throw new Error("no") })).rejects.toThrow("no")
+      saver.schedule("a")
+      await saver.flush()
+      expect(calls).toEqual(["a"])
+    })
+  })
 })

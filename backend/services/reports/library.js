@@ -265,6 +265,9 @@ async function presentDashboard(user, item) {
     if (w.savedReportId) {
       const report = byId.get(String(w.savedReportId));
       if (!report) return { ...layout, unavailable: true, reason: 'access' };
+      // A report the viewer may see but not run is as anonymous as one they can't see: no name, config or id.
+      const denied = unavailableReason(user, report.config);
+      if (denied) return { ...layout, unavailable: true, reason: denied };
       return { ...layout, chart: w.chart, title: w.title, savedReportId: String(report._id), report: { id: String(report._id), name: report.name, config: report.config, chart: report.chart } };
     }
     const reason = unavailableReason(user, w.config);
@@ -300,7 +303,7 @@ export async function getDashboard(user, id) {
   return presentDashboard(user, await loadDashboard(user, id));
 }
 
-export async function updateDashboard(user, id, body) {
+export async function updateDashboard(user, id, body, attempt = 0) {
   const item = await loadDashboard(user, id, { write: true });
   const patch = {};
   for (const key of ['name', 'range', 'filters']) if (body[key] !== undefined) patch[key] = body[key];
@@ -318,13 +321,16 @@ export async function updateDashboard(user, id, body) {
   if (expected && item.updatedAt > expected) throw stale();
   // The version check is part of the write itself, so two saves of the same version cannot both go through.
   const updated = await ReportDashboard.findOneAndUpdate(
-    { _id: id, tenantId: user.tenantId, deletedAt: null, ...(expected && { updatedAt: expected }) },
+    { _id: id, tenantId: user.tenantId, deletedAt: null, updatedAt: expected || item.updatedAt },
     { $set: patch },
     { new: true },
   ).lean();
   if (!updated) {
-    const still = expected && await ReportDashboard.exists({ _id: id, tenantId: user.tenantId, deletedAt: null });
-    throw still ? stale() : notFound();
+    const still = await ReportDashboard.exists({ _id: id, tenantId: user.tenantId, deletedAt: null });
+    if (!still) throw notFound();
+    // A caller that named no version has no stale copy to protect: it simply goes again on top of the newer one.
+    if (!expected && attempt < 5) return updateDashboard(user, id, body, attempt + 1);
+    throw stale();
   }
   return presentDashboard(user, updated);
 }

@@ -106,7 +106,7 @@ export function DashboardGrid({ widgets, editing, stacked, titleOf, onChange, re
     return (
       <div className="grid gap-3">
         {stackOrder(widgets).map((widget) => (
-          <div key={widget.id} className="min-w-0" style={{ minHeight: Math.min(widget.h, 4) * ROW }}>{render(widget, {})}</div>
+          <div key={widget.id} className="flex min-w-0 flex-col" style={{ minHeight: Math.min(widget.h, 4) * ROW }}>{render(widget, {})}</div>
         ))}
       </div>
     )
