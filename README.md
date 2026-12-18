@@ -94,6 +94,12 @@ Client management at `/clients`: directory, profile, contacts, deals pipeline, i
 
 Run `cd backend && npm run seed:clients` after `npm run seed` (and optionally `seed:documents` / `seed:calendar`, whose first few files and events it links to clients). It replaces the Acme workspace's clients data only: about 30 clients across every status, tier, industry, source and sentiment, so every health band shows; contacts, timeline entries with mentions and pinned notes, tasks, deals in every stage, invoices in every state (draft, sent, partly paid, paid, overdue, void), custom fields of every type, a trashed client, and "Pied Piper" / "Pied Piper, Inc." as near-duplicates to try merge. The ten client names on the seeded projects become clients and those projects are linked. Sign in as `admin@acme.com` for starred, pinned and a saved view, or `user@acme.com` to see what the `user` role can't. Rerun it any time; it never touches another workspace.
 
+### Reports sample data
+
+Run `cd backend && npm run seed:reports` after `npm run seed` and `npm run seed:clients` (it makes its own history, so `seed:calendar`, `seed:documents` and `seed:messages` are optional and don't conflict). It adds 18 months of history to the Acme workspace so every report has something to show: 24 more clients (a third billed in EUR) with churn and reactivation history, invoices in every state and ageing bucket, USD and EUR payments every month, 3–6 deals won and lost per quarter with varied lost reasons, projects finished on time, late and over budget plus overdue ones, three teams (one private) with tasks completed every week and some blocked or overdue, calendar events, documents with views, downloads and active, expired and revoked links, direct and group conversations with a few message reports, and audit entries in every category. Sign in as `admin@acme.com` to see all of it; `user@acme.com` sees no money or admin reports.
+
+Every record it adds is listed in the `report_seed_registry` collection, so a second run adds nothing and `npm run seed:reports -- --reset` removes exactly those records (other seed data is untouched; invoice numbers keep counting up). If you rerun `seed:clients`, run `seed:reports` again afterwards: it notices the sample is gone and rebuilds it. Audit entries and document activity expire after `AUDIT_LOG_RETENTION_DAYS` (a year), so the oldest months of those two thin out over time.
+
 ## Messages
 
 Real-time direct and group chat at `/messages`, inside each workspace.
