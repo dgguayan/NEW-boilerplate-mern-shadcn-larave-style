@@ -117,13 +117,16 @@ async function cellsFor(ctx, span, { dims, interval }) {
   }));
 }
 
-async function totalsFor(ctx, span) {
-  const cells = await cellsFor(ctx, span, { dims: [], interval: null });
+function totalsFrom(ctx, cells) {
   if (!ctx.money) return { value: cells[0]?.value || 0 };
   const byCurrency = {};
   for (const c of cells) if (c.c) byCurrency[c.c] = (byCurrency[c.c] || 0) + c.value;
   const ranked = Object.entries(byCurrency).sort((a, b) => b[1] - a[1]);
   return { value: ranked[0]?.[1] || 0, byCurrency };
+}
+
+async function totalsFor(ctx, span) {
+  return totalsFrom(ctx, await cellsFor(ctx, span, { dims: [], interval: null }));
 }
 
 async function labelRefs(user, entry, dims, cells) {
@@ -168,12 +171,16 @@ async function runDataset(user, query, entry, range) {
   const ctx = { entry, measure, dateField, zone, user, money, filters: query.filters || {}, currency: query.filters?.currency };
   const cap = Math.min(query.limit || MAX_GROUPS, MAX_GROUPS);
 
-  const [cells, previousCells, totals, previousTotals] = await Promise.all([
+  // Without groups or buckets the cells already are the totals: one aggregate instead of two.
+  const plain = !dims.length && !interval;
+  const [cells, previousCells, totalsAsked, previousTotalsAsked] = await Promise.all([
     cellsFor(ctx, range, { dims, interval }),
     range.previous ? cellsFor(ctx, range.previous, { dims, interval }) : null,
-    totalsFor(ctx, range),
-    range.previous ? totalsFor(ctx, range.previous) : null,
+    plain ? null : totalsFor(ctx, range),
+    !plain && range.previous ? totalsFor(ctx, range.previous) : null,
   ]);
+  const totals = plain ? totalsFrom(ctx, cells) : totalsAsked;
+  const previousTotals = plain && previousCells ? totalsFrom(ctx, previousCells) : previousTotalsAsked;
 
   // Group cap: the top groups by value (per currency), the rest folded into "Other".
   const seriesKey = (c) => JSON.stringify([...c.dims, c.c ?? null]);

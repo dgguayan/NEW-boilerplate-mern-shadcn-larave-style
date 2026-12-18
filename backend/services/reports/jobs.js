@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { DateTime } from 'luxon';
 import { ReportAlert, ReportDashboard, ReportSchedule, ReportSnapshot, SavedReport, MAX_SCHEDULES } from '../../models/Report.model.js';
 import Tenant from '../../models/Tenant.model.js';
@@ -8,7 +9,7 @@ import { audit } from '../../utils/audit.js';
 import logger from '../../utils/logger.js';
 import { assertAccess, runQuery } from './engine.js';
 import { checkSingleNumber } from './goals.js';
-import { canSeeShared, checkConfig, names, visibleFilter } from './library.js';
+import { canSeeShared, checkConfig, names, unavailableReason, visibleFilter } from './library.js';
 import { getEntry } from './catalog.js';
 import { resolveRange } from './range.js';
 
@@ -18,7 +19,8 @@ const same = (a, b) => a != null && b != null && String(a) === String(b);
 const HOUR = 3_600_000;
 const STALE_CLAIM_MS = 10 * 60_000; // a claim older than this belongs to a run that died
 const MANUAL_GAP_MS = 30_000; // run-now twice within this is one run
-const BATCH = 100; // due items taken per tick, per kind
+const TENANTS_PER_TICK = 50; // workspaces served per tick, most overdue first
+const PER_TENANT = 5; // due items taken from one workspace per tick, so a busy one can't starve the rest
 const SNAPSHOT_ROWS = 1000; // rows kept per snapshot in total
 const SNAPSHOT_BYTES = 4 * 1024 * 1024; // a snapshot's data stays far below MongoDB's 16 MB document limit
 
@@ -143,7 +145,7 @@ async function runAs(recipient, query, now) {
 }
 
 /** The snapshot content for one recipient, computed as them. Null when they can use none of it. */
-async function computeFor(recipient, schedule, target, now) {
+async function computeFor(recipient, schedule, target, now, tick) {
   const zone = schedule.timeZone;
   if (target.kind === 'report') {
     const query = queryFor(target.doc.config, { zone });
@@ -154,16 +156,29 @@ async function computeFor(recipient, schedule, target, now) {
   }
   const { doc } = target;
   const done = [];
+  const broken = [];
   for (const entry of target.widgets) {
+    await tick();
     if (!entry.config) {
       done.push({ ...entry.layout, unavailable: true, reason: 'access' });
       continue;
     }
-    const out = await runAs(recipient, queryFor(entry.config, { range: doc.range || undefined, filters: doc.filters, zone }), now);
-    done.push(out.result ? { entry, result: out.result } : { ...entry.layout, unavailable: true, reason: out.denied });
+    try {
+      const out = await runAs(recipient, queryFor(entry.config, { range: doc.range || undefined, filters: doc.filters, zone }), now);
+      done.push(out.result ? { entry, result: out.result } : { ...entry.layout, unavailable: true, reason: out.denied });
+    } catch (err) {
+      // One widget that fails (a timeout, say) is only that widget's problem: it says "error", not "no access".
+      logger.error({ message: 'Report widget failed', scheduleId: String(schedule._id), widget: entry.layout.id, error: err.message });
+      broken.push(err);
+      done.push({ ...entry.layout, unavailable: true, reason: 'error' });
+    }
   }
-  if (!done.some((w) => w.result)) return null;
-  const range = resolveRange(doc.range || {}, zone, now);
+  if (!done.some((w) => w.result)) {
+    if (broken.length) throw broken[0]; // nothing could be built, and not for lack of access
+    return null;
+  }
+  // Each widget keeps its own range unless the dashboard sets one; with none there is no single range to show.
+  const range = doc.range ? resolveRange(doc.range, zone, now) : null;
   const each = Math.max(20, Math.floor(SNAPSHOT_ROWS / done.length));
   const shape = (rows) => ({
     kind: 'dashboard',
@@ -172,7 +187,41 @@ async function computeFor(recipient, schedule, target, now) {
       ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, config: w.entry.config, result: cut(w.result, Math.min(rows, each)),
     })),
   });
-  return { range: { start: range.start, end: range.end, label: range.label }, data: fit(shape) };
+  return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit(shape) };
+}
+
+// ---------------------------------------------------------------- claims
+
+const lostClaim = () => Object.assign(new Error('Claim lost'), { claimLost: true });
+const unclaimed = (at) => ({ $or: [{ claimedAt: null }, { claimedAt: { $lt: new Date(at.getTime() - STALE_CLAIM_MS) } }] });
+
+/**
+ * Atomically takes an item: `build(at)` is the filter, with `at` the real time of the claim (never the
+ * tick's start, which can be long gone). Returns the item as it was before the claim, and the token that
+ * marks this run as the holder.
+ */
+async function claim(Model, build) {
+  const at = new Date();
+  const token = new mongoose.Types.ObjectId().toString();
+  const original = await Model.findOneAndUpdate(build(at), { $set: { claimedAt: at, claimToken: token } }).lean();
+  return original ? { original, token } : null;
+}
+
+/** What a claim holder may do: keep the claim fresh (throws if it was taken over), and finish. */
+function holder(Model, original, token) {
+  const key = { _id: original._id, tenantId: original.tenantId, claimToken: token };
+  return {
+    async renew() {
+      const res = await Model.updateOne(key, { $set: { claimedAt: new Date() } });
+      if (!res.matchedCount) throw lostClaim();
+    },
+    // `set` only if the item wasn't edited since the claim; otherwise just `always`, so the user's edit stands. Always releases.
+    async finish(set, always = {}) {
+      const release = { claimedAt: null, claimToken: null };
+      const whole = await Model.updateOne({ ...key, rev: original.rev ?? 0 }, { $set: { ...set, ...release } });
+      if (!whole.matchedCount) await Model.updateOne(key, { $set: { ...always, ...release } });
+    },
+  };
 }
 
 // ---------------------------------------------------------------- running one schedule
@@ -182,13 +231,14 @@ const systemAudit = (tenantId, action, schedule, summary) => audit({}, {
   action, category: 'reports', tenantId, actor: { name: 'System' }, target: { type: 'schedule', id: schedule._id, label: summary }, summary,
 });
 
-async function sendSnapshots(schedule, owner, target, now, runKey) {
+async function sendSnapshots(schedule, owner, target, now, runKey, tick) {
   const out = { sent: 0, skipped: [], failed: 0 };
   for (const recipientId of schedule.recipients) {
     try {
+      await tick();
       const recipient = await actorFor(schedule.tenantId, recipientId);
       if (!recipient) continue; // inactive or gone: skipped silently
-      const computed = await computeFor(recipient, schedule, target, now);
+      const computed = await computeFor(recipient, schedule, target, now, tick);
       if (!computed) {
         out.skipped.push(recipient.name);
         await tell(schedule.tenantId, {
@@ -197,19 +247,23 @@ async function sendSnapshots(schedule, owner, target, now, runKey) {
         });
         continue;
       }
+      const key = { tenantId: schedule.tenantId, scheduleId: schedule._id, recipientId, runKey };
       let snapshot;
       try {
-        snapshot = await ReportSnapshot.create({ tenantId: schedule.tenantId, scheduleId: schedule._id, recipientId, runKey, title: target.title, ...computed });
+        snapshot = await ReportSnapshot.create({ ...key, title: target.title, ...computed });
+        out.sent += 1;
       } catch (err) {
-        if (err?.code === 11000) continue; // this run already sent it
-        throw err;
+        if (err?.code !== 11000) throw err;
+        // This run already saved it; if it died before telling them, tell them now (the dedupe key makes a repeat harmless).
+        snapshot = await ReportSnapshot.findOne(key).select('_id').lean();
+        if (!snapshot) continue;
       }
-      out.sent += 1;
       await tell(schedule.tenantId, {
         userId: recipientId, type: 'report_scheduled', title: `“${target.title}” is ready`.slice(0, 200),
         body: `Your ${schedule.frequency} report from ${owner.name}.`.slice(0, 500), link: `/reports/snapshots/${snapshot._id}`, dedupeKey: `report-snapshot:${snapshot._id}`,
       });
     } catch (err) {
+      if (err.claimLost) throw err;
       out.failed += 1;
       logger.error({ message: 'Report snapshot failed', scheduleId: String(schedule._id), recipientId: String(recipientId), error: err.message });
     }
@@ -218,14 +272,19 @@ async function sendSnapshots(schedule, owner, target, now, runKey) {
 }
 
 /**
- * Runs a schedule already claimed by the caller. Whatever happens the claim is released and, for a scheduled
- * (not manual) run, `nextRunAt` moves on, so a broken schedule neither blocks nor retries every tick.
+ * Runs a schedule the caller has claimed. Whatever happens the claim is released and, for a scheduled
+ * (not manual) run, `nextRunAt` moves on, so a broken schedule neither blocks nor retries every tick. Only
+ * the holder of the claim may finish, and only an unedited schedule is paused or rescheduled.
  */
-async function runClaimed(schedule, now, { manual }) {
-  const runKey = manual ? `m${now.getTime()}` : `s${new Date(schedule.nextRunAt).getTime()}`;
-  const set = { lastRunAt: now, claimedAt: null, lastError: null };
+async function runClaimed(schedule, token, now, { manual }) {
+  const claimed = holder(ReportSchedule, schedule, token);
+  // A stale claim taken over keeps the dead run's key, so the snapshots it saved are not made again.
+  const runKey = schedule.claimedAt && schedule.runKey ? schedule.runKey : (manual ? `m${Date.now()}` : `s${new Date(schedule.nextRunAt).getTime()}`);
+  const ran = new Date();
+  const set = { lastRunAt: ran, lastError: null };
   const result = { sent: 0, skipped: [], failed: 0, paused: false };
   try {
+    await ReportSchedule.updateOne({ _id: schedule._id, tenantId: schedule.tenantId, claimToken: token }, { $set: { runKey } });
     const owner = await actorFor(schedule.tenantId, schedule.ownerId);
     if (!owner) {
       Object.assign(set, { active: false, pausedReason: 'owner-inactive' });
@@ -241,7 +300,7 @@ async function runClaimed(schedule, now, { manual }) {
         });
         systemAudit(schedule.tenantId, 'schedule.paused', schedule, 'Paused a schedule because its report is unavailable');
       } else {
-        Object.assign(result, await sendSnapshots(schedule, owner, target, now, runKey));
+        Object.assign(result, await sendSnapshots(schedule, owner, target, now, runKey, claimed.renew));
         if (result.failed) {
           set.lastError = `Couldn’t send to ${result.failed} ${result.failed === 1 ? 'person' : 'people'}.`;
           await tell(schedule.tenantId, {
@@ -252,6 +311,7 @@ async function runClaimed(schedule, now, { manual }) {
       }
     }
   } catch (err) {
+    if (err.claimLost) return result; // someone else has it now; they finish it
     result.failed += 1;
     set.lastError = 'This run failed.';
     logger.error({ message: 'Report schedule failed', scheduleId: String(schedule._id), error: err.message });
@@ -267,17 +327,8 @@ async function runClaimed(schedule, now, { manual }) {
       Object.assign(set, { active: false, pausedReason: 'bad-schedule' });
     }
   }
-  await ReportSchedule.updateOne({ _id: schedule._id, tenantId: schedule.tenantId }, { $set: set });
+  await claimed.finish(set, { lastRunAt: ran });
   return result;
-}
-
-const unclaimed = (now) => ({ $or: [{ claimedAt: null }, { claimedAt: { $lt: new Date(now.getTime() - STALE_CLAIM_MS) } }] });
-
-async function claimSchedule(schedule, now) {
-  return ReportSchedule.findOneAndUpdate(
-    { tenantId: schedule.tenantId, _id: schedule._id, active: true, nextRunAt: { $lte: now }, ...unclaimed(now) },
-    { $set: { claimedAt: now } },
-  ).lean();
 }
 
 // ---------------------------------------------------------------- alerts
@@ -298,7 +349,7 @@ const alertQuery = (alert) => ({
   ...alert.config, zone: alert.timeZone || 'UTC', ...(alert.condition === 'changeBy' && { compare: 'previous' }),
 });
 
-function alertText(alert, query, result, change) {
+function alertText(alert, result, change) {
   const currency = alert.config.filters?.currency;
   const format = result.meta?.format;
   const value = show(result.totals.value, format, currency);
@@ -313,12 +364,16 @@ function alertText(alert, query, result, change) {
   return { title: `“${alert.name}” is ${word} ${show(alert.threshold, format, currency)}`, body: `Now ${value}, ${word} your threshold of ${show(alert.threshold, format, currency)}.` };
 }
 
-async function evaluateAlert(alert, now) {
-  const set = { lastCheckedAt: now, claimedAt: null, lastError: null, nextRunAt: new Date(now.getTime() + (alert.checkEvery === 'hour' ? HOUR : 24 * HOUR)) };
+const intervalOf = (alert) => (alert.checkEvery === 'hour' ? HOUR : 24 * HOUR);
+
+async function evaluateAlert(alert, token, now) {
+  const claimed = holder(ReportAlert, alert, token);
+  const slot = new Date(alert.nextRunAt).getTime(); // notices are keyed on the slot being checked, so a takeover can't repeat them
+  const set = { lastCheckedAt: now, lastError: null, nextRunAt: new Date(now.getTime() + intervalOf(alert)) };
   try {
     const owner = await actorFor(alert.tenantId, alert.ownerId);
     if (!owner) {
-      Object.assign(set, { active: false });
+      set.active = false;
     } else {
       const query = alertQuery(alert);
       const result = await runQuery(owner, query, { now });
@@ -328,11 +383,12 @@ async function evaluateAlert(alert, now) {
       const cooled = !alert.lastTriggeredAt || now.getTime() - new Date(alert.lastTriggeredAt).getTime() >= alert.cooldownHours * HOUR;
       if (hit && cooled) {
         set.lastTriggeredAt = now;
-        const text = alertText(alert, query, result, change);
+        const text = alertText(alert, result, change);
         const entry = getEntry(alert.config.dataset);
         const link = (entry.drill && entry.drill({}, query)) || '/reports';
         for (const recipientId of alert.recipients) {
           try {
+            await claimed.renew();
             const recipient = await actorFor(alert.tenantId, recipientId);
             if (!recipient) continue;
             try {
@@ -342,54 +398,77 @@ async function evaluateAlert(alert, now) {
               throw err;
             }
             await notify(alert.tenantId, [{
-              userId: recipientId, type: 'report_alert', title: text.title.slice(0, 200), body: text.body.slice(0, 500), link, dedupeKey: `report-alert:${alert._id}:${now.getTime()}:${recipientId}`,
+              userId: recipientId, type: 'report_alert', title: text.title.slice(0, 200), body: text.body.slice(0, 500), link, dedupeKey: `report-alert:${alert._id}:${slot}:${recipientId}`,
             }]);
           } catch (err) {
+            if (err.claimLost) throw err;
             logger.error({ message: 'Report alert notice failed', alertId: String(alert._id), recipientId: String(recipientId), error: err.message });
           }
         }
       }
     }
   } catch (err) {
+    if (err.claimLost) return;
     set.lastError = 'This check failed.';
     logger.error({ message: 'Report alert failed', alertId: String(alert._id), error: err.message });
-    await tell(alert.tenantId, {
-      userId: alert.ownerId, type: 'report_alert', title: `Couldn’t check “${alert.name}”`.slice(0, 200),
-      body: 'Something went wrong. It will try again at the next check.', link: '/reports', dedupeKey: `report-alert-failed:${alert._id}:${new Date(alert.nextRunAt).getTime()}`,
-    });
+    if (err.status === 403 || err.status === 404) {
+      // It can never work as it is (access lost, dataset gone): switch it off and say so once, as schedules do.
+      set.active = false;
+      await tell(alert.tenantId, {
+        userId: alert.ownerId, type: 'report_alert', title: `Alert “${alert.name}” was switched off`.slice(0, 200),
+        body: 'You can no longer use its data. Edit it and turn it back on if that changes.', link: '/reports', dedupeKey: `report-alert-off:${alert._id}:${slot}`,
+      });
+    } else if (!alert.lastError) {
+      // Other trouble is told once, when it starts; it stays quiet while the previous check also failed.
+      await tell(alert.tenantId, {
+        userId: alert.ownerId, type: 'report_alert', title: `Couldn’t check “${alert.name}”`.slice(0, 200),
+        body: 'Something went wrong. It will try again at the next check.', link: '/reports', dedupeKey: `report-alert-failed:${alert._id}:${slot}`,
+      });
+    }
   }
-  await ReportAlert.updateOne({ _id: alert._id, tenantId: alert.tenantId }, { $set: set });
+  await claimed.finish(set);
 }
 
 // ---------------------------------------------------------------- the tick
 
+/**
+ * The due items of live workspaces: the most overdue workspaces first, and at most a few from each, so
+ * neither a deactivated workspace nor a busy one can keep the others from running. Interleaved.
+ */
+async function dueBatch(Model, now, inactive) {
+  const match = { active: true, nextRunAt: { $lte: now }, ...(inactive.length && { tenantId: { $nin: inactive } }) };
+  const tenants = await Model.aggregate([
+    { $match: match }, { $sort: { nextRunAt: 1 } }, { $group: { _id: '$tenantId', first: { $first: '$nextRunAt' } } }, { $sort: { first: 1 } }, { $limit: TENANTS_PER_TICK },
+  ]);
+  const lists = await Promise.all(tenants.map((t) => Model.find({ ...match, tenantId: t._id }).sort({ nextRunAt: 1 }).limit(PER_TENANT).lean()));
+  const out = [];
+  for (let i = 0; i < PER_TENANT; i += 1) for (const list of lists) if (list[i]) out.push(list[i]);
+  return out;
+}
+
 /** Claims due schedules and alerts one at a time ({ tenantId, _id, due, claim free or stale }) and runs them. */
 export async function runReportJobs(now = new Date()) {
-  const live = new Map();
-  const tenantLive = async (tenantId) => {
-    const key = String(tenantId);
-    if (!live.has(key)) live.set(key, !!(await Tenant.exists({ _id: tenantId, isActive: true })));
-    return live.get(key);
-  };
+  const inactive = (await Tenant.find({ isActive: false }).select('_id').lean()).map((t) => t._id);
   const tally = { schedules: 0, alerts: 0 };
-  const schedules = await ReportSchedule.find({ active: true, nextRunAt: { $lte: now } }).sort({ nextRunAt: 1 }).limit(BATCH).lean();
-  for (const due of schedules) {
-    if (!(await tenantLive(due.tenantId))) continue;
-    const claimed = await claimSchedule(due, now);
-    if (!claimed) continue; // another run has it
-    await runClaimed(claimed, now, { manual: false });
-    tally.schedules += 1;
+  for (const due of await dueBatch(ReportSchedule, now, inactive)) {
+    try {
+      const held = await claim(ReportSchedule, (at) => ({ tenantId: due.tenantId, _id: due._id, active: true, nextRunAt: { $lte: now }, ...unclaimed(at) }));
+      if (!held) continue; // another run has it
+      await runClaimed(held.original, held.token, now, { manual: false });
+      tally.schedules += 1;
+    } catch (err) {
+      logger.error({ message: 'Report schedule tick failed', scheduleId: String(due._id), error: err.message });
+    }
   }
-  const alerts = await ReportAlert.find({ active: true, nextRunAt: { $lte: now } }).sort({ nextRunAt: 1 }).limit(BATCH).lean();
-  for (const due of alerts) {
-    if (!(await tenantLive(due.tenantId))) continue;
-    const claimed = await ReportAlert.findOneAndUpdate(
-      { tenantId: due.tenantId, _id: due._id, active: true, nextRunAt: { $lte: now }, ...unclaimed(now) },
-      { $set: { claimedAt: now } },
-    ).lean();
-    if (!claimed) continue;
-    await evaluateAlert(claimed, now);
-    tally.alerts += 1;
+  for (const due of await dueBatch(ReportAlert, now, inactive)) {
+    try {
+      const held = await claim(ReportAlert, (at) => ({ tenantId: due.tenantId, _id: due._id, active: true, nextRunAt: { $lte: now }, ...unclaimed(at) }));
+      if (!held) continue;
+      await evaluateAlert(held.original, held.token, now);
+      tally.alerts += 1;
+    } catch (err) {
+      logger.error({ message: 'Report alert tick failed', alertId: String(due._id), error: err.message });
+    }
   }
   return tally;
 }
@@ -403,7 +482,7 @@ async function presentSchedules(user, items) {
   const [reports, dashboards, people] = await Promise.all([
     reportIds.length ? SavedReport.find({ ...filter, _id: { $in: reportIds } }).select('name').lean() : [],
     dashboardIds.length ? ReportDashboard.find({ ...filter, _id: { $in: dashboardIds } }).select('name').lean() : [],
-    User.find({ _id: { $in: items.flatMap((i) => [i.ownerId, ...i.recipients]) } }).select('name').lean(),
+    User.find({ tenantId: user.tenantId, _id: { $in: items.flatMap((i) => [i.ownerId, ...i.recipients]) } }).select('name').lean(),
   ]);
   const reportName = new Map(reports.map((r) => [String(r._id), r.name]));
   const dashboardName = new Map(dashboards.map((r) => [String(r._id), r.name]));
@@ -498,7 +577,7 @@ export async function updateSchedule(user, id, body, { now = new Date() } = {}) 
   if (timing || body.active === true) patch.nextRunAt = nextRunAt({ ...merged, ...patch }, now); // resuming never replays what was missed
   const updated = await ReportSchedule.findOneAndUpdate(
     { _id: id, tenantId: user.tenantId },
-    { $set: patch, ...(Object.keys(unset).length && { $unset: unset }) },
+    { $set: patch, $inc: { rev: 1 }, ...(Object.keys(unset).length && { $unset: unset }) },
     { new: true },
   ).lean();
   if (!updated) throw notFound();
@@ -512,22 +591,19 @@ export async function deleteSchedule(user, id) {
 }
 
 /**
- * Send now. Uses the job's claim (free or stale, and not run in the last 30 seconds), so a double click or a
- * click during a scheduled run does one run. It does not move `nextRunAt`.
+ * Send now. Uses the job's claim (free or stale, and not run in the last 30 seconds by the real clock), so a
+ * double click or a click during a scheduled run does one run. It does not move `nextRunAt`.
  */
 export async function runScheduleNow(user, id, { now = new Date() } = {}) {
   await loadOwned(ReportSchedule, user, id);
-  const claimed = await ReportSchedule.findOneAndUpdate(
-    {
-      tenantId: user.tenantId,
-      _id: id,
-      $and: [unclaimed(now), { $or: [{ lastRunAt: null }, { lastRunAt: { $lt: new Date(now.getTime() - MANUAL_GAP_MS) } }] }],
-    },
-    { $set: { claimedAt: now } },
-  ).lean();
-  if (!claimed) throw fail('This report is already being sent. Try again in a moment.', 409);
-  const { sent, skipped, failed } = await runClaimed(claimed, now, { manual: true });
-  return { sent, skipped, failed };
+  const held = await claim(ReportSchedule, (at) => ({
+    tenantId: user.tenantId,
+    _id: id,
+    $and: [unclaimed(at), { $or: [{ lastRunAt: null }, { lastRunAt: { $lt: new Date(at.getTime() - MANUAL_GAP_MS) } }] }],
+  }));
+  if (!held) throw fail('This report is already being sent. Try again in a moment.', 409);
+  const { sent, skipped, failed, paused } = await runClaimed(held.original, held.token, now, { manual: true });
+  return { sent, skipped, failed, paused };
 }
 
 // ---------------------------------------------------------------- snapshots (API)
@@ -538,15 +614,8 @@ export async function listSnapshots(user) {
   return (await ReportSnapshot.find({ tenantId: user.tenantId, recipientId: user.userId }).select('-data').sort({ createdAt: -1, _id: -1 }).limit(50).lean()).map(summary);
 }
 
-const denied = (user, config) => {
-  try {
-    assertAccess(user, config);
-    return null;
-  } catch (err) {
-    if (err.status === 403) return err.code === 'money' ? 'money' : 'access';
-    return null;
-  }
-};
+// Why a stored config can't be shown to this person now (money, role, or its dataset no longer exists); null when it can.
+const denied = (user, config) => unavailableReason(user, config) || (getEntry(config?.dataset) ? null : 'access');
 
 /** Only the recipient, and only what they may still see: a lost role takes the figures away at read time too. */
 export async function getSnapshot(asked, id) {
@@ -570,14 +639,19 @@ export async function getSnapshot(asked, id) {
 
 // ---------------------------------------------------------------- alerts (API)
 
-async function presentAlerts(user, items) {
+async function presentAlerts(asked, items) {
   const people = await names([...new Set(items.flatMap((i) => [String(i.ownerId), ...i.recipients.map(String)]))]);
-  return items.map((i) => ({
-    id: String(i._id), name: i.name, config: i.config, condition: i.condition, threshold: i.threshold, timeZone: i.timeZone, checkEvery: i.checkEvery,
-    cooldownHours: i.cooldownHours, active: i.active, ownerId: String(i.ownerId), ownerName: people.get(String(i.ownerId)) || null, mine: same(i.ownerId, user.userId), canEdit: true,
-    recipients: i.recipients.map((r) => ({ id: String(r), name: people.get(String(r)) || null })),
-    lastCheckedAt: i.lastCheckedAt, lastTriggeredAt: i.lastTriggeredAt, lastValue: i.lastValue, nextRunAt: i.nextRunAt, lastError: i.lastError, createdAt: i.createdAt,
-  }));
+  const user = (await actorFor(asked.tenantId, asked.userId)) || asked; // the role they have now
+  return items.map((i) => {
+    // The last figure is only shown to someone who could run the alert's query today (an owner who lost access doesn't keep seeing it).
+    const unavailable = denied(user, i.config);
+    return {
+      id: String(i._id), name: i.name, config: i.config, condition: i.condition, threshold: i.threshold, timeZone: i.timeZone, checkEvery: i.checkEvery,
+      cooldownHours: i.cooldownHours, active: i.active, ownerId: String(i.ownerId), ownerName: people.get(String(i.ownerId)) || null, mine: same(i.ownerId, asked.userId), canEdit: true,
+      recipients: i.recipients.map((r) => ({ id: String(r), name: people.get(String(r)) || null })),
+      lastCheckedAt: i.lastCheckedAt, lastTriggeredAt: i.lastTriggeredAt, lastValue: unavailable ? null : i.lastValue, unavailable, nextRunAt: i.nextRunAt, lastError: i.lastError, createdAt: i.createdAt,
+    };
+  });
 }
 
 function checkThreshold(condition, threshold) {
@@ -615,7 +689,11 @@ export async function updateAlert(user, id, body, { now = new Date() } = {}) {
   checkThreshold(patch.condition ?? old.condition, patch.threshold ?? old.threshold);
   if (body.recipients) patch.recipients = await checkRecipients(user, body.recipients);
   if (body.active === true || body.config) patch.nextRunAt = now;
-  const updated = await ReportAlert.findOneAndUpdate({ _id: id, tenantId: user.tenantId }, { $set: patch }, { new: true }).lean();
+  // A new query makes the old reading, trigger and error meaningless.
+  if (body.config) Object.assign(patch, { lastValue: null, lastTriggeredAt: null, lastError: null });
+  // A shorter interval brings the next check forward; a longer one leaves it where it is.
+  if (body.checkEvery && patch.nextRunAt === undefined) patch.nextRunAt = new Date(Math.min(new Date(old.nextRunAt).getTime(), now.getTime() + intervalOf(patch)));
+  const updated = await ReportAlert.findOneAndUpdate({ _id: id, tenantId: user.tenantId }, { $set: patch, $inc: { rev: 1 } }, { new: true }).lean();
   if (!updated) throw notFound();
   return { item: (await presentAlerts(user, [updated]))[0], before: old };
 }

@@ -62,10 +62,15 @@ export function checkConfig(user, config) {
   if (!entry.measures?.[config.measure]) throw fail('Unknown measure.', 422);
   for (const key of config.groupBy || []) if (!entry.dimensions?.[key]) throw fail(`“${key}” isn’t something this dataset can be grouped by.`, 422);
   if (config.dateField && !(entry.dateFields || []).includes(config.dateField)) throw fail('Unknown date field.', 422);
+  // What the engine would reject when it runs, rejected here so nothing is saved that can never be measured.
+  for (const [key, value] of Object.entries(config.filters || {})) {
+    const dim = entry.dimensions?.[key];
+    if (dim?.kind === 'ref' && (entry.filters || []).includes(key) && value != null && value !== '' && !mongoose.isValidObjectId(value)) throw fail(`The “${key}” filter isn’t valid.`, 422);
+  }
 }
 
 /** `null` when the viewer may run this config, else 'money' or 'access'. */
-function unavailableReason(user, config) {
+export function unavailableReason(user, config) {
   try {
     assertAccess(user, config);
     return null;

@@ -104,6 +104,9 @@ const schedule = new Schema({
   lastRunAt: { type: Date, default: null },
   nextRunAt: { type: Date, default: null },
   claimedAt: { type: Date, default: null },
+  claimToken: { type: String, default: null }, // who holds the claim: only that run may finish it
+  runKey: { type: String, default: null }, // the run in flight, kept by whoever takes over a stale claim
+  rev: { type: Number, default: 0 }, // bumped by every edit, so a run that started before an edit doesn't overwrite it
   lastError: { type: String, default: null, maxlength: 200 },
 }, { timestamps: true });
 // The job's due scan (across workspaces) and each claim by { tenantId, _id }; lists by workspace and owner.
@@ -145,6 +148,8 @@ const alert = new Schema({
   lastValue: { type: Number, default: null },
   nextRunAt: { type: Date, default: null },
   claimedAt: { type: Date, default: null },
+  claimToken: { type: String, default: null },
+  rev: { type: Number, default: 0 },
   lastError: { type: String, default: null, maxlength: 200 },
 }, { timestamps: true });
 alert.index({ active: 1, nextRunAt: 1 }, { name: 'alert_due' });

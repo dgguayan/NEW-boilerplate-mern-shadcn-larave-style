@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon';
+import logger from '../../utils/logger.js';
 import { ReportGoal } from '../../models/Report.model.js';
 import { canCreate } from '../clients/access.js';
 import { assertAccess, runQuery } from './engine.js';
@@ -12,6 +13,7 @@ const round = (n, places) => Math.round(n * 10 ** places) / 10 ** places;
 const UNIT = { month: 'months', quarter: 'quarters', year: 'years' };
 const HISTORY = 6;
 const MAX_GOALS = 100;
+const CONCURRENCY = 4;
 
 // ---------------------------------------------------------------- single-number configs (goals and alerts)
 
@@ -60,21 +62,46 @@ async function figure(viewer, goal, span, now) {
   return { value: result.totals.value || 0, format: result.meta?.format };
 }
 
-/** The goal as this viewer sees it: current figure and the last six periods, all computed as the viewer. */
-async function measure(viewer, goal, now) {
-  const spans = Array.from({ length: HISTORY }, (_, i) => periodSpan(goal.period, goal.timeZone, now, HISTORY - 1 - i));
-  const figures = await Promise.all(spans.map((span) => figure(viewer, goal, span, now)));
-  const { start, end } = spans[HISTORY - 1];
-  const value = figures[HISTORY - 1].value;
+// A few at a time: the connection pool is small and each figure is an aggregate.
+async function mapLimit(list, limit, fn) {
+  const out = new Array(list.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, async () => {
+    while (next < list.length) {
+      const i = next;
+      next += 1;
+      out[i] = await fn(list[i]);
+    }
+  }));
+  return out;
+}
+
+/** The goal as this viewer sees it: the current figure, and with `history` the last six periods too, all computed as the viewer. */
+async function measure(viewer, goal, now, { history = false } = {}) {
+  const count = history ? HISTORY : 1;
+  const spans = Array.from({ length: count }, (_, i) => periodSpan(goal.period, goal.timeZone, now, count - 1 - i));
+  const figures = await mapLimit(spans, CONCURRENCY, (span) => figure(viewer, goal, span, now));
+  const { start, end } = spans[count - 1];
+  const value = figures[count - 1].value;
   const elapsed = Math.min(1, Math.max(0, (now.getTime() - start.toMillis()) / (end.toMillis() - start.toMillis())));
   const currency = goal.config.filters?.currency;
   return {
     current: {
       value, pct: round((value / goal.target) * 100, 1), status: goalStatus(value, goal.target, elapsed), elapsed: round(elapsed, 4),
-      periodStart: start.toJSDate(), periodEnd: end.toJSDate(), format: figures[HISTORY - 1].format, ...(currency && { currency }),
+      periodStart: start.toJSDate(), periodEnd: end.toJSDate(), format: figures[count - 1].format, ...(currency && { currency }),
     },
-    history: spans.map((span, i) => ({ periodStart: span.start.toJSDate(), value: figures[i].value, target: goal.target })),
+    ...(history && { history: spans.map((span, i) => ({ periodStart: span.start.toJSDate(), value: figures[i].value, target: goal.target })) }),
   };
+}
+
+// A goal that can't be measured (a timeout, say) is still a goal: it comes back with `current: null` and a message.
+async function safeMeasure(viewer, goal, now, options) {
+  try {
+    return await measure(viewer, goal, now, options);
+  } catch (err) {
+    if (!err.status) logger.error({ message: 'Goal could not be measured', goalId: String(goal._id), error: err.message });
+    return { current: null, ...(options?.history && { history: [] }), error: err.status ? err.message : 'Couldn’t measure this goal.' };
+  }
 }
 
 // ---------------------------------------------------------------- loading and presenting
@@ -109,20 +136,14 @@ async function loadGoal(user, id, { write = false } = {}) {
 
 async function item(user, goal, now) {
   const owners = await names([String(goal.ownerId)]);
-  return { goal: present(user, goal, owners), ...(await measure(user, goal, now)) };
+  return { goal: present(user, goal, owners), ...(await safeMeasure(user, goal, now, { history: true })) };
 }
 
+/** The current figure of each goal the viewer can run; the six-period history comes with one goal (`getGoal`). */
 export async function listGoals(user, { now = new Date() } = {}) {
   const goals = (await ReportGoal.find(await visibleFilter(user)).sort({ updatedAt: -1, _id: -1 }).limit(MAX_GOALS).lean()).filter((g) => canRun(user, g));
   const owners = await names([...new Set(goals.map((g) => String(g.ownerId)))]);
-  return Promise.all(goals.map(async (goal) => {
-    try {
-      return { goal: present(user, goal, owners), ...(await measure(user, goal, now)) };
-    } catch (err) {
-      // One goal that can't be measured (such as a timeout) must not hide the others.
-      return { goal: present(user, goal, owners), current: null, history: [], error: err.message };
-    }
-  }));
+  return mapLimit(goals, CONCURRENCY, async (goal) => ({ goal: present(user, goal, owners), ...(await safeMeasure(user, goal, now)) }));
 }
 
 export async function getGoal(user, id, { now = new Date() } = {}) {

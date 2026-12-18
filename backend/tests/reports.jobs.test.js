@@ -19,7 +19,7 @@ const { register } = await import('../services/reports/catalog.js');
 const { signAccessToken } = await import('../utils/jwt.js');
 const { default: logger } = await import('../utils/logger.js');
 const { nextRunAt, runReportJobs } = await import('../services/reports/jobs.js');
-const { goalStatus, listGoals } = await import('../services/reports/goals.js');
+const { getGoal, goalStatus, listGoals } = await import('../services/reports/goals.js');
 
 logger.silent = true; // the failure tests log on purpose
 
@@ -35,6 +35,8 @@ let base;
 const CLIENTS = { dataset: 'clients', measure: 'count', range: { preset: 'last90' } };
 const MONEY = { dataset: 'test-money', measure: 'total', filters: { currency: 'USD' }, range: { preset: 'last90' } };
 const MINE = { dataset: 'test-mine', measure: 'count', range: { preset: 'last7' } };
+const slow = { ms: 0 }; // makes the test-slow dataset take that long
+const boom = { on: false }; // makes the test-boom dataset fail
 const ADMINS = { dataset: 'test-admin-only', measure: 'count', range: { preset: 'last7' } };
 
 before(async () => {
@@ -67,6 +69,23 @@ before(async () => {
     key: 'test-admin-only', label: 'Admin only', module: 'clients', kind: 'dataset', money: false, roles: ['admin', 'superadmin'],
     source: async (user) => ({ model: Client, match: { tenantId: user.tenantId, deletedAt: null } }),
     dateFields: ['createdAt'], defaultDateField: 'createdAt', dimensions: {}, measures: { count: { label: 'Count', op: 'count' } }, filters: [],
+  });
+  const clientsOf = (user) => ({ model: Client, match: { tenantId: user.tenantId, deletedAt: null } });
+  register({
+    key: 'test-slow', label: 'Slow', module: 'clients', kind: 'dataset', money: false,
+    source: async (user) => {
+      if (slow.ms) await new Promise((resolve) => setTimeout(resolve, slow.ms));
+      return clientsOf(user);
+    },
+    dateFields: ['createdAt'], defaultDateField: 'createdAt', dimensions: {}, measures: { count: { label: 'Count', op: 'count', format: 'number' } }, filters: [],
+  });
+  register({
+    key: 'test-boom', label: 'Boom', module: 'clients', kind: 'dataset', money: false,
+    source: async (user) => {
+      if (boom.on) throw new Error('kaboom');
+      return clientsOf(user);
+    },
+    dateFields: ['createdAt'], defaultDateField: 'createdAt', dimensions: {}, measures: { count: { label: 'Count', op: 'count', format: 'number' } }, filters: [],
   });
   const owned = (who, n, tag, createdAt) => Array.from({ length: n }, (_, i) => ({
     tenantId: workspace._id, name: `${who} ${tag} ${i}`, nameKey: `${who}-${tag}-${i}`.toLowerCase(), status: 'active', ownerId: new mongoose.Types.ObjectId(accounts[who].id),
@@ -196,7 +215,8 @@ test('status maths over a real period, with the clock injected', async () => {
   await add(40, 60);
   assert.equal((await read()).current.status, 'onTrack');
   await add(60, 100);
-  item = await read();
+  assert.equal((await read()).history, undefined); // the list carries the current figure only
+  item = await getGoal(actorOf('Alice'), made.goal.id, { now });
   assert.equal(item.current.status, 'reached');
   assert.equal(item.history.length, 6);
   assert.equal(item.history[5].value, 100);
@@ -308,7 +328,7 @@ test('two job runs at once make one snapshot per recipient; after downtime a sch
   const after = await ReportSchedule.findById(made.id).lean();
   assert.equal(after.claimedAt, null);
   assert.ok(after.nextRunAt > now && after.nextRunAt <= new Date(now.getTime() + DAY + 1000)); // the first slot after now, not ten catch-ups
-  assert.equal(+after.lastRunAt, +now);
+  assert.ok(Math.abs(after.lastRunAt - Date.now()) < 60_000); // the real time of the run, whatever clock the tick was given
   const mail = (await notes('Alice', 'report_scheduled')).filter((n) => n.title === '“Weekly clients” is ready');
   assert.equal(mail.length, 1);
   const snap = snaps.find((s) => String(s.recipientId) === accounts.Alice.id);
@@ -630,6 +650,326 @@ test('an alert whose owner became inactive is switched off', async () => {
   await runReportJobs(new Date());
   await User.updateOne({ _id: accounts.Dan.id }, { isActive: true });
   assert.equal((await ReportAlert.findById(made.id).lean()).active, false);
+});
+
+// ------------------------------------------------------------------ fix round 1
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(check, ms = 5000) {
+  const stop = Date.now() + ms;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    assert.ok(Date.now() < stop, 'timed out waiting');
+    await sleep(20);
+  }
+}
+// Makes the first snapshot write slow, so a test can act while a run is live.
+function slowFirstSnapshot(ms) {
+  const create = ReportSnapshot.create;
+  const gate = { started: false, restore: () => { ReportSnapshot.create = create; } };
+  ReportSnapshot.create = async function slowCreate(...args) {
+    if (!gate.started) {
+      gate.started = true;
+      await sleep(ms);
+    }
+    return create.apply(this, args);
+  };
+  return gate;
+}
+function trackAggregates() {
+  const original = Client.aggregate;
+  const stats = { calls: 0, inFlight: 0, peak: 0 };
+  Client.aggregate = function tracked(...args) {
+    const aggregate = original.apply(this, args);
+    const option = aggregate.option.bind(aggregate);
+    aggregate.option = (o) => {
+      const query = option(o);
+      const then = query.then.bind(query);
+      query.then = (ok, bad) => {
+        stats.calls += 1;
+        stats.inFlight += 1;
+        stats.peak = Math.max(stats.peak, stats.inFlight);
+        return then((v) => { stats.inFlight -= 1; return ok ? ok(v) : v; }, (e) => { stats.inFlight -= 1; if (bad) return bad(e); throw e; });
+      };
+      return query;
+    };
+    return aggregate;
+  };
+  return { stats, stop: () => { Client.aggregate = original; } };
+}
+
+test('an alert owner who lost access no longer sees the last figure, and the alert is switched off once', async () => {
+  const made = await alertFor('Carol', { name: 'Carol money', config: MONEY, recipients: ids('Carol') });
+  await runReportJobs(new Date());
+  assert.equal(typeof (await ReportAlert.findById(made.id).lean()).lastValue, 'number');
+  assert.equal(typeof (await call('Carol', 'GET', `/reports/alerts/${made.id}`)).lastValue, 'number');
+  await User.updateOne({ _id: accounts.Carol.id }, { role: 'user' }); // her token still says manager
+  try {
+    const one = await call('Carol', 'GET', `/reports/alerts/${made.id}`);
+    assert.deepEqual([one.lastValue, one.unavailable], [null, 'money']);
+    const listed = (await call('Carol', 'GET', '/reports/alerts')).find((a) => a.id === made.id);
+    assert.deepEqual([listed.lastValue, listed.unavailable], [null, 'money']);
+    const later = new Date(Date.now() + 2 * DAY);
+    await runReportJobs(later);
+    await runReportJobs(new Date(later.getTime() + 2 * DAY));
+    assert.equal((await ReportAlert.findById(made.id).lean()).active, false);
+    const off = (await notes('Carol', 'report_alert')).filter((n) => n.title === 'Alert “Carol money” was switched off');
+    assert.equal(off.length, 1);
+  } finally {
+    await User.updateOne({ _id: accounts.Carol.id }, { role: 'manager' });
+  }
+});
+
+test('an edit made during a live run stands: the run does not overwrite it, and releases only its own claim', async () => {
+  const report = await saveReport('Alice', CLIENTS);
+  const other = await saveReport('Alice', CLIENTS, { name: 'Other report' });
+  const made = await schedule('Alice', { savedReportId: report.id, recipients: ids('Alice') });
+  await due(made.id);
+  const gate = slowFirstSnapshot(500);
+  let patched;
+  try {
+    const run = runReportJobs(new Date());
+    await until(() => gate.started);
+    patched = await call('Alice', 'PATCH', `/reports/schedules/${made.id}`, { hour: 17, savedReportId: other.id });
+    await run;
+  } finally {
+    gate.restore();
+  }
+  const after = await ReportSchedule.findById(made.id).lean();
+  assert.equal(+after.nextRunAt, +new Date(patched.nextRunAt)); // not the old time
+  assert.equal(new Date(after.nextRunAt).getUTCHours(), 17);
+  assert.equal(String(after.savedReportId), other.id);
+  assert.equal(after.active, true);
+  assert.equal(after.claimToken, null);
+  assert.equal(after.claimedAt, null);
+
+  // The same for an alert: an edit during its check is kept, and the old reading isn't written over it.
+  const alert = await alertFor('Alice', { name: 'Slow one', config: { dataset: 'test-slow', measure: 'count', range: { preset: 'last7' } }, threshold: 1 });
+  slow.ms = 500;
+  try {
+    const run = runReportJobs(new Date());
+    await until(async () => (await ReportAlert.findById(alert.id).lean()).claimToken);
+    await call('Alice', 'PATCH', `/reports/alerts/${alert.id}`, { threshold: 99 });
+    await run;
+  } finally {
+    slow.ms = 0;
+  }
+  const row = await ReportAlert.findById(alert.id).lean();
+  assert.equal(row.threshold, 99);
+  assert.equal(row.lastCheckedAt, null);
+  assert.equal(row.lastValue, null);
+  assert.equal(row.claimToken, null);
+});
+
+for (const by of ['a tick', 'run-now']) {
+  test(`a stale claim taken over during a live run (by ${by}) still gives one snapshot and one notice per recipient`, async () => {
+    const report = await saveReport('Alice', CLIENTS, { name: `Takeover by ${by}` });
+    const made = await schedule('Alice', { savedReportId: report.id, recipients: ids('Alice', 'Carol', 'Dan') });
+    await due(made.id);
+    const gate = slowFirstSnapshot(700);
+    const now = new Date();
+    try {
+      const first = runReportJobs(now);
+      await until(() => gate.started); // the first run is part-way through its first recipient
+      await ReportSchedule.updateOne({ _id: made.id }, { $set: { claimedAt: new Date(Date.now() - 11 * 60_000) } }); // the first run looks dead
+      if (by === 'a tick') await runReportJobs(now);
+      else await call('Alice', 'POST', `/reports/schedules/${made.id}/run-now`, {});
+      await first; // it notices it lost the claim and stops
+    } finally {
+      gate.restore();
+    }
+    const snaps = await snapshotsOf(made.id);
+    assert.deepEqual(snaps.map((s) => String(s.recipientId)).sort(), ids('Alice', 'Carol', 'Dan').sort());
+    for (const who of ['Alice', 'Carol', 'Dan']) {
+      assert.equal((await notes(who, 'report_scheduled')).filter((n) => n.title === `“Takeover by ${by}” is ready`).length, 1, who);
+    }
+    const after = await ReportSchedule.findById(made.id).lean();
+    assert.equal(after.claimedAt, null);
+    assert.equal(after.claimToken, null);
+    if (by === 'a tick') assert.ok(after.nextRunAt > now);
+  });
+}
+
+test('an alert notice is keyed on the slot being checked, so a second runner cannot repeat it', async () => {
+  const made = await alertFor('Alice', { name: 'Slot dedupe', config: MINE, threshold: 0, recipients: ids('Alice') });
+  const slot = (await ReportAlert.findById(made.id).lean()).nextRunAt;
+  const count = async () => (await notes('Alice', 'report_alert')).filter((n) => n.title.startsWith('“Slot dedupe”')).length;
+  await runReportJobs(new Date());
+  assert.equal(await count(), 1);
+  await ReportAlert.updateOne({ _id: made.id }, { $set: { nextRunAt: slot, lastTriggeredAt: null } }); // as if a second runner took the same slot
+  await runReportJobs(new Date(Date.now() + 5 * 60_000));
+  assert.equal(await count(), 1);
+});
+
+test('nothing is saved that can never be measured; a goal that fails to measure is still saved, audited and returned', async () => {
+  const count = () => ReportGoal.countDocuments({ tenantId: workspace._id });
+  const before = await count();
+  const bad = { dataset: 'clients', measure: 'count', filters: { owner: 'abc' } };
+  await call('Alice', 'POST', '/reports/goals', { name: 'Bad filter', config: bad, target: 5, period: 'month' }, 422);
+  await call('Alice', 'POST', '/reports/saved', { name: 'Bad filter', config: bad }, 422);
+  await alertFor('Alice', { config: bad }, 422);
+  assert.equal(await count(), before);
+  boom.on = true;
+  try {
+    const made = await call('Alice', 'POST', '/reports/goals', { name: 'Boom', config: { dataset: 'test-boom', measure: 'count' }, target: 5, period: 'month', visibility: 'tenant' }, 201);
+    assert.equal(made.goal.name, 'Boom');
+    assert.equal(made.current, null);
+    assert.equal(made.error, 'Couldn’t measure this goal.'); // not the internal message
+    assert.equal(await count(), before + 1);
+    await until(() => AuditLog.exists({ tenantId: workspace._id, action: 'goal.created', 'target.label': 'Boom' }));
+    const again = await call('Alice', 'GET', `/reports/goals/${made.goal.id}`);
+    assert.deepEqual([again.current, again.error], [null, 'Couldn’t measure this goal.']);
+    const listed = (await call('Alice', 'GET', '/reports/goals')).find((g) => g.goal.id === made.goal.id);
+    assert.equal(listed.current, null);
+    assert.equal(JSON.stringify(listed).includes('kaboom'), false);
+  } finally {
+    boom.on = false;
+    await ReportGoal.deleteMany({ name: 'Boom' });
+  }
+});
+
+test('the goals list asks for the current figure only, a few at a time, with one aggregate per goal', async () => {
+  const goal = (i) => ({ tenantId: workspace._id, ownerId: accounts.Alice.id, name: `Many ${i}`, config: { dataset: 'clients', measure: 'count', filters: {} }, target: 10, period: 'month', timeZone: 'UTC', visibility: 'tenant' });
+  await ReportGoal.insertMany(Array.from({ length: 12 }, (_, i) => goal(i)));
+  const tracker = trackAggregates();
+  let list;
+  try {
+    list = await call('Alice', 'GET', '/reports/goals');
+  } finally {
+    tracker.stop();
+  }
+  assert.ok(list.length >= 12);
+  assert.ok(list.every((g) => g.history === undefined && g.current));
+  assert.equal(tracker.stats.calls, list.length); // no second totals query, no history
+  assert.ok(tracker.stats.peak <= 4, `peak ${tracker.stats.peak}`);
+  const one = list.find((g) => g.goal.name === 'Many 0');
+  const tracked = trackAggregates();
+  let full;
+  try {
+    full = await call('Alice', 'GET', `/reports/goals/${one.goal.id}`);
+  } finally {
+    tracked.stop();
+  }
+  assert.equal(full.history.length, 6);
+  assert.equal(tracked.stats.calls, 6);
+  assert.ok(tracked.stats.peak <= 4);
+  await ReportGoal.deleteMany({ name: /^Many / });
+});
+
+test('a failing alert tells its owner when it starts failing, not at every check', async () => {
+  const made = await alertFor('Alice', { name: 'Broken twice', config: MINE, recipients: ids('Alice') });
+  await ReportAlert.updateOne({ _id: made.id }, { $set: { 'config.measure': 'nope' } });
+  const first = new Date();
+  await runReportJobs(first);
+  await runReportJobs(new Date(first.getTime() + 2 * DAY));
+  await runReportJobs(new Date(first.getTime() + 4 * DAY));
+  const row = await ReportAlert.findById(made.id).lean();
+  assert.equal(row.active, true);
+  assert.ok(row.lastError);
+  assert.equal((await notes('Alice', 'report_alert')).filter((n) => n.title === 'Couldn’t check “Broken twice”').length, 1);
+});
+
+test('deactivated and busy workspaces cannot keep a live one from running', async () => {
+  const dead = await Tenant.create({ name: 'Dead', slug: 'dead-jobs-test', isActive: false });
+  const busy = await Tenant.create({ name: 'Busy', slug: 'busy-jobs-test' });
+  const id = () => new mongoose.Types.ObjectId();
+  const long = (tenantId, i) => ({ tenantId, ownerId: id(), recipients: [id()], active: true, nextRunAt: new Date(Date.now() - 20 * DAY + i) });
+  const range = (n) => Array.from({ length: n }, (_, i) => i);
+  await ReportSchedule.insertMany([
+    ...range(120).map((i) => ({ ...long(dead._id, i), savedReportId: id(), frequency: 'daily', hour: 8, timeZone: 'UTC' })),
+    ...range(120).map((i) => ({ ...long(busy._id, i), savedReportId: id(), frequency: 'daily', hour: 8, timeZone: 'UTC' })),
+  ]);
+  await ReportAlert.insertMany(range(120).map((i) => ({ ...long(dead._id, i), name: 'Dead alert', config: { dataset: 'clients', measure: 'count' }, condition: 'above', threshold: 1 })));
+  try {
+    const report = await saveReport('Alice', CLIENTS, { name: 'Live tenant' });
+    const made = await schedule('Alice', { savedReportId: report.id, recipients: ids('Alice') });
+    await due(made.id, new Date(Date.now() - HOUR)); // newer than every stuck item
+    await runReportJobs(new Date());
+    assert.equal((await snapshotsOf(made.id)).length, 1);
+    const handled = await ReportSchedule.countDocuments({ tenantId: busy._id, active: false });
+    assert.ok(handled > 0 && handled <= 5, `${handled} of the busy workspace handled in one tick`);
+    assert.equal(await ReportSchedule.countDocuments({ tenantId: dead._id, active: true, claimedAt: null }), 120); // untouched, so they resume if it is reactivated
+    assert.equal(await ReportAlert.countDocuments({ tenantId: dead._id, active: true, lastCheckedAt: null }), 120);
+  } finally {
+    await Promise.all([ReportSchedule, ReportAlert].map((model) => model.deleteMany({ tenantId: { $in: [dead._id, busy._id] } })));
+  }
+});
+
+test('a snapshot saved by a run that died before telling the recipient still gets its notice', async () => {
+  const report = await saveReport('Alice', CLIENTS, { name: 'Pre-saved' });
+  const made = await schedule('Alice', { savedReportId: report.id, recipients: ids('Alice') });
+  const slot = new Date(Date.now() - DAY);
+  await due(made.id, slot);
+  const saved = await ReportSnapshot.create({ tenantId: workspace._id, scheduleId: made.id, recipientId: accounts.Alice.id, runKey: `s${+slot}`, title: 'Pre-saved', data: { kind: 'report', config: CLIENTS, result: { rows: [], totals: { value: 0 } } } });
+  await runReportJobs(new Date());
+  assert.equal((await snapshotsOf(made.id)).length, 1);
+  const mail = (await notes('Alice', 'report_scheduled')).filter((n) => n.title === '“Pre-saved” is ready');
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0].link, `/reports/snapshots/${saved._id}`);
+});
+
+test('one widget that fails is only that widget; a dashboard without a range stores none', async () => {
+  boom.on = true;
+  try {
+    const board = await call('Alice', 'POST', '/reports/dashboards', {
+      name: 'Half broken', visibility: 'tenant',
+      widgets: [{ id: 'bad', x: 0, y: 0, w: 4, h: 3, config: { dataset: 'test-boom', measure: 'count', range: { preset: 'last90' } } }, { id: 'ok', x: 4, y: 0, w: 4, h: 3, config: CLIENTS }],
+    }, 201);
+    const made = await schedule('Alice', { dashboardId: board.id, recipients: ids('Alice') });
+    await due(made.id);
+    await runReportJobs(new Date());
+    const [snap] = await snapshotsOf(made.id);
+    assert.equal(snap.range, null);
+    assert.deepEqual(snap.data.widgets.find((w) => w.id === 'bad'), { id: 'bad', x: 0, y: 0, w: 4, h: 3, unavailable: true, reason: 'error' });
+    assert.ok(snap.data.widgets.find((w) => w.id === 'ok').result);
+
+    // Every widget failing is a failed run for that recipient, not "no access".
+    const alone = await call('Alice', 'POST', '/reports/dashboards', { name: 'All broken', widgets: [{ id: 'bad', x: 0, y: 0, w: 4, h: 3, config: { dataset: 'test-boom', measure: 'count', range: { preset: 'last90' } } }] }, 201);
+    const second = await schedule('Alice', { dashboardId: alone.id, recipients: ids('Alice') });
+    await due(second.id);
+    await runReportJobs(new Date());
+    assert.equal((await snapshotsOf(second.id)).length, 0);
+    const row = await ReportSchedule.findById(second.id).lean();
+    assert.ok(row.lastError);
+    assert.equal(row.active, true);
+    assert.ok((await notes('Alice', 'report_scheduled')).some((n) => n.title === 'Couldn’t send “All broken” to everyone'));
+  } finally {
+    boom.on = false;
+  }
+});
+
+test('a stored snapshot whose dataset no longer exists is unavailable, not an error', async () => {
+  const snap = await ReportSnapshot.create({ tenantId: workspace._id, recipientId: accounts.Dan.id, title: 'Old', data: { kind: 'report', name: 'Old', config: { dataset: 'vanished', measure: 'count' }, result: { rows: [], totals: { value: 7 } } } });
+  const out = await call('Dan', 'GET', `/reports/snapshots/${snap._id}`);
+  assert.deepEqual([out.unavailable, out.reason, out.data], [true, 'access', null]);
+});
+
+test('run-now that pauses the schedule says so', async () => {
+  await ReportSchedule.deleteMany({ tenantId: workspace._id }); // earlier tests filled the workspace's 20
+  const report = await saveReport('Alice', CLIENTS);
+  const made = await schedule('Alice', { savedReportId: report.id, recipients: ids('Alice') });
+  await call('Alice', 'DELETE', `/reports/saved/${report.id}`);
+  const out = await call('Alice', 'POST', `/reports/schedules/${made.id}/run-now`, {});
+  assert.equal(out.paused, true);
+  assert.equal((await ReportSchedule.findById(made.id).lean()).active, false);
+  await until(() => AuditLog.exists({ tenantId: workspace._id, action: 'schedule.run', summary: /paused the schedule/ }));
+});
+
+test('editing an alert’s query clears its old reading; a shorter interval brings the next check forward', async () => {
+  const made = await alertFor('Alice', { name: 'Edited', config: MINE, threshold: 0, recipients: ids('Alice') });
+  await runReportJobs(new Date());
+  let row = await ReportAlert.findById(made.id).lean();
+  assert.equal(typeof row.lastValue, 'number');
+  assert.ok(row.lastTriggeredAt);
+  assert.ok(new Date(row.nextRunAt) > new Date(Date.now() + 12 * HOUR)); // daily
+  const shorter = await call('Alice', 'PATCH', `/reports/alerts/${made.id}`, { checkEvery: 'hour' });
+  assert.ok(new Date(shorter.nextRunAt) <= new Date(Date.now() + HOUR + 5000));
+  await ReportAlert.updateOne({ _id: made.id }, { $set: { lastError: 'old trouble' } });
+  const edited = await call('Alice', 'PATCH', `/reports/alerts/${made.id}`, { config: { ...MINE, range: { preset: 'last30' } } });
+  assert.deepEqual([edited.lastValue, edited.lastTriggeredAt, edited.lastError], [null, null, null]);
+  row = await ReportAlert.findById(made.id).lean();
+  assert.equal(row.rev, 2);
 });
 
 test('the due scans have their indexes', async () => {
