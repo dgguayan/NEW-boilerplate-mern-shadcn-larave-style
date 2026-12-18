@@ -188,3 +188,22 @@
   .mps-list { margin: 0; padding-left: 14pt; }
   .mps-list li { break-inside: avoid; margin-bottom: 1.5pt; }
 }
+
+/* Invoice print (Clients → Invoices → Print). Paper is always light; only the invoice is printed. */
+.invoice-print-sheet {
+  display: none;
+}
+@media print {
+  body.invoice-printing > :not(.invoice-print-sheet) {
+    display: none !important;
+  }
+  body.invoice-printing .invoice-print-sheet {
+    display: block;
+    color: #111;
+    background: #fff;
+    padding: 0;
+  }
+  .invoice-print-sheet * { color: #111 !important; border-color: #bbb !important; background: transparent !important; }
+  .invoice-print-sheet .text-muted-foreground { color: #555 !important; }
+  .invoice-print-sheet tr { break-inside: avoid; }
+}

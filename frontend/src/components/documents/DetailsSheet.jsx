@@ -19,6 +19,7 @@ import {
   Upload,
   CalendarDays,
   FolderKanban,
+  Briefcase,
   Link2,
   Users,
   X,
@@ -26,6 +27,7 @@ import {
 import { toast } from "sonner"
 
 import * as docsApi from "@/api/documents.api"
+import { listClients } from "@/api/clients.api"
 import { fieldClass, RelativeTime } from "@/components/admin/shared"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
@@ -169,6 +171,7 @@ export function DetailsSheet({ item, open, onOpenChange, actions, onChanged }) {
           <TabsContent value="details" className="p-4">
             <DetailsForm item={current} onSaved={changed} />
             {current.kind === "file" && <UsedIn item={current} onChanged={changed} />}
+            {current.kind === "file" && <ClientLinks item={current} onChanged={changed} />}
           </TabsContent>
           <TabsContent value="sharing" className="p-4">
             <SharingPanel item={current} onChanged={() => changed(null)} />
@@ -570,6 +573,89 @@ function UsedIn({ item, onChanged }) {
           ))}
           {data.hidden > 0 && <li className="text-xs text-muted-foreground">Also attached to {plural(data.hidden, "project")} you can’t see.</li>}
         </ul>
+      )}
+    </section>
+  )
+}
+
+/** Clients this document is attached to. Attaching and removing need edit rights on the document. */
+function ClientLinks({ item, onChanged }) {
+  const [clients, setClients] = useState(null)
+  const [pick, setPick] = useState("")
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let live = true
+    listClients()
+      .then((res) => live && setClients(res.data.data.items))
+      .catch(() => live && setClients([]))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const ids = item.clientIds || []
+  const names = new Map((clients || []).map((c) => [c._id, c.name]))
+  const available = (clients || []).filter((c) => !ids.includes(c._id))
+
+  const change = async (request, clientId, message) => {
+    setBusy(true)
+    try {
+      const res = await request(item._id, clientId)
+      toast.success(message)
+      setPick("")
+      onChanged(res.data.data.item)
+    } catch (err) {
+      toast.error(err.response?.status === 403 ? "You can’t change this document’s clients because you can’t edit it." : docsApi.errorMessage(err, "Couldn’t change the client."))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-labelledby="client-links-heading" className="mt-5 grid gap-2 border-t pt-4 text-sm">
+      <h3 id="client-links-heading" className="font-medium">
+        Clients
+      </h3>
+      {!clients ? (
+        <Skeleton className="h-10 w-full" />
+      ) : (
+        <>
+          {!ids.length && <p className="text-muted-foreground">Not attached to any client.</p>}
+          <ul className="grid gap-1.5">
+            {ids.map((id) => (
+              <li key={id} className="flex items-center gap-2">
+                <Briefcase className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <Link to={`/clients/${id}?tab=files`} className="min-w-0 flex-1 truncate underline-offset-4 hover:underline">
+                  {names.get(id) || "A client you can’t see"}
+                </Link>
+                {item.canEdit && (
+                  <Button size="icon-sm" variant="ghost" aria-label={`Remove from ${names.get(id) || "the client"}`} disabled={busy} onClick={() => change(docsApi.unlinkClient, id, "Removed from the client")}>
+                    <X />
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {item.canEdit && available.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="doc-client-pick" className="sr-only">
+                Client to attach to
+              </label>
+              <select id="doc-client-pick" className={cn(fieldClass, "min-w-0 flex-1")} value={pick} onChange={(e) => setPick(e.target.value)} disabled={busy}>
+                <option value="">Choose a client…</option>
+                {available.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <Button size="sm" variant="outline" disabled={!pick || busy} onClick={() => change(docsApi.linkClient, pick, "Attached to the client")}>
+                {busy && <LoaderCircle className="animate-spin" data-icon="inline-start" />}
+                Attach
+              </Button>
+            </div>
+          )}
+        </>
       )}
     </section>
   )

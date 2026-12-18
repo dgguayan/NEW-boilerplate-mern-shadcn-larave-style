@@ -17,6 +17,7 @@ import mapRoutes from './routes/map.routes.js';
 import documentRoutes from './routes/documents.routes.js';
 import sharedFileRoutes from './routes/shared-files.routes.js';
 import messagingRoutes from './routes/messages.routes.js';
+import clientRoutes from './routes/clients.routes.js';
 import errorMiddleware from './middlewares/error.middleware.js';
 
 const app = express();
@@ -47,6 +48,8 @@ app.use('/api/documents', express.json({ limit: '600kb' }));
 app.use('/api/messaging', express.json({ limit: '64kb' }));
 // Team policy changes can include several custom roles and permission overrides.
 app.use('/api/teams', express.json({ limit: '48kb' }));
+// A CSV import sends up to 1,000 client rows in one request.
+app.use('/api/clients/import', express.json({ limit: '1mb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
@@ -71,6 +74,7 @@ app.use('/api/map', mapRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/share', sharedFileRoutes);
 app.use('/api/messaging', messagingRoutes);
+app.use('/api/clients', clientRoutes);
 
 // ── 404 ───────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ success: false, message: 'Route not found' }));

@@ -166,6 +166,16 @@ export const unlinkProject = handle(async (req, res) => {
   return apiResponse.success(res, { item }, `Removed from ${project.title}`);
 });
 
+export const linkClient = handle(async (req, res) => {
+  const { item, client } = await sharing.linkClient({ user: req.user, id: req.params.id, clientId: req.params.clientId });
+  return apiResponse.success(res, { item }, `Attached to ${client.name}`);
+});
+
+export const unlinkClient = handle(async (req, res) => {
+  const { item, client } = await sharing.unlinkClient({ user: req.user, id: req.params.id, clientId: req.params.clientId });
+  return apiResponse.success(res, { item }, `Removed from ${client.name}`);
+});
+
 export const forProject = handle(async (req, res) => apiResponse.success(res, await sharing.listForProject({ user: req.user, projectId: req.params.projectId })));
 export const usedIn = handle(async (req, res) => apiResponse.success(res, await sharing.usedIn({ user: req.user, id: req.params.id })));
 

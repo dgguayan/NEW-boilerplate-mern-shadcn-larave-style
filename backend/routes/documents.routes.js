@@ -13,7 +13,7 @@ router.param('id', (req, res, next, value) => {
   if (!mongoose.isValidObjectId(value)) return res.status(404).json({ success: false, message: 'Document not found' });
   next();
 });
-for (const param of ['linkId', 'projectId']) {
+for (const param of ['linkId', 'projectId', 'clientId']) {
   router.param(param, (req, res, next, value) => {
     if (!mongoose.isValidObjectId(value)) return res.status(404).json({ success: false, message: 'Not found' });
     next();
@@ -66,6 +66,8 @@ router.post('/:id/links', validate(linkSchema), controller.createLink);
 router.delete('/:id/links/:linkId', controller.revokeLink);
 router.put('/:id/projects/:projectId', controller.linkProject);
 router.delete('/:id/projects/:projectId', controller.unlinkProject);
+router.put('/:id/clients/:clientId', controller.linkClient);
+router.delete('/:id/clients/:clientId', controller.unlinkClient);
 router.get('/:id/used-in', controller.usedIn);
 
 export default router;

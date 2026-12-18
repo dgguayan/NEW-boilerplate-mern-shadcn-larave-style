@@ -70,6 +70,7 @@ const docItemSchema = new mongoose.Schema(
     hasThumbnail: { type: Boolean, default: false },
     derivedVersion: { type: Number }, // the version the page count, preview and search text were read from
 
+    clientIds: { type: [ObjectId], ref: 'Client', default: [] },
     demo: { type: Boolean, default: false }, // sample content from the seed script
     updatedBy: { type: ObjectId, ref: 'User' },
 
@@ -88,6 +89,7 @@ docItemSchema.index({ tenantId: 1, deleted: 1, deletedAt: 1 });
 docItemSchema.index({ 'versions.fileId': 1 });
 docItemSchema.index({ tenantId: 1, 'access.userId': 1 });
 docItemSchema.index({ tenantId: 1, projectIds: 1 });
+docItemSchema.index({ tenantId: 1, clientIds: 1 });
 docItemSchema.index(
   { name: 'text', description: 'text', tags: 'text', contentText: 'text' },
   { weights: { name: 10, tags: 5, description: 3, contentText: 1 }, name: 'doc_text', default_language: 'none' }

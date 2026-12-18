@@ -4,6 +4,7 @@ import { Archive, CircleCheck, CircleSlash, FolderPlus, LoaderCircle, Trash2 } f
 import { toast } from 'sonner';
 import { getProject, getProjects, createProject, updateProject, deleteProject } from '../api/project.api.js';
 import { errorMessage } from '@/api/admin.api';
+import { listClients } from '@/api/clients.api';
 import { useAuth } from '../hooks/useAuth.js';
 import { PageHeader, fieldClass } from '@/components/admin/shared';
 import { Button } from '@/components/ui/button';
@@ -69,6 +70,7 @@ function emptyForm(initial = {}) {
     status: initial.status || 'active',
     code: initial.code || '',
     client: initial.client || '',
+    clientId: initial.clientId ? String(initial.clientId) : '',
     category: initial.category || '',
     priority: initial.priority || 'medium',
     budget: initial.budget ?? '',
@@ -84,12 +86,24 @@ function ProjectDialog({ open, project, onClose, onSaved }) {
   const [values, setValues] = useState(emptyForm());
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [clients, setClients] = useState(null); // null while loading; [] when the list can't be read
 
   useEffect(() => {
     if (!open) return;
     setErrors({});
     setValues(emptyForm(project || {}));
   }, [open, project]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    listClients()
+      .then((res) => live && setClients(res.data.data.items))
+      .catch(() => live && setClients([]));
+    return () => {
+      live = false;
+    };
+  }, [open]);
 
   const set = (event) => setValues((v) => ({ ...v, [event.target.name]: event.target.value }));
   const invalid = (key) => (errors[key] ? { 'aria-invalid': true, 'aria-describedby': `project-${key}-error` } : {});
@@ -106,6 +120,7 @@ function ProjectDialog({ open, project, onClose, onSaved }) {
 
     const payload = {
       ...values,
+      clientId: values.clientId || null,
       title: values.title.trim(),
       category: values.category || null,
       budget: values.budget === '' ? 0 : Number(values.budget),
@@ -145,9 +160,22 @@ function ProjectDialog({ open, project, onClose, onSaved }) {
           <Field id="project-code" label="Code">
             <input id="project-code" name="code" className={fieldClass} placeholder="PRJ-2026-0001" value={values.code} onChange={set} />
           </Field>
-          <Field id="project-client" label="Client">
-            <input id="project-client" name="client" className={fieldClass} value={values.client} onChange={set} />
+          <Field id="project-clientId" label="Client">
+            <select id="project-clientId" name="clientId" className={fieldClass} value={values.clientId} onChange={set}>
+              <option value="">{clients ? 'No linked client' : 'Loading clients…'}</option>
+              {values.clientId && !(clients || []).some((c) => c._id === values.clientId) && <option value={values.clientId}>{values.client || 'Linked client'}</option>}
+              {(clients || []).map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
           </Field>
+          {!values.clientId && (
+            <Field id="project-client" label="Client name" className="sm:col-span-2">
+              <input id="project-client" name="client" className={fieldClass} value={values.client} maxLength={120} placeholder="For a client that isn’t in Clients" onChange={set} />
+            </Field>
+          )}
           <Field id="project-category" label="Category">
             <select id="project-category" name="category" className={fieldClass} value={values.category} onChange={set}>
               <option value="">None</option>

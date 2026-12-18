@@ -127,6 +127,7 @@ function toItem(item, ctx, names) {
     // Shared with this person by name (the item or a folder above it), as opposed to workspace-wide.
     sharedWithMe: !mine && (Boolean(roleOf(item, ctx.me)) || teamCanView(item, ctx) || above(item).some((id) => ctx.shared.has(id))),
     projectIds: (item.projectIds || []).map(String),
+    clientIds: (item.clientIds || []).map(String),
     access: level,
     accessFrom: from,
     tags: item.tags || [],

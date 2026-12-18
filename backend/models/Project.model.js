@@ -11,6 +11,7 @@ const projectSchema = new mongoose.Schema(
     },
     code: { type: String, trim: true, maxlength: 40 },
     client: { type: String, trim: true, maxlength: 120 },
+    clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', default: null },
     category: {
       type: String,
       enum: ['development', 'design', 'marketing', 'infrastructure', 'research'],
@@ -50,5 +51,6 @@ const projectSchema = new mongoose.Schema(
 
 // Compound index for all tenant-scoped queries
 projectSchema.index({ tenantId: 1, deleted: 1, createdAt: -1 });
+projectSchema.index({ tenantId: 1, clientId: 1 });
 
 export default mongoose.model('Project', projectSchema);

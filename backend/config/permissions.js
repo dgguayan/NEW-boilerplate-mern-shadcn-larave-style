@@ -101,6 +101,16 @@ export const PERMISSIONS = [
     ],
   },
   {
+    module: 'Clients',
+    actions: [
+      { key: 'clients.view', label: 'Browse clients and open their profiles', access: all, note: 'Deal values, invoices, payments, lifetime value and outstanding amounts are hidden from the User role.' },
+      { key: 'clients.create', label: 'Add clients', access: { ...all, user: 'none' } },
+      { key: 'clients.edit', label: 'Edit, trash and restore clients, deals and invoices', access: { superadmin: 'all', admin: 'all', manager: 'own', user: 'own' }, note: '“Own” means clients they are the owner of. Clients are deleted for good after 30 days in the trash.' },
+      { key: 'clients.financials', label: 'See deals, invoices, payments and lifetime value', access: { ...all, user: 'none' } },
+      { key: 'clients.admin', label: 'Manage custom fields, merge clients and delete them for good', access: adminsOnly },
+    ],
+  },
+  {
     module: 'Administration',
     actions: [
       { key: 'users.manage', label: 'Manage users and assign roles', access: adminsOnly, note: 'Administrators can assign roles up to their own; only super admins can manage super admins.' },
