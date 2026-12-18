@@ -5,13 +5,10 @@ import { register } from '../catalog.js';
 import { drillPath } from '../drill.js';
 import { aggregate, changeOf, timeLabel } from '../engine.js';
 import { buckets, INTERVALS } from '../range.js';
-import { idFilter, joinLiveClient, oid, rangeDays } from './clients.js';
+import { fail, idFilter, joinLiveClient, labels, oid, rangeDays, round } from './shared.js';
 
 const DAY = 86_400_000;
 const EPSILON = Number.EPSILON;
-const fail = (message, status = 422) => Object.assign(new Error(message), { status });
-const round = (n, places = 2) => Math.round(n * 10 ** places) / 10 ** places;
-const labels = (list) => Object.fromEntries(list.map((v) => [v, v.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase())]));
 
 // ---- Invoice totals inside MongoDB ----
 // `invoiceTotals` (services/clients/money.js) rounds every line to cents; Math.round(x * 100) / 100 is

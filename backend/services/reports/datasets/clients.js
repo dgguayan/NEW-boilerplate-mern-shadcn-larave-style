@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import { DateTime } from 'luxon';
 import { Client, ClientStatusChange, CLIENT_SOURCES, CLIENT_STATUSES, CLIENT_TIERS, SENTIMENTS } from '../../../models/Client.model.js';
 import User from '../../../models/User.model.js';
@@ -7,41 +6,10 @@ import { seesMoney } from '../../clients/access.js';
 import { register } from '../catalog.js';
 import { drillPath } from '../drill.js';
 import { aggregate, MAX_TIME_MS, timeLabel, TIMEOUT_MESSAGE } from '../engine.js';
-import { buckets, INTERVALS, resolveRange } from '../range.js';
+import { buckets, INTERVALS } from '../range.js';
+import { fail, idFilter, joinLiveClient, labels, oid, rangeDays, round } from './shared.js';
 
 const DAY = 86_400_000;
-const fail = (message, status = 422) => Object.assign(new Error(message), { status });
-export const oid = (value) => new mongoose.Types.ObjectId(String(value));
-const round = (n, places = 2) => Math.round(n * 10 ** places) / 10 ** places;
-
-/** A filter value that must be an id; empty means no filter. */
-export function idFilter(filters, key) {
-  const value = filters[key];
-  if (value == null || value === '') return null;
-  if (!mongoose.isValidObjectId(value)) throw fail(`The “${key}” filter isn’t valid.`);
-  return oid(value);
-}
-
-/**
- * Join each row's `clientId` to a live client (same visibility as the Clients directory) as `_client`.
- * Rows whose client is trashed, merged away or missing drop out.
- */
-export const joinLiveClient = (user) => [
-  // A plain localField/foreignField join uses the _id index; the visibility rules are applied after it.
-  { $lookup: { from: Client.collection.name, localField: 'clientId', foreignField: '_id', as: '_client' } },
-  { $unwind: '$_client' },
-  { $match: { ...Object.fromEntries(Object.entries(clientScope(user)).map(([k, v]) => [`_client.${k}`, v])), '_client.tenantId': oid(user.tenantId) } },
-  { $addFields: { _client: { name: '$_client.name', ownerId: '$_client.ownerId', teamId: '$_client.teamId', tier: '$_client.tier', source: '$_client.source', status: '$_client.status' } } },
-];
-
-/** `/clients/pipeline`-style date params for a drill: the report's range as inclusive ISO days. */
-export function rangeDays(query = {}) {
-  const zone = query.zone || 'UTC';
-  const { start, end } = resolveRange({ ...(query.range || {}) }, zone);
-  return [DateTime.fromJSDate(start, { zone }).toISODate(), DateTime.fromJSDate(end, { zone }).minus({ days: 1 }).toISODate()];
-}
-
-const labels = (list) => Object.fromEntries(list.map((v) => [v, v.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase())]));
 
 register({
   key: 'clients',
