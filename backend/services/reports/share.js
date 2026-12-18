@@ -8,6 +8,7 @@ import { isAdmin } from '../clients/access.js';
 import { assertAccess } from './engine.js';
 import { checkTarget, computeFor, loadTarget } from './jobs.js';
 import { canSeeShared, names } from './library.js';
+import { knownView, listsOf, metaOf } from './views.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const same = (a, b) => a != null && b != null && String(a) === String(b);
@@ -23,7 +24,7 @@ const noTick = async () => {};
 // ---------------------------------------------------------------- what the public may see
 
 // Text is kept only under these keys: labels the chart draws. Anything else that is a string is dropped.
-const TEXT = new Set(['label', 'name', 'title', 'band', 'key', 'stage', 'bucket', 'status', 'month', 'week', 'date', 'reason', 'currency', 'currencies', 'chart', 'measure', 'format', 'interval', 'dims']);
+const TEXT = new Set(['label', 'name', 'ownerName', 'availability', 'title', 'band', 'key', 'stage', 'bucket', 'status', 'month', 'week', 'date', 'reason', 'currency', 'currencies', 'chart', 'measure', 'format', 'interval', 'dims']);
 const DENIED_KEY = /^(?:drill|config|filters|token|_?id|ids)$|^(?:email|tenant|report|widget)|[a-z0-9]Ids?$/; // case-sensitive on purpose: `userId` goes, `paid` stays
 // A record id, or an email address. `logo@2x.png` and `a@3x.jpg` are file names, not emails.
 const INTERNAL_TEXT = /\b[a-f0-9]{24}\b|[^\s@]+@(?!\d+x\b)(?:[a-z0-9-]+\.)+(?!(?:png|jpe?g|gif|svg|webp|ico|bmp|tiff?|avif)\b)[a-z]{2,}\b/i;
@@ -35,10 +36,16 @@ const OPAQUE = /^~\d+$/;
 /** A label the page may draw: itself, or "Hidden" when it looks like an id or an email. */
 const label = (text) => (typeof text === 'string' ? (INTERNAL_TEXT.test(text) ? HIDDEN : text.slice(0, 200)) : null);
 
+// A day a list shows (the last contact with a client), kept as an ISO string; no other date leaves.
+const DAY_KEYS = new Set(['lastContactAt']);
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z)?$/;
+
 function clean(value, key, depth = 0, seen = {}) {
   if (depth > DEPTH) return undefined;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'boolean' || value === null) return value;
+  if (value instanceof Date && DAY_KEYS.has(key)) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  if (typeof value === 'string' && DAY_KEYS.has(key)) return ISO_DAY.test(value) ? value : undefined;
   if (typeof value === 'string') return TEXT.has(key) && !INTERNAL_TEXT.test(value) ? value.slice(0, 200) : undefined;
   if (Array.isArray(value)) return value.map((v) => clean(v, key, depth + 1, seen)).filter((v) => v !== undefined);
   if (!value || typeof value !== 'object' || value instanceof Date || value._bsontype) return undefined;
@@ -76,13 +83,16 @@ function cleanKey(dim, entry, seen) {
 // Dropped: drill (internal links), ids, config, anything else a report happens to carry.
 const PICK = ['rows', 'totals', 'previousTotals', 'truncated', 'rowsTruncated'];
 const META = ['measure', 'format', 'dims', 'interval', 'currency', 'currencies'];
-function cleanResult(result) {
+// A special report's result carries more than its rows (top clients, clients at risk, the calendar's weekdays...). A list is
+// let through only when the report's own view draws it, and then as labels and numbers like rows.
+function cleanResult(result, view) {
   if (!result || typeof result !== 'object') return null;
   const out = {};
   const seen = {};
   for (const key of PICK) if (result[key] !== undefined) out[key] = clean(result[key], key, 0, seen);
+  for (const key of listsOf(view)) if (Array.isArray(result[key])) out[key] = clean(result[key], key, 0, seen);
   const meta = {};
-  for (const key of META) if (result.meta?.[key] !== undefined) meta[key] = clean(result.meta[key], key);
+  for (const key of [...META, ...metaOf(view)]) if (result.meta?.[key] !== undefined) meta[key] = clean(result.meta[key], key);
   out.meta = meta;
   return out;
 }
@@ -99,12 +109,15 @@ function cleanRange(range) {
  */
 export function publicData(data) {
   if (data?.kind === 'dashboard') {
-    const widgets = (data.widgets || []).filter((w) => w?.result).map((w) => ({
-      x: w.x, y: w.y, w: w.w, h: w.h, chart: clean(w.chart, 'chart') ?? null, title: w.title == null ? null : label(w.title), result: cleanResult(w.result),
-    }));
+    const widgets = (data.widgets || []).filter((w) => w?.result).map((w) => {
+      const view = knownView(w.view);
+      return { x: w.x, y: w.y, w: w.w, h: w.h, chart: clean(w.chart, 'chart') ?? null, title: w.title == null ? null : label(w.title), ...(view && { view }), result: cleanResult(w.result, view) };
+    });
     return { kind: 'dashboard', widgets };
   }
-  return { kind: 'report', chart: clean(data?.chart, 'chart') ?? null, result: cleanResult(data?.result) };
+  // A view the server doesn't know (a removed one) is dropped, and the report is drawn plain.
+  const view = knownView(data?.view);
+  return { kind: 'report', chart: clean(data?.chart, 'chart') ?? null, ...(view && { view }), result: cleanResult(data?.result, view) };
 }
 
 // ---------------------------------------------------------------- creating, listing, revoking

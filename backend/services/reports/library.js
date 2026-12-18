@@ -5,6 +5,7 @@ import User from '../../models/User.model.js';
 import { isAdmin } from '../clients/access.js';
 import { currentMember } from '../teams/access.js';
 import { assertAccess, runQuery } from './engine.js';
+import { viewFits } from './views.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const notFound = () => fail('Not found', 404);
@@ -58,6 +59,7 @@ export async function resolveSharing(user, visibility, teamId) {
 /** A config the caller may save: the engine's own access gate (403), then the dataset's measures and fields (422). */
 export function checkConfig(user, config) {
   const entry = assertAccess(user, config);
+  if (!viewFits(config)) throw fail('That view doesn’t belong to this report.', 422);
   if (entry.kind === 'special') return;
   if (!entry.measures?.[config.measure]) throw fail('Unknown measure.', 422);
   for (const key of config.groupBy || []) if (!entry.dimensions?.[key]) throw fail(`“${key}” isn’t something this dataset can be grouped by.`, 422);

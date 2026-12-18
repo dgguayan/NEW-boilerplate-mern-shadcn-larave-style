@@ -131,6 +131,7 @@ export function toOverviewParams(params, zone) {
 
 /** "Last 90 days", or "Jan 1, 2026 to Jan 31, 2026" for a custom range. */
 export function rangeLabel(params) {
+  if (params.asOf) return "As of now"
   if (params.range === "custom" && params.from && params.to) return `${params.from} to ${params.to}`
   return (PRESETS.find((p) => p.value === params.range) || PRESETS[3]).label
 }

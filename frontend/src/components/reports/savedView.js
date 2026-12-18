@@ -42,6 +42,8 @@ export function runBodyOf(config, params, explicit) {
 
 /** "Last 7 days, compared with the previous period. The report’s own settings." */
 export function viewSummary(shown, explicit) {
+  // "As of now" has no range or comparison of its own to change; only the filters can differ from the saved ones.
+  if (shown.asOf) return `As of now, whatever the date range. ${explicit.filters.length || explicit.off.length ? "Changed from the report’s own settings." : "The report’s own settings."}`
   const compare = COMPARES.find((c) => c.value === shown.compare)
   const range = rangeLabel(shown)
   return `${range}${compare ? `, compared with ${compare.label.toLowerCase().replace("same period last year", "the same period last year").replace(/^previous period$/, "the previous period")}` : ""}. ${explicit.any ? "Changed from the report’s own settings." : "The report’s own settings."}`

@@ -20,6 +20,7 @@ import { ReportNotFound } from "@/components/reports/OpenReport.jsx"
 import { COMPARES, PRESETS, ReportScope, readReportParams } from "@/components/reports/params.js"
 import { ReportCard } from "@/components/reports/ReportCard.jsx"
 import { SaveReportDialog } from "@/components/reports/SaveReportDialog.jsx"
+import { isAsOfView, viewLossNote } from "@/components/reports/views.jsx"
 
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 const PRESET_OPTIONS = PRESETS.filter((p) => p.value !== "custom")
@@ -143,6 +144,7 @@ function Builder({ id }) {
   }, [preview, range, compare, catalog])
 
   const canEdit = Boolean(saved?.canEdit)
+  const asOf = isAsOfView(draft.view)
   const charts = catalog ? chartOptions(catalog, draft) : []
   const customRange = Boolean(draft.range.from)
 
@@ -243,6 +245,7 @@ function Builder({ id }) {
                 </optgroup>
               ))}
             </Select>
+            {draft.view && <p className="text-xs text-muted-foreground" data-testid="view-note">{viewLossNote(draft.view)}</p>}
           </Step>
           <Step number={2} title="Measure" hint={entry?.kind === "special" ? "This summary has one figure." : undefined}>
             <Select id="builder-measure" label="Measure" value={draft.measure} onChange={(measure) => change({ measure })} disabled={!entry || entry.kind === "special"}>
@@ -266,29 +269,42 @@ function Builder({ id }) {
             ))}
           </Step>
           <Step number={4} title="When">
-            {dateFieldOptions(entry).length > 0 && (
+            {asOf && (
+              <>
+                <p className="text-sm">As of now</p>
+                <p className="text-xs text-muted-foreground">This report counts every project as it stands today, so it has no date range. With a date range it counts only projects created in that range, and the “as of now” drawing is lost.</p>
+                <Button type="button" variant="outline" size="sm" className="justify-self-start" onClick={() => change({ view: "", range: { preset: "last90" }, compare: "" })}>Use a date range instead</Button>
+              </>
+            )}
+            {!asOf && dateFieldOptions(entry).length > 0 && (
               <Select id="builder-date-field" label="Date field" value={draft.dateField} onChange={(dateField) => change({ dateField })} disabled={dateFieldOptions(entry).length < 2}>
                 {dateFieldOptions(entry).map((f) => <option key={f} value={f}>{dateFieldLabel(f)}</option>)}
               </Select>
             )}
+            {!asOf && (
             <Select id="reports-range" label="Date range" value={customRange ? "custom" : draft.range.preset} onChange={setRangeChoice}>
               {PRESET_OPTIONS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
               <option value="custom">Custom range</option>
             </Select>
-            {customRange && (
+            )}
+            {!asOf && customRange && (
               <div className="grid grid-cols-2 gap-2">
                 <Labeled id="builder-from" label="From"><input id="builder-from" type="date" className={fieldClass} value={draft.range.from} max={draft.range.to} onChange={(e) => e.target.value && change({ range: { ...draft.range, from: e.target.value } })} /></Labeled>
                 <Labeled id="builder-to" label="To"><input id="builder-to" type="date" className={fieldClass} value={draft.range.to} min={draft.range.from} onChange={(e) => e.target.value && change({ range: { ...draft.range, to: e.target.value } })} /></Labeled>
               </div>
             )}
-            <Select id="builder-compare" label="Compare with" value={draft.compare} onChange={(compare) => change({ compare })}>
-              <option value="">No comparison</option>
-              {COMPARES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-            </Select>
-            <Select id="builder-interval" label="Break down over time" value={draft.interval} onChange={(interval) => change({ interval })} disabled={!draft.dateField}>
-              <option value="">Not over time</option>
-              {INTERVAL_OPTIONS.map((o) => <option key={o.value} value={o.value}>By {o.label.toLowerCase()}</option>)}
-            </Select>
+            {!asOf && (
+              <>
+                <Select id="builder-compare" label="Compare with" value={draft.compare} onChange={(compare) => change({ compare })}>
+                  <option value="">No comparison</option>
+                  {COMPARES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                </Select>
+                <Select id="builder-interval" label="Break down over time" value={draft.interval} onChange={(interval) => change({ interval })} disabled={!draft.dateField}>
+                  <option value="">Not over time</option>
+                  {INTERVAL_OPTIONS.map((o) => <option key={o.value} value={o.value}>By {o.label.toLowerCase()}</option>)}
+                </Select>
+              </>
+            )}
           </Step>
           <Step number={5} title="Filters" hint={offered.length || carried.length ? undefined : "This dataset has no filters here."}>
             {offered.map(filterField)}
@@ -320,7 +336,7 @@ function Builder({ id }) {
             </div>
           ) : (
             <ReportScope.Provider value={scope}>
-              <ReportCard key={query.dataset} title={name.trim() || "Preview"} query={query} chart={cardChart(shownPreview.chart)} keepPrevious dimmed={stale || !config} saveable={false} />
+              <ReportCard key={`${query.dataset}:${query.view || ""}`} title={name.trim() || "Preview"} query={query} view={query.view} chart={cardChart(shownPreview.chart)} keepPrevious dimmed={stale || !config} saveable={false} />
             </ReportScope.Provider>
           )}
           {scope && hint && <p role="status" className="mt-2 text-sm text-muted-foreground">{hint}</p>}

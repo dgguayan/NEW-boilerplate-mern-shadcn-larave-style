@@ -8,6 +8,7 @@ import DocItem from '../../models/DocItem.model.js';
 import { seesMoney } from '../clients/access.js';
 import { allowedRole, getEntry } from './catalog.js';
 import { bucketKey, buckets, INTERVALS, resolveRange } from './range.js';
+import { applyView } from './views.js';
 
 export const MAX_GROUPS = 50;
 export const MAX_TIME_MS = 5000;
@@ -285,7 +286,8 @@ export function assertAccess(user, query) {
 }
 
 /** Answer one report query. Every chart in the app goes through here. */
-export async function runQuery(user, query, { now = new Date() } = {}) {
+export async function runQuery(user, asked, { now = new Date() } = {}) {
+  const query = applyView(asked); // an "as of now" view fixes its own date; any other view is only how it is drawn
   // The request validator checks this too; jobs and saved reports call runQuery without it.
   if (query.zone && !IANAZone.isValidZone(query.zone)) throw fail('Unknown time zone.', 422);
   const entry = assertAccess(user, query);

@@ -11,21 +11,11 @@ const FIGURES = [
 ]
 const CLOSED_QUERY = { dataset: "deals", measure: "count", groupBy: ["stage"], interval: "month", dateField: "closedAt" }
 const OWNER_QUERY = { dataset: "deals", measure: "count", groupBy: ["owner"] }
-const reasons = (result) => (result.lostReasons || []).map((r) => ({ key: r.reason, label: r.reason, value: r.count, drill: "/clients/pipeline?outcome=lost" }))
 
 export function PipelineTab() {
   return (
     <TabLayout figures={<ReportFigures title="Pipeline figures" special="pipelineFunnel" query={NONE} figures={FIGURES} />}>
-      <ReportCard
-        title="Pipeline funnel"
-        description="Deals created in the range, by stage."
-        special="pipelineFunnel"
-        query={NONE}
-        valueKey="count"
-        unit="number"
-        chart="funnel"
-        allowTypes={["funnel", "bar", "donut"]}
-      />
+      <ReportCard view="pipeline.funnel" query={NONE} />
       <ReportCard
         title="Won and lost per month"
         description="Deals closed in the range."
@@ -41,16 +31,7 @@ export function PipelineTab() {
         chart="bar"
         allowTypes={["bar", "line", "area"]}
       />
-      <ReportCard
-        title="Lost reasons"
-        description="Why deals closed in the range were lost."
-        special="pipelineFunnel"
-        query={NONE}
-        rowsOf={reasons}
-        unit="number"
-        chart="bar"
-        allowTypes={["bar", "donut"]}
-      />
+      <ReportCard view="pipeline.lostReasons" query={NONE} />
       <ReportCard title="Deals by owner" description="Deals created in the range." query={OWNER_QUERY} chart="bar" allowTypes={["bar", "donut"]} />
     </TabLayout>
   )

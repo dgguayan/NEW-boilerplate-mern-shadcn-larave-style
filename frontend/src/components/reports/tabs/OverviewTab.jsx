@@ -12,8 +12,7 @@ import { ReportCard } from "../ReportCard.jsx"
 // Where a smaller number is the good news.
 const LOWER_IS_BETTER = new Set(["outstanding", "overdue", "atRiskClients", "overdueProjects"])
 
-const REVENUE_QUERY = { measure: "invoiced", interval: "month" }
-const REVENUE_SERIES = [{ key: "invoiced", label: "Invoiced" }, { key: "collected", label: "Collected" }]
+const REVENUE_QUERY = { interval: "month" }
 const PIPELINE_QUERY = { measure: "value" }
 // "Right now": the status of every project, not only those created in the range.
 const PROJECTS_QUERY = { dataset: "projects", measure: "count", groupBy: ["status"], dateField: "_asOf", range: { preset: "today" } }
@@ -74,15 +73,7 @@ export function OverviewTab() {
       )}
       <div className="grid gap-4 lg:grid-cols-2">
         {seesMoney && (
-          <ReportCard
-            title="Revenue vs invoiced"
-            description="Money invoiced and money collected, by month."
-            special="revenueSummary"
-            query={REVENUE_QUERY}
-            series={REVENUE_SERIES}
-            chart="line"
-            allowTypes={["line", "area", "bar"]}
-          />
+          <ReportCard title="Revenue vs invoiced" view="revenue.collectedVsInvoiced" query={REVENUE_QUERY} />
         )}
         {seesMoney && (
           <ReportCard
@@ -94,7 +85,7 @@ export function OverviewTab() {
             allowTypes={["bar", "funnel", "donut"]}
           />
         )}
-        <ReportCard title="Projects by status" description="All projects, as they are now." query={PROJECTS_QUERY} chart="donut" allowTypes={["donut", "bar"]} />
+        <ReportCard view="projects.byStatus" query={PROJECTS_QUERY} />
         <ReportCard title="Tasks completed per week" query={TASKS_QUERY} series={TASKS_SERIES} chart="area" allowTypes={["area", "line", "bar"]} />
       </div>
     </div>

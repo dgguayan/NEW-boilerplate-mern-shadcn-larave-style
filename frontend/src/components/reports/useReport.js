@@ -6,9 +6,10 @@ import { cardBody, useReportScope } from "./params.js"
 /**
  * Loads one report for a tab piece that draws its own result (figures, lists). It follows the page's range,
  * comparison and filters, cancels what is in flight when they change, and returns `[state, retry]` where state is
- * `{ status: "loading" }`, `{ status: "error", message }` or `{ status: "ready", result }`.
+ * `{ status: "loading" }`, `{ status: "error", message }` or `{ status: "ready", result }`. The third value is the request
+ * body (what a saved copy of this report would be built from). `runner` loads it (a saved report runs through `runSaved`).
  */
-export function useReport({ special, query }) {
+export function useReport({ special, query, runner = runReport }) {
   const scope = useReportScope()
   const [state, setState] = useState({ status: "loading" })
   const [version, setVersion] = useState(0)
@@ -18,7 +19,7 @@ export function useReport({ special, query }) {
   useEffect(() => {
     const controller = new AbortController()
     setState({ status: "loading" })
-    runReport(JSON.parse(key), { signal: controller.signal })
+    runner(JSON.parse(key), { signal: controller.signal })
       .then((result) => setState({ status: "ready", result }))
       .catch((err) => {
         if (!wasCancelled(err)) setState({ status: "error", message: errorMessage(err, "Couldn’t load this report.") })
@@ -26,5 +27,5 @@ export function useReport({ special, query }) {
     return () => controller.abort()
   }, [key, version])
 
-  return [state, () => setVersion((v) => v + 1)]
+  return [state, () => setVersion((v) => v + 1), body]
 }

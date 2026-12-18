@@ -16,6 +16,7 @@ import { ReportCard } from "./ReportCard.jsx"
 import { effectiveParams, explicitOf, filterChips, runBodyOf, viewSummary } from "./savedView.js"
 import { entryOf } from "./builder.js"
 import { offKeys } from "./params.js"
+import { configView, isAsOfView } from "./views.jsx"
 
 /** A page-state for a report that is not there: the usual not-found message with the way back. */
 export function ReportNotFound({ to = "/reports?tab=saved" }) {
@@ -58,11 +59,16 @@ export function OpenReport({ id }) {
   const report = state.report
   // The report runs with its own range, comparison and filters, and the reader's choices (the ones in the address) laid over them.
   const explicit = useMemo(() => explicitOf(searchParams), [searchParams])
-  const shown = useMemo(() => (report ? effectiveParams(report.config, scope.params, explicit) : null), [report, scope.params, explicit])
+  // A view this build doesn't know is drawn plain. An "as of now" view has no range: the server fixes it to today.
+  const view = report ? configView(report.config) : undefined
+  const asOf = isAsOfView(view)
+  const shown = useMemo(() => (report ? { ...effectiveParams(report.config, scope.params, explicit), asOf } : null), [report, scope.params, explicit, asOf])
   const run = useMemo(() => (report ? runBodyOf(report.config, scope.params, explicit) : null), [report, scope.params, explicit])
   // The saved filters in effect that the bar has no field for, each one clearable.
   const entry = useMemo(() => (report ? entryOf(scope.catalog, report.config.dataset) : null), [report, scope.catalog])
-  const chips = useMemo(() => (shown ? filterChips(shown.extra, entry, {}) : []), [shown, entry])
+  // The names a saved reference filter (an assignee, say) is shown with: the page's own lists.
+  const names = useMemo(() => ({ User: scope.params.names?.owner, Client: scope.params.names?.client, Team: scope.params.names?.team }), [scope.params.names])
+  const chips = useMemo(() => (shown ? filterChips(shown.extra, entry, names) : []), [shown, entry, names])
   const clearChip = (key) => scope.setParams({ off: [...offKeys(scope.params.off), key].join(",") })
   const cardScope = useMemo(
     () => run && ({ ...scope, params: { ...shown, extraText: chips.map((c) => `${c.label}: ${c.value}`) }, base: { range: run.range, ...(run.compare && { compare: run.compare }), filters: Object.fromEntries(explicit.filters.map((key) => [key, scope.params[key]])), zone: scope.zone } }),
@@ -115,6 +121,7 @@ export function OpenReport({ id }) {
             title={report.name}
             description={report.description}
             query={query}
+            view={view}
             chart={cardChart(report.chart)}
             runner={runner}
             keepPrevious

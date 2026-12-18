@@ -337,3 +337,47 @@ describe("dateFieldLabel", () => {
     expect(dateFieldLabel("dueDate")).toBe("Due date")
   })
 })
+
+describe("a report's view in the builder", () => {
+  const health = { key: "clientHealth", label: "Client health", module: "clients", kind: "special", dateFields: [], defaultDateField: null, dimensions: [], measures: [], filters: [{ key: "noContactDays", label: "No contact for", kind: "enum", options: [{ value: "30", label: "30 days" }] }] }
+  const withHealth = { ...catalog, datasets: [...catalog.datasets, health] }
+  const listConfig = { dataset: "clientHealth", measure: "value", range: { preset: "last90" }, filters: { noContactDays: 30 }, view: "clients.noContact" }
+  const asOfConfig = { dataset: "projects", measure: "count", groupBy: ["status"], range: { preset: "today" }, filters: {}, view: "projects.byStatus" }
+
+  it("is kept when a saved report is opened, and written back with the query", () => {
+    const draft = configToDraft(withHealth, listConfig, "table")
+    expect(draft.view).toBe("clients.noContact")
+    expect(queryOf(withHealth, draft)).toMatchObject({ dataset: "clientHealth", measure: "value", view: "clients.noContact", filters: { noContactDays: 30 } })
+    expect(queryOf(withHealth, configToDraft(withHealth, { ...listConfig, view: undefined }, "table")).view).toBe(undefined)
+  })
+
+  it("is let go when this build doesn't know it or it is not this report's", () => {
+    expect(configToDraft(withHealth, { ...listConfig, view: "gone.view" }, "table").view).toBe("")
+    expect(configToDraft(withHealth, { ...listConfig, view: "revenue.topClients" }, "table").view).toBe("")
+  })
+
+  it("survives the edits that keep the same report, and goes with a different dataset", () => {
+    const draft = configToDraft(withHealth, listConfig, "table")
+    expect(changeDraft(withHealth, draft, { filters: {} }).view).toBe("clients.noContact")
+    expect(changeDraft(withHealth, draft, { range: { preset: "last7" } }).view).toBe("clients.noContact")
+    expect(changeDraft(withHealth, draft, { dataset: "projects" }).view).toBe("")
+    expect(changeDraft(withHealth, draft, { dataset: "forecast" }).view).toBe("")
+  })
+
+  it("makes a list view a table, and a changed view an unsaved change", () => {
+    const draft = configToDraft(withHealth, listConfig, "table")
+    expect(chartOptions(withHealth, draft)).toEqual(["table"])
+    expect(sameDraft(draft, { ...draft, view: "" })).toBe(false)
+  })
+
+  it("keeps an “as of now” view as the server wants it: today, with no date field, interval or comparison", () => {
+    const draft = configToDraft(catalog, asOfConfig, "donut")
+    expect(draft.view).toBe("projects.byStatus")
+    const out = queryOf(catalog, { ...draft, compare: "previous", interval: "month", dateField: "createdAt", range: { preset: "last7" } })
+    expect(out).toEqual({ dataset: "projects", measure: "count", groupBy: ["status"], filters: {}, range: { preset: "today" }, view: "projects.byStatus" })
+    // Dropping the view brings the range back.
+    const plain = changeDraft(catalog, draft, { view: "", range: { preset: "last90" } })
+    expect(queryOf(catalog, plain)).toMatchObject({ range: { preset: "last90" }, dateField: "createdAt" })
+    expect(queryOf(catalog, plain).view).toBe(undefined)
+  })
+})

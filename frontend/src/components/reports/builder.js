@@ -1,6 +1,7 @@
 // The pure rules of the report builder: which choices are valid after each step, the query they make, how a
 // curated card turns into a saved report, and where a new dashboard widget goes. No React in here, so it can be tested.
 import { DateTime } from "luxon"
+import { configView, isAsOfView, isListView, viewFor } from "./views.jsx"
 
 export const INTERVAL_OPTIONS = [
   { value: "day", label: "Day" },
@@ -19,7 +20,7 @@ export const WIDGET_SIZE = { w: 6, h: 3 }
 const clean = (filters = {}) => Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== "" && value !== null && value !== undefined))
 
 export const emptyDraft = (range = { preset: "last90" }) => ({
-  dataset: "", measure: "", groupBy: [], dateField: "", interval: "", filters: {}, chart: "bar", range, compare: "",
+  dataset: "", measure: "", groupBy: [], dateField: "", interval: "", filters: {}, chart: "bar", range, compare: "", view: "",
 })
 
 export const entryOf = (catalog, key) => (catalog?.datasets || []).find((entry) => entry.key === key) || null
@@ -52,6 +53,8 @@ export const dimensionOptions = (entry, draft, slot) => (isSpecial(entry) ? [] :
 /** Chart types that fit the shape of the result. */
 export function chartOptions(catalog, draft) {
   const entry = entryOf(catalog, draft.dataset)
+  // A list view is a table of records: no chart to choose.
+  if (isListView(draft.view)) return ["table"]
   if (isSpecial(entry)) return ["bar", "line", "area", "donut", "funnel", "table", "kpi"]
   const groups = draft.groupBy.length
   if (draft.interval) return ["line", "area", "bar", ...(groups ? ["stackedBar"] : []), "table"]
@@ -63,7 +66,7 @@ export function chartOptions(catalog, draft) {
 /** Makes `draft` consistent with the catalog: whatever an earlier step no longer allows is cleared or moved to a valid choice. */
 function normalize(catalog, draft) {
   const entry = entryOf(catalog, draft.dataset)
-  if (!entry) return { ...draft, dataset: "", measure: "", groupBy: [], dateField: "", interval: "", filters: {}, chart: draft.chart || "bar" }
+  if (!entry) return { ...draft, dataset: "", measure: "", groupBy: [], dateField: "", interval: "", filters: {}, chart: draft.chart || "bar", view: "" }
   const measures = measureOptions(entry)
   let measure = measures.some((m) => m.key === draft.measure) ? draft.measure : ""
   if (!measure && measures.length === 1) measure = measures[0].key
@@ -76,7 +79,9 @@ function normalize(catalog, draft) {
   const kept = clean(draft.filters)
   // A money-only filter does nothing to a count, so it goes when the measure is not money.
   if (measure && !measureIsMoney(entry, measure)) for (const f of entry.filters || []) if (f.moneyOnly) delete kept[f.key]
-  const next = { ...draft, measure, groupBy, dateField, interval, filters: kept }
+  // A view belongs to one report; it goes when the dataset is not that report.
+  const view = viewFor(draft.view, entry.key) ? draft.view : ""
+  const next = { ...draft, measure, groupBy, dateField, interval, filters: kept, view }
   const charts = chartOptions(catalog, next)
   return { ...next, chart: charts.includes(draft.chart) ? draft.chart : charts[0] }
 }
@@ -84,7 +89,7 @@ function normalize(catalog, draft) {
 /** Applies one step's change and everything that follows from it. A new dataset starts the later steps over. */
 export function changeDraft(catalog, draft, patch) {
   const fresh = patch.dataset !== undefined && patch.dataset !== draft.dataset
-  const base = fresh ? { ...draft, measure: "", groupBy: [], dateField: "", interval: "", filters: {}, limit: undefined, sort: undefined } : draft
+  const base = fresh ? { ...draft, measure: "", groupBy: [], dateField: "", interval: "", filters: {}, limit: undefined, sort: undefined, view: "" } : draft
   return normalize(catalog, { ...base, ...patch })
 }
 
@@ -99,7 +104,12 @@ export function hintFor(catalog, draft) {
 export function queryOf(catalog, draft) {
   if (hintFor(catalog, draft)) return null
   const entry = entryOf(catalog, draft.dataset)
-  const base = { dataset: draft.dataset, measure: isSpecial(entry) ? "value" : draft.measure, filters: clean(draft.filters), range: draft.range, ...(draft.compare && { compare: draft.compare }) }
+  const view = viewFor(draft.view, draft.dataset) ? draft.view : ""
+  // "As of now": the server supplies the date, so there is no date field, interval, comparison or range of the reader's.
+  if (isAsOfView(view)) {
+    return { dataset: draft.dataset, measure: draft.measure, filters: clean(draft.filters), range: { preset: "today" }, groupBy: draft.groupBy, view, ...(draft.limit && { limit: draft.limit }), ...(draft.sort && { sort: draft.sort }) }
+  }
+  const base = { dataset: draft.dataset, measure: isSpecial(entry) ? "value" : draft.measure, filters: clean(draft.filters), range: draft.range, ...(draft.compare && { compare: draft.compare }), ...(view && { view }) }
   if (isSpecial(entry)) return base
   return { ...base, groupBy: draft.groupBy, ...(draft.limit && { limit: draft.limit }), ...(draft.sort && { sort: draft.sort }), ...(draft.dateField && { dateField: draft.dateField }), ...(draft.interval && { interval: draft.interval }) }
 }
@@ -129,13 +139,15 @@ export function configToDraft(catalog, config, chart) {
     chart: chart || "bar",
     range: config.range || { preset: "last90" },
     compare: config.compare || "",
+    // A view this build doesn't know, or one that isn't this report's, is let go: the report opens drawn plain.
+    view: configView(config) || "",
     ...(config.limit && !isSpecial(entry) && { limit: config.limit }),
     ...(config.sort && !isSpecial(entry) && { sort: config.sort }),
   }
 }
 
 const canonical = (draft) => JSON.stringify([
-  draft.dataset, draft.measure, draft.groupBy, draft.dateField, draft.interval, draft.chart, draft.compare || "", draft.limit || 0, draft.sort || "",
+  draft.dataset, draft.measure, draft.groupBy, draft.dateField, draft.interval, draft.chart, draft.compare || "", draft.limit || 0, draft.sort || "", draft.view || "",
   draft.range?.preset ? ["p", draft.range.preset] : ["r", draft.range?.from, draft.range?.to],
   Object.entries(clean(draft.filters)).sort(([a], [b]) => a.localeCompare(b)),
 ])
@@ -145,27 +157,38 @@ export const sameDraft = (a, b) => canonical(a) === canonical(b)
 
 const hidden = (value) => typeof value === "string" && value.startsWith("_")
 
-/** "" when a card can be saved or pinned, else why not. The API rejects fields starting with an underscore, and a saved report draws plain rows. */
-export function cardSaveBlock({ body, rowsOf, valueKey = "value", special, series }) {
-  const fields = [body.measure, body.dateField, ...(body.groupBy || []), ...Object.keys(body.filters || {})]
+/**
+ * "" when a card can be saved or pinned, else why not. The API rejects fields starting with an underscore, and a saved
+ * report draws plain rows unless it carries a `view` (see views.jsx) that says how the card draws them. An "as of now" view
+ * supplies its own hidden date on the server, so that one field is let through.
+ */
+export function cardSaveBlock({ body, rowsOf, valueKey = "value", special, series, view }) {
+  const known = viewFor(view, body.dataset)
+  const asOf = Boolean(known?.asOf) && body.dateField === "_asOf" && body.range?.preset === "today"
+  const fields = [body.measure, asOf ? "" : body.dateField, ...(body.groupBy || []), ...Object.keys(body.filters || {})]
   if (fields.some(hidden)) return "This card shows figures as of now, which a saved report can’t reproduce."
+  if (known) return ""
   if (rowsOf || valueKey !== "value" || (special && series)) return "This card draws custom columns that a saved report can’t reproduce."
   return ""
 }
 
-/** The saved-report config and chart for the card as it is on screen: its own query, the page's range and filters. `chart` is the card's view (a chart type, "number" or "table"). */
-export function cardConfig({ body, chart }) {
+/** The saved-report config and chart for the card as it is on screen: its own query, the page's range and filters, and its view. `chart` is the card's view (a chart type, "number" or "table"). */
+export function cardConfig({ body, chart, view }) {
+  const known = viewFor(view, body.dataset)
+  const asOf = Boolean(known?.asOf)
   const config = {
     dataset: body.dataset,
     measure: body.measure,
     ...(body.groupBy?.length && { groupBy: body.groupBy }),
-    ...(body.dateField && { dateField: body.dateField }),
-    ...(body.interval && { interval: body.interval }),
+    // An "as of now" view supplies the date field and the range itself.
+    ...(!asOf && body.dateField && { dateField: body.dateField }),
+    ...(!asOf && body.interval && { interval: body.interval }),
     ...(body.limit && { limit: body.limit }),
     ...(body.sort && { sort: body.sort }),
-    range: body.range,
-    ...(body.compare && { compare: body.compare }),
+    range: asOf ? { preset: "today" } : body.range,
+    ...(!asOf && body.compare && { compare: body.compare }),
     filters: clean(body.filters),
+    ...(known && { view }),
   }
   return { config, chart: chart === "number" ? "kpi" : chart }
 }

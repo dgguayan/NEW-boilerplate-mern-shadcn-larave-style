@@ -27,7 +27,9 @@ import { cardBody, filtersLabel, rangeLabel, useReportScope } from "./params.js"
 import { CardFlows } from "./CardFlows.jsx"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
 import { ReportChart } from "./ReportChart.jsx"
+import { ReportList } from "./ReportList.jsx"
 import { ReportTable } from "./ReportTable.jsx"
+import { drawing, isListView } from "./views.jsx"
 
 const TYPE_LABELS = { bar: "Bar", stackedBar: "Stacked bar", line: "Line", area: "Area", donut: "Donut", funnel: "Funnel" }
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "report"
@@ -43,11 +45,24 @@ export function cardCsv({ title, rows, series, params, compared, firstColumn }) 
 }
 
 /**
- * One report as a card: loads itself with `runReport`, aborts when the range or filters change, and draws the
- * result as a chart or table. `query` is the card's own part of the query (dataset, measure, groupBy, interval);
- * `special` names a special report (its measure defaults to "value"). Clicking a mark opens the records behind it.
+ * One report as a card. A card with a `view` (see views.jsx) is drawn the way that view says; any prop given here wins over
+ * the view's. A list view is drawn as a table of records (`ReportList`), the rest as a chart.
  */
-export function ReportCard({ title, description, query, special, chart = "bar", allowTypes, goodWhen = "up", series: seriesProp, firstColumn, valueKey = "value", unit: unitProp, rowsOf, footer, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, saveable = true, savedId }) {
+export function ReportCard(props) {
+  return isListView(props.view) ? <ReportList {...props} /> : <ChartCard {...props} />
+}
+
+/**
+ * Loads itself with `runReport`, aborts when the range or filters change, and draws the result as a chart or table.
+ * `query` is the card's own part of the query (dataset, measure, groupBy, interval); `special` names a special report
+ * (its measure defaults to "value"). Clicking a mark opens the records behind it.
+ */
+function ChartCard({ view: viewKey, title: titleProp, description: descriptionProp, query, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, saveable = true, savedId }) {
+  const draw = drawing(viewKey, { title: titleProp, description: descriptionProp, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp })
+  const { title, description, special, allowTypes, series: seriesProp, firstColumn, unit: unitProp, rowsOf, footer } = draw
+  const chart = draw.chart ?? "bar"
+  const goodWhen = draw.goodWhen ?? "up"
+  const valueKey = draw.valueKey ?? "value"
   const scope = useReportScope()
   const navigate = useNavigate()
   const id = useId()
@@ -120,8 +135,8 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
   const timeSeries = view && !view.empty && !showData && chart !== "number" && ["line", "area", "bar", "stackedBar"].includes(type) && Boolean(meta.interval)
   const placed = useMemo(() => (timeSeries && notes?.length ? placeNotes(notes, view.rows, meta.interval) : null), [timeSeries, notes, view, meta.interval])
   // What the card would save as a report: its own query as it is on screen, or nothing when the API cannot take it.
-  const block = savedId || !saveable ? "" : cardSaveBlock({ body, rowsOf, valueKey, special, series: seriesProp })
-  const saved = savedId || block || !saveable ? null : cardConfig({ body, chart: chart === "number" ? "number" : showData ? "table" : type })
+  const block = savedId || !saveable ? "" : cardSaveBlock({ body, rowsOf, valueKey, special, series: seriesProp, view: viewKey })
+  const saved = savedId || block || !saveable ? null : cardConfig({ body, chart: chart === "number" ? "number" : showData ? "table" : type, view: viewKey })
   const others = isMoney ? otherCurrencies(meta, currency) : []
   const currencies = isMoney ? meta.currencies || [] : []
 

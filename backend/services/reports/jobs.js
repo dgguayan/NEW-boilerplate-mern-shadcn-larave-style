@@ -12,6 +12,7 @@ import { checkSingleNumber } from './goals.js';
 import { canSeeShared, checkConfig, names, unavailableReason, visibleFilter } from './library.js';
 import { getEntry } from './catalog.js';
 import { resolveRange } from './range.js';
+import { ALL_LISTS, viewOf } from './views.js';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 const notFound = () => fail('Not found', 404);
@@ -121,11 +122,15 @@ const queryFor = (config, { range, filters, zone }) => ({
   ...config, ...(range && { range }), filters: { ...config.filters, ...filters }, zone,
 });
 
-// Rows are cut to a share of SNAPSHOT_ROWS; if the JSON is still too large, to fewer, then none.
-function cut(result, cap) {
+// Rows are cut to a share of SNAPSHOT_ROWS; if the JSON is still too large, to fewer, then none. The extra lists a view
+// draws (top clients, clients at risk...) are cut to the same cap.
+export function cutResult(result, cap) {
   const rows = (result.rows || []).slice(0, cap);
-  return { ...result, rows, rowsTruncated: rows.length < (result.rows || []).length };
+  const out = { ...result, rows, rowsTruncated: rows.length < (result.rows || []).length };
+  for (const list of ALL_LISTS) if (Array.isArray(out[list])) out[list] = out[list].slice(0, cap);
+  return out;
 }
+const cut = cutResult;
 function fit(shape) {
   for (const rows of [SNAPSHOT_ROWS, 250, 50, 0]) {
     const data = shape(rows);
@@ -152,7 +157,8 @@ export async function computeFor(recipient, schedule, target, now, tick) {
     const out = await runAs(recipient, query, now);
     if (!out.result) return null;
     const range = resolveRange({ ...(query.range || {}) }, zone, now);
-    return { range: { start: range.start, end: range.end, label: range.label }, data: fit((rows) => ({ kind: 'report', name: target.doc.name, chart: target.doc.chart, config: target.doc.config, result: cut(out.result, rows) })) };
+    const view = viewOf(target.doc.config);
+    return { range: { start: range.start, end: range.end, label: range.label }, data: fit((rows) => ({ kind: 'report', name: target.doc.name, chart: target.doc.chart, ...(view && { view }), config: target.doc.config, result: cut(out.result, rows) })) };
   }
   const { doc } = target;
   const done = [];
@@ -184,7 +190,7 @@ export async function computeFor(recipient, schedule, target, now, tick) {
     kind: 'dashboard',
     name: doc.name,
     widgets: done.map((w) => (!w.result ? w : {
-      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, config: w.entry.config, result: cut(w.result, Math.min(rows, each)),
+      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), config: w.entry.config, result: cut(w.result, Math.min(rows, each)),
     })),
   });
   return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit(shape) };

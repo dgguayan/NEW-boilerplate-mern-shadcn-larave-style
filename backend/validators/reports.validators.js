@@ -1,6 +1,7 @@
 import Joi from 'joi';
 import { IANAZone } from 'luxon';
 import { INTERVALS, PRESETS } from '../services/reports/range.js';
+import { viewFits } from '../services/reports/views.js';
 
 const day = Joi.string().isoDate();
 const range = Joi.alternatives().try(
@@ -22,6 +23,8 @@ const queryKeys = {
   filters,
   sort: Joi.string().valid('value', 'label'),
   limit: Joi.number().integer().min(1).max(50),
+  // How the report is drawn (see services/reports/views.js). Only a known view that belongs to the dataset.
+  view: Joi.string().max(60),
 };
 
 // Fields starting with an underscore are hidden and built-in only (the overview's "right now" snapshots).
@@ -33,10 +36,12 @@ const noReserved = (allowSnapshot) => (q, helpers) => {
   return hidden.length ? helpers.message('Fields starting with an underscore are reserved.') : q;
 };
 
-export const querySchema = Joi.object({ ...queryKeys, zone: zone.default('UTC') }).custom(noReserved(true));
+const fitsView = (q, helpers) => (viewFits(q) ? q : helpers.message('That view doesn’t belong to this report.'));
+
+export const querySchema = Joi.object({ ...queryKeys, zone: zone.default('UTC') }).custom(noReserved(true)).custom(fitsView);
 
 // A saved report's config: the query without a zone (the viewer's zone applies), and no snapshot exception.
-export const configSchema = Joi.object(queryKeys).custom(noReserved(false));
+export const configSchema = Joi.object(queryKeys).custom(noReserved(false)).custom(fitsView);
 
 // GET /reports/overview: the Reports URL params, flat.
 export const overviewSchema = Joi.object({

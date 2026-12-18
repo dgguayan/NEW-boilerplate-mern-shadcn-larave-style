@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { effectiveParams, explicitOf, filterChips, openReportParams, runBodyOf, viewSummary } from "./savedView.js"
-import { offKeys, readReportParams, resetParams, writeReportParams } from "./params.js"
+import { offKeys, rangeLabel, readReportParams, resetParams, writeReportParams } from "./params.js"
 
 const ID = "64b7f0c2a1b2c3d4e5f60718"
 const config = { dataset: "deals", measure: "count", range: { preset: "last7" }, compare: "previous", filters: { stage: "open", owner: "u1" } }
@@ -124,6 +124,20 @@ describe("what is shown", () => {
     expect(viewSummary(effectiveParams(config, own.params, own.explicit), own.explicit)).toBe("Last 7 days, compared with the previous period. The report’s own settings.")
     const changed = view(`tab=saved&report=${ID}&range=last30&compare=none`)
     expect(viewSummary(effectiveParams(config, changed.params, changed.explicit), changed.explicit)).toBe("Last 30 days. Changed from the report’s own settings.")
+  })
+})
+
+describe("an “as of now” report", () => {
+  const asOf = { dataset: "projects", measure: "count", range: { preset: "today" }, filters: {} }
+  it("says so in place of a range, and only filters can change it", () => {
+    const own = view(`tab=saved&report=${ID}`)
+    expect(viewSummary({ ...effectiveParams(asOf, own.params, own.explicit), asOf: true }, own.explicit)).toBe("As of now, whatever the date range. The report’s own settings.")
+    const filtered = view(`tab=saved&report=${ID}&owner=u2`)
+    expect(viewSummary({ ...effectiveParams(asOf, filtered.params, filtered.explicit), asOf: true }, filtered.explicit)).toBe("As of now, whatever the date range. Changed from the report’s own settings.")
+    // The range is not what it runs on, so choosing one is not a change.
+    const ranged = view(`tab=saved&report=${ID}&range=last7`)
+    expect(viewSummary({ ...effectiveParams(asOf, ranged.params, ranged.explicit), asOf: true }, ranged.explicit)).toMatch(/The report’s own settings/)
+    expect(rangeLabel({ asOf: true, range: "last7" })).toBe("As of now")
   })
 })
 
