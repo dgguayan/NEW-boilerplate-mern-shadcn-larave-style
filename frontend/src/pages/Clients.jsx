@@ -13,8 +13,8 @@ import { fieldClass, PageHeader } from "@/components/admin/shared"
 import { ClientForm } from "@/components/clients/ClientForm"
 import { ClientProfile } from "@/components/clients/ClientProfile"
 import { DrillChip } from "@/components/reports/DrillChip"
-import { CLIENT_DRILL_KEYS, clientsDrill, matchClient } from "@/components/reports/drill"
-import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
+import { CLIENT_DRILL_KEYS, clientsPlan, matchClient } from "@/components/reports/drill"
+import { useDrill, useDrillNotice, useDrillPlan } from "@/components/reports/useDrill"
 import { ImportDialog } from "@/components/clients/ImportDialog"
 import {
   canEditClient, filterByView, formatDate, formatMoney, label, options, seesMoney, STATUSES, TIERS, viewPath, viewQuery,
@@ -404,7 +404,6 @@ function ClientDirectory() {
   const [views, setViews] = useState([])
   const [fieldDefs, setFieldDefs] = useState([])
   const [members, setMembers] = useState([])
-  const [membersReady, setMembersReady] = useState(false)
   const drill = useDrill(CLIENT_DRILL_KEYS)
   const show = params.get("show") || ""
   const view = params.get("view") === "grid" ? "grid" : "list"
@@ -418,23 +417,27 @@ function ClientDirectory() {
   useEffect(() => {
     clientsApi.listViews().then((res) => setViews(res.data.data.views)).catch(() => {})
     clientsApi.listFields().then((res) => setFieldDefs(res.data.data.fields)).catch(() => {})
-    clientsApi.listMembers().then((res) => setMembers(res.data.data.members)).catch(() => {}).finally(() => setMembersReady(true))
+    clientsApi.listMembers().then((res) => setMembers(res.data.data.members)).catch(() => {})
   }, [])
 
   // A link from Reports: what exists (people, teams, tags) decides which of its filters can be applied.
   const known = useMemo(() => {
     const items = active.value?.items
-    if (!items || !membersReady) return null
-    const owners = members.length ? members.map((m) => String(m.id)) : items.map((c) => c.ownerId).filter(Boolean).map(String)
+    if (!items) return null
+    // The table's Owner filter lists the owners of the clients it has, so only those can be applied.
+    const owners = items.filter((c) => c.ownerId && c.ownerName).map((c) => [String(c.ownerId), c.ownerName])
     return {
-      ownerIds: new Set(owners),
+      ownerIdToName: new Map(owners),
+      ownerNames: new Set(owners.map(([, name]) => name)),
       teamIds: new Set(items.map((c) => c.teamId).filter(Boolean).map(String)),
       tags: new Set(items.flatMap((c) => c.tags || [])),
     }
-  }, [active.value, members, membersReady])
-  const parsed = useMemo(() => (drill.raw && known ? clientsDrill(drill.raw, known) : null), [drill.raw, known])
+  }, [active.value])
+  // Filters the table has a column for (status, tier, source, owner, tags) are moved onto it; team, health and silence filter the rows here.
+  const parsed = useMemo(() => (drill.raw && known ? clientsPlan(drill.raw, known) : null), [drill.raw, known])
+  const planPending = useDrillPlan(drill, parsed)
   useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed))
-  const waitingForDrill = Boolean(drill.raw) && !trashView && !parsed
+  const waitingForDrill = Boolean(drill.raw) && !trashView && !current.error && (!parsed || planPending)
 
   const clients = useMemo(() => {
     const items = filterByView(current.value?.items || [], show)
@@ -582,7 +585,7 @@ function ClientDirectory() {
           : <Metric title="Leads" value={totals ? totals.counts.lead : "—"} icon={UserPlus} />}
         <Metric title="At risk" value={totals ? totals.counts.atRisk : "—"} icon={HeartPulse} />
       </div>
-      <DrillChip active={Boolean(drill.raw)} onClear={drill.clear} />
+      <DrillChip active={drill.active} onClear={drill.clear} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <nav aria-label="Client views" className="flex flex-wrap gap-1">
           {directoryViews.map(({ key, title, icon: Icon }) => {

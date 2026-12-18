@@ -1,3 +1,4 @@
+import { reportHref } from "./drill.js"
 import { Link } from "react-router-dom"
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Funnel, FunnelChart, LabelList, Line, LineChart, Pie, PieChart, Rectangle, XAxis, YAxis } from "recharts"
 
@@ -71,7 +72,7 @@ export function ReportChart({ type, rows, series, format, currency, open, label 
           {data.map((row) => (
             <li key={row.key} className="flex items-center gap-1.5">
               <span className="size-2 rounded-[2px]" style={{ background: row.fill }} aria-hidden="true" />
-              {row.drill ? <Link to={row.drill} className="font-medium underline-offset-4 hover:underline">{row.label}</Link> : row.label}
+              {row.drill ? <Link to={reportHref(row.drill)} className="font-medium underline-offset-4 hover:underline">{row.label}</Link> : row.label}
               <span className="tabular-nums text-muted-foreground">{money(row.value)}</span>
             </li>
           ))}

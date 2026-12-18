@@ -162,7 +162,7 @@ export function TeamWork({ id, profile, version, setDialog, chooseTab, run }) {
     drill.clear();
   };
   return <div className="space-y-4 pt-2">
-    <DrillChip active={Boolean(drill.raw)} onClear={clearDrill} />
+    <DrillChip active={drill.active} onClear={clearDrill} />
     <Panel title="Team tasks" actions={<>
       <Button size="sm" variant="outline" asChild><Link to={`/reports?tab=teams&team=${id}`}><BarChart3 /> Reports</Link></Button>
       {access.work && <Button size="sm" onClick={() => setDialog(taskAction(id, access))}><Plus /> New task</Button>}

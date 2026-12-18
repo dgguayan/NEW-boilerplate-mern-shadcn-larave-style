@@ -182,7 +182,7 @@ export default function MessageReportsPage() {
         </Button>
       </PageHeader>
 
-      <DrillChip active={Boolean(drill.raw)} onClear={clearDrill} />
+      <DrillChip active={drill.active} onClear={clearDrill} />
       <div className="rounded-xl border bg-card">
         <div className="flex flex-wrap items-end gap-2 border-b p-3">
           <div>

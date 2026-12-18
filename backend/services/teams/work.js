@@ -45,10 +45,10 @@ export async function workPage(user, teamId, input) {
   const filter = { ...scope(user, teamId), deletedAt: null, ...(input.status && { status: input.status }) };
   if (input.q) filter.title = { $regex: escapeRegex(input.q), $options: 'i' };
   if (input.mine) filter.assigneeId = user.userId;
-  // A report link names one assignee. An account that is gone is not filtered on; the page says so.
+  // A report link names one assignee. An account that isn’t in this workspace (or is gone) is not filtered on; the page says so.
   let assigneeUnknown = false;
   if (input.assignee) {
-    if (await User.exists({ _id: input.assignee, tenantId: user.tenantId, isActive: true })) filter.assigneeId = input.assignee;
+    if (await User.exists({ _id: input.assignee, tenantId: user.tenantId })) filter.assigneeId = input.assignee;
     else assigneeUnknown = true;
   }
   if (input.filter === 'overdue') {

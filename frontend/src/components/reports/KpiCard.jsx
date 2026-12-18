@@ -1,3 +1,4 @@
+import { reportHref } from "./drill.js"
 import { Link } from "react-router-dom"
 import { Line, LineChart } from "recharts"
 
@@ -25,7 +26,7 @@ export function KpiCard({ kpi, goodWhen = "up" }) {
     <Card className="@container/card py-3">
       <CardHeader className="px-3">
         <CardDescription>
-          {kpi.drill ? <Link to={kpi.drill} className="font-medium underline-offset-4 hover:underline">{kpi.label}</Link> : kpi.label}
+          {kpi.drill ? <Link to={reportHref(kpi.drill)} className="font-medium underline-offset-4 hover:underline">{kpi.label}</Link> : kpi.label}
         </CardDescription>
         <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">{formatValue(kpi.value, kpi.format, kpi.currency)}</CardTitle>
         {spark.length > 1 && (

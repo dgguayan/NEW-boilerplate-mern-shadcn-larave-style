@@ -1,10 +1,11 @@
+import { reportHref } from "../drill.js"
 import { Link } from "react-router-dom"
 
 import { formatDate } from "@/components/clients/format.js"
 import { formatValue } from "../format.js"
 
 /** A name that opens the record it stands for. */
-export const RecordLink = ({ to, children }) => <Link to={to} className="font-medium underline-offset-4 hover:underline">{children}</Link>
+export const RecordLink = ({ to, children }) => <Link to={reportHref(to)} className="font-medium underline-offset-4 hover:underline">{children}</Link>
 
 export const clientLink = (client) => (client?.id ? <RecordLink to={`/clients/${client.id}`}>{client.name}</RecordLink> : client?.name || "—")
 

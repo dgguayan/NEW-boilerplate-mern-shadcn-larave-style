@@ -1,3 +1,4 @@
+import { reportHref } from "./drill.js"
 import { useEffect, useId, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { Download, MoreHorizontal, Table2 } from "lucide-react"
@@ -95,7 +96,7 @@ export function ReportCard({ title, description, query, special, chart = "bar", 
     return () => scope.registry.current.delete(id)
   }, [view, title, params, first, id, scope.registry])
 
-  const open = (row) => row?.drill && navigate(row.drill)
+  const open = (row) => row?.drill && navigate(reportHref(row.drill))
   const types = allowTypes?.length > 1 ? allowTypes : null
   const chartSeries = view && view.compared && !["donut", "funnel"].includes(type) ? [...view.main, { key: "previous", label: "Previous period" }] : view?.main
   // Counts (lost reasons, deals by owner) have no currency to pick, even when the report has money elsewhere.

@@ -7,7 +7,7 @@ import * as calendarApi from "@/api/calendar.api"
 import { cn } from "@/lib/utils"
 import { PageHeader } from "@/components/admin/shared"
 import { DrillChip } from "@/components/reports/DrillChip"
-import { insightsRange } from "@/components/reports/drill"
+import { insightsRange, isFromReports } from "@/components/reports/drill"
 import { useDrillNotice } from "@/components/reports/useDrill"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -155,11 +155,12 @@ export default function CalendarInsights() {
   // A link from Reports can name one of its own ranges (last 7 days, last month, a custom span) as well as the page's.
   const requested = searchParams.get("range")
   const search = searchParams.toString()
-  const reportRange = useMemo(() => insightsRange(new URLSearchParams(search), new Date(), ZONE), [search])
+  const marked = isFromReports(searchParams)
+  const reportRange = useMemo(() => (marked ? insightsRange(new URLSearchParams(search), new Date(), ZONE) : null), [search, marked])
   const ownRange = RANGES.some((r) => r.value === requested)
   const rangeValue = reportRange?.value || (ownRange ? requested : "last90")
-  const unknownRange = Boolean(requested) && !ownRange && !reportRange
-  const fromReports = Boolean(reportRange?.start) || unknownRange
+  const unknownRange = marked && Boolean(requested) && !ownRange && !reportRange
+  const fromReports = marked && Boolean(requested)
   useDrillNotice(unknownRange ? { range: requested } : null, unknownRange ? ["range"] : [])
   const rangeStart = reportRange?.start?.toMillis()
   const rangeEnd = reportRange?.end?.toMillis()

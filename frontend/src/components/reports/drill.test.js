@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  clearDrillParams, clientsPlan, documentsPlan, invoicesPlan, isFromReports, projectsPlan, reportHref,
   ageingBucket, clientsDrill, dealsDrill, documentsDrill, insightsRange, invoicesDrill, matchClient, matchDeal, matchInvoice, matchProject,
   messageReportsDrill, pickDrill, projectsDrill, tasksDrill, auditDrill, typeOfFile,
 } from "./drill.js"
@@ -10,13 +11,30 @@ const day = (iso) => new Date(`${iso}T00:00:00Z`).toISOString()
 const OWNER = "a".repeat(24)
 const GONE = "b".repeat(24)
 
+describe("the Reports marker", () => {
+  it("is added to a drill link that has filters, and only to those", () => {
+    expect(reportHref("/clients?tier=key")).toBe("/clients?tier=key&via=reports")
+    expect(reportHref("/clients")).toBe("/clients")
+    expect(reportHref(null)).toBeNull()
+  })
+  it("is required before any param counts as a drill", () => {
+    expect(isFromReports(new URLSearchParams("via=reports"))).toBe(true)
+    expect(pickDrill(new URLSearchParams("owner=Jane%20Doe&tier=key"), ["owner", "tier"])).toBeNull()
+    expect(pickDrill(new URLSearchParams("via=reports&tier=key"), ["owner", "tier"])).toEqual({ tier: "key" })
+  })
+  it("Clear removes the marker and every drill param, including mapped ones, and keeps the rest", () => {
+    const next = clearDrillParams(new URLSearchParams("via=reports&owner=Jane&tags=vip&q=acme&show=leads"), ["owner", "tags", "tier"])
+    expect(next.toString()).toBe("q=acme&show=leads")
+  })
+})
+
 describe("pickDrill", () => {
   it("keeps only the named, non-empty params", () => {
-    const params = new URLSearchParams("status=lead&owner=&q=x&tier=key")
+    const params = new URLSearchParams("via=reports&status=lead&owner=&q=x&tier=key")
     expect(pickDrill(params, ["status", "owner", "tier", "team"])).toEqual({ status: "lead", tier: "key" })
   })
   it("returns null when none are present", () => {
-    expect(pickDrill(new URLSearchParams("q=x"), ["status"])).toBeNull()
+    expect(pickDrill(new URLSearchParams("via=reports&q=x"), ["status"])).toBeNull()
   })
 })
 
@@ -156,5 +174,51 @@ describe("insightsRange", () => {
     expect(insightsRange(new URLSearchParams(""), now, "UTC")).toBeNull()
     expect(insightsRange(new URLSearchParams("range=custom&from=bad"), now, "UTC")).toBeNull()
     expect(insightsRange(new URLSearchParams("range=zzz"), now, "UTC")).toBeNull()
+  })
+})
+
+describe("plans: what moves onto the table's own filters", () => {
+  const JANE = "c".repeat(24)
+  const knownClients = { ownerIdToName: new Map([[JANE, "Jane Doe"]]), ownerNames: new Set(["Jane Doe"]), teamIds: new Set([OWNER]), tags: new Set(["VIP"]) }
+  it("maps an owner id to the owner's name and a tag to the tags filter; team and health stay for the rows", () => {
+    const plan = clientsPlan({ owner: JANE, tag: "vip", team: OWNER, health: "risk", tier: "key" }, knownClients)
+    expect(plan.patch).toEqual({ owner: "Jane Doe", tag: null, tags: "VIP" })
+    expect(plan.filters).toEqual({ team: OWNER, health: "at_risk" })
+    expect(plan.ignored).toEqual([])
+  })
+  it("leaves an owner already given by name alone, and is done once mapped", () => {
+    const plan = clientsPlan({ owner: "Jane Doe", tags: "VIP", tier: "key" }, knownClients)
+    expect(plan.patch).toEqual({})
+    expect(plan.ignored).toEqual([])
+  })
+  it("drops a deleted owner, an unknown name and a bad status, and says so", () => {
+    const plan = clientsPlan({ owner: GONE, status: "nope", tag: "none" }, knownClients)
+    expect(plan.patch).toEqual({ owner: null, status: null, tag: null })
+    expect(plan.ignored.sort()).toEqual(["owner", "status", "tag"])
+    expect(clientsPlan({ owner: "Nobody" }, knownClients).patch).toEqual({ owner: null })
+  })
+  const knownInvoices = { clientIdToName: new Map([[OWNER, "Acme"]]), clientNames: new Set(["Acme"]), currencies: new Set(["USD"]) }
+  it("invoices: a client id becomes the client's name; unpaid has no status column value so it moves to its own param", () => {
+    const plan = invoicesPlan({ client: OWNER, status: "unpaid", ageing: "1-30", currency: "USD" }, knownInvoices)
+    expect(plan.patch).toEqual({ client: "Acme", status: null, unpaid: "1" })
+    expect(plan.filters).toEqual({ unpaid: true, ageing: "1-30", currency: "USD" })
+    expect(invoicesPlan({ status: "overdue", client: "Acme" }, knownInvoices).patch).toEqual({})
+    expect(invoicesPlan({ client: GONE }, knownInvoices).ignored).toEqual(["client"])
+  })
+  it("invoices: unpaid keeps matching sent invoices with a balance", () => {
+    const inv = { status: "sent", totals: { state: "partly_paid", balance: 5 }, dueDate: day("2026-07-30") }
+    expect(matchInvoice({ unpaid: true }, inv, NOW)).toBe(true)
+    expect(matchInvoice({ unpaid: true }, { ...inv, totals: { state: "paid", balance: 0 } }, NOW)).toBe(false)
+  })
+  it("projects: a client id becomes the project's client name", () => {
+    const known = { clientIdToName: new Map([[OWNER, "Acme"]]), clientNames: new Set(["Acme"]) }
+    const plan = projectsPlan({ client: OWNER, overdue: "1", status: "active" }, known)
+    expect(plan.patch).toEqual({ client: "Acme" })
+    expect(plan.filters).toEqual({ overdue: true })
+  })
+  it("documents: the report's type moves off the table's own Type filter", () => {
+    expect(documentsPlan({ type: "pdf" })).toEqual({ patch: { type: null, reportType: "pdf" }, filters: { type: "pdf" }, ignored: [] })
+    expect(documentsPlan({ reportType: "pdf" }).patch).toEqual({})
+    expect(documentsPlan({ type: "movie" })).toMatchObject({ patch: { type: null }, ignored: ["type"] })
   })
 })

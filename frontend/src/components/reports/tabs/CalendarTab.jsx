@@ -1,3 +1,4 @@
+import { reportHref } from "../drill.js"
 import { Link } from "react-router-dom"
 
 import { ReportCard } from "../ReportCard.jsx"
@@ -17,7 +18,7 @@ const categories = (result) => (result.meta?.perCategory || []).map((c) => ({ ke
 const resources = (result) => (result.meta?.resources || []).map((r) => ({ key: r.id, label: r.name, value: Math.round(r.utilization * 100) }))
 const insightsLink = (result) => result.meta?.insights && (
   <p className="mt-2 text-sm">
-    <Link to={result.meta.insights} className="font-medium underline-offset-4 hover:underline">Open calendar insights</Link>
+    <Link to={reportHref(result.meta.insights)} className="font-medium underline-offset-4 hover:underline">Open calendar insights</Link>
   </p>
 )
 

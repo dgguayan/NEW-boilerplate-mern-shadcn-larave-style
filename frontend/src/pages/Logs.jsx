@@ -226,7 +226,7 @@ export default function Logs() {
         </Button>
       </PageHeader>
 
-      <DrillChip active={Boolean(drill.raw)} onClear={clearDrill} />
+      <DrillChip active={drill.active} onClear={clearDrill} />
       <div className="rounded-xl border bg-card">
         <div className="grid gap-2 border-b p-3 sm:grid-cols-2 lg:grid-cols-[minmax(12rem,1fr)_repeat(3,minmax(8rem,10rem))_auto_auto_auto]">
           <div>

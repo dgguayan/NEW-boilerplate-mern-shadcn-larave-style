@@ -12,8 +12,8 @@ import { ErrorNotice, InvoiceBadge, Metric } from "@/components/clients/shared"
 import { SortableHeader } from "@/components/data-table/columns"
 import { DataTable } from "@/components/data-table/data-table"
 import { DrillChip } from "@/components/reports/DrillChip"
-import { INVOICE_DRILL_KEYS, invoicesDrill, matchInvoice } from "@/components/reports/drill"
-import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
+import { INVOICE_DRILL_KEYS, invoicesPlan, matchInvoice } from "@/components/reports/drill"
+import { useDrill, useDrillNotice, useDrillPlan } from "@/components/reports/useDrill"
 import { SelectFilter } from "@/components/data-table/filters"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -77,17 +77,22 @@ export default function ClientInvoicesPage() {
   // A link from Reports: the clients and currencies that exist decide which of its filters can be applied.
   const parsed = useMemo(() => {
     if (!drill.raw || !allItems) return null
-    return invoicesDrill(drill.raw, {
-      clientIds: new Set(allItems.map((i) => String(i.clientId))),
+    return invoicesPlan(drill.raw, {
+      clientIdToName: new Map(allItems.filter((i) => i.clientName).map((i) => [String(i.clientId), i.clientName])),
+      clientNames: new Set(allItems.map((i) => i.clientName).filter(Boolean)),
       currencies: new Set(allItems.map((i) => i.currency || "USD")),
     })
   }, [drill.raw, allItems])
+  // The table has the status and client columns (their filters are moved onto them); the rest filter the rows here.
+  const planPending = useDrillPlan(drill, parsed)
   useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed))
   const items = useMemo(() => {
-    if (!allItems || !parsed) return drill.raw ? undefined : allItems
+    if (!allItems) return allItems
+    if (drill.raw && (!parsed || planPending)) return undefined
+    if (!parsed) return allItems
     const now = new Date()
     return allItems.filter((invoice) => matchInvoice(parsed.filters, invoice, now))
-  }, [allItems, parsed, drill.raw])
+  }, [allItems, parsed, planPending, drill.raw])
   const clientOptions = useMemo(() => [...new Set((allItems || []).map((i) => i.clientName).filter(Boolean))].sort().map((v) => ({ value: v, label: v })), [allItems])
 
   return (
@@ -102,7 +107,7 @@ export default function ClientInvoicesPage() {
         <Metric title="Overdue" value={totals ? formatMoney(totals.overdue) : "—"} icon={CalendarClock} />
         <Metric title="Paid this year" value={totals ? formatMoney(totals.paidThisYear) : "—"} icon={Banknote} />
       </div>
-      <DrillChip active={Boolean(drill.raw)} onClear={drill.clear} />
+      <DrillChip active={drill.active} onClear={drill.clear} />
       {state.error && <div className="mb-3"><ErrorNotice message={state.error} /></div>}
       {!items && !state.error && (
         <div aria-busy="true" aria-label="Loading invoices" className="grid gap-2"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div>

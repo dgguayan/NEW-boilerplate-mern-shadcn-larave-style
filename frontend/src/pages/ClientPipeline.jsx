@@ -118,7 +118,7 @@ export default function ClientPipeline() {
   const [ownerId, setOwnerId] = useState("")
   const [members, setMembers] = useState(null)
   const [clients, setClients] = useState([])
-  const drill = useDrill(DEAL_DRILL_KEYS, { keep: true })
+  const drill = useDrill(DEAL_DRILL_KEYS)
   const [version, setVersion] = useState(0)
   const [activeId, setActiveId] = useState(null)
   const [dialog, setDialog] = useState(null)
@@ -273,7 +273,7 @@ export default function ClientPipeline() {
           {(members || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
       </div>
-      <DrillChip active={Boolean(drill.raw)} onClear={clearDrill} />
+      <DrillChip active={drill.active} onClear={clearDrill} />
       {error && <div className="mb-3"><ErrorNotice message={error} /></div>}
       {!stages && !error && <div aria-busy="true" aria-label="Loading the pipeline" className="grid grid-cols-3 gap-3"><Skeleton className="h-64" /><Skeleton className="h-64" /><Skeleton className="h-64" /></div>}
       {stages && (

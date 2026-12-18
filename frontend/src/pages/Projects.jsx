@@ -13,8 +13,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ProjectsDataTable } from '@/components/projects/projects-data-table.jsx';
 import { projectAccess } from '@/components/projects/access.js';
 import { DrillChip } from '@/components/reports/DrillChip';
-import { PROJECT_DRILL_KEYS, matchProject, projectsDrill } from '@/components/reports/drill';
-import { useDrill, useDrillNotice } from '@/components/reports/useDrill';
+import { PROJECT_DRILL_KEYS, matchProject, projectsPlan } from '@/components/reports/drill';
+import { useDrill, useDrillNotice, useDrillPlan } from '@/components/reports/useDrill';
 import { ProjectDocumentsSheet } from '@/components/projects/ProjectDocumentsSheet.jsx';
 import { fetchAllPages } from '@/lib/fetch-all-pages';
 import { cn } from '@/lib/utils';
@@ -274,8 +274,14 @@ export default function Projects() {
   // A link from Reports: the clients that have projects decide which of its filters can be applied.
   const parsed = useMemo(() => {
     if (!drill.raw || !projects) return null;
-    return projectsDrill(drill.raw, { clientIds: new Set(projects.map((p) => p.clientId).filter(Boolean).map(String)) });
+    const linked = projects.filter((p) => p.clientId && p.client);
+    return projectsPlan(drill.raw, {
+      clientIdToName: new Map(linked.map((p) => [String(p.clientId), p.client])),
+      clientNames: new Set(projects.map((p) => p.client).filter(Boolean)),
+    });
   }, [drill.raw, projects]);
+  // The table has status, category, priority and client columns (moved onto them); overdue and due dates filter the rows here.
+  const planPending = useDrillPlan(drill, parsed);
   useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed));
   const visible = useMemo(() => {
     const own = linkedProject ? (projects || []).filter((project) => project._id === linkedProject) : projects;
@@ -378,10 +384,10 @@ export default function Projects() {
         </div>
       )}
 
-      <DrillChip active={Boolean(drill.raw)} onClear={drill.clear} />
+      <DrillChip active={drill.active} onClear={drill.clear} />
 
       {/* Skeleton only on first load so table state survives refreshes after edits */}
-      {(!projects || (drill.raw && !parsed)) && !error ? (
+      {(!projects || (drill.raw && (!parsed || planPending))) && !error ? (
         <div className="flex flex-col gap-2" aria-busy="true">
           <Skeleton className="h-14 w-full rounded-lg" />
           {Array.from({ length: 6 }, (_, i) => (

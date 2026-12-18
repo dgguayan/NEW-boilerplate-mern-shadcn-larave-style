@@ -13,8 +13,26 @@ const DAY_MS = 86_400_000
 const HEX = /^[0-9a-f]{24}$/i
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 
-/** The named params that are present and not empty, or null when there are none. */
+// Every link a report draws to another page carries `via=reports`. Without it a page reads its own
+// address exactly as it always did (a saved view, a bookmarked filter).
+export const MARKER = "via"
+export const MARKER_VALUE = "reports"
+export const isFromReports = (params) => params.get(MARKER) === MARKER_VALUE
+
+/** A drill link with the marker. A link with no filters (an "Other" group, a plain page) is left as it is. */
+export const reportHref = (to) => (typeof to === "string" && to.includes("?") ? `${to}&${MARKER}=${MARKER_VALUE}` : to)
+
+/** A copy of the params without the marker and the given drill params (the mapped ones too). */
+export function clearDrillParams(params, keys) {
+  const next = new URLSearchParams(params)
+  next.delete(MARKER)
+  keys.forEach((key) => next.delete(key))
+  return next
+}
+
+/** The named params that are present and not empty, or null when there are none or the link isn't from Reports. */
 export function pickDrill(params, keys) {
+  if (!isFromReports(params)) return null
   const found = {}
   for (const key of keys) {
     const value = (params.get(key) || "").trim()
@@ -54,7 +72,7 @@ const same = (a, b) => String(a ?? "") === String(b ?? "")
 
 /* ── Clients directory ─────────────────────────────────── */
 
-export const CLIENT_DRILL_KEYS = ["status", "tier", "source", "owner", "team", "tag", "health", "noContactDays"]
+export const CLIENT_DRILL_KEYS = ["status", "tier", "source", "owner", "team", "tag", "tags", "health", "noContactDays"]
 
 /** `known`: `ownerIds`, `teamIds` and `tags` are sets of what exists (null skips the check). */
 export function clientsDrill(raw, known = {}) {
@@ -92,7 +110,7 @@ export function matchClient(filters, client, now = new Date()) {
 
 /* ── Invoices ──────────────────────────────────────────── */
 
-export const INVOICE_DRILL_KEYS = ["status", "client", "currency", "ageing", "issuedFrom", "issuedTo"]
+export const INVOICE_DRILL_KEYS = ["status", "unpaid", "client", "currency", "ageing", "issuedFrom", "issuedTo"]
 export const AGEING = ["current", "1-30", "31-60", "61-90", "90+"]
 // draft, sent, paid and void are an invoice's own status; the rest are what the table shows or what a report counts together.
 const INVOICE_STATUS_DRILLS = ["draft", "sent", "paid", "void", "partly_paid", "overdue", "unpaid"]
@@ -123,9 +141,10 @@ export function invoicesDrill(raw, known = {}) {
 }
 
 export function matchInvoice(filters, invoice, now = new Date()) {
-  const { status, client, currency, ageing, issuedFrom, issuedTo } = filters
+  const { status, unpaid, client, currency, ageing, issuedFrom, issuedTo } = filters
   const totals = invoice.totals || {}
   const owed = invoice.status === "sent" && totals.balance > 0
+  if (unpaid && !owed) return false
   if (status === "overdue" && totals.state !== "overdue") return false
   if (status === "partly_paid" && totals.state !== "partly_paid") return false
   if (status === "unpaid" && !owed) return false
@@ -134,6 +153,89 @@ export function matchInvoice(filters, invoice, now = new Date()) {
   if (currency && (invoice.currency || "USD") !== currency) return false
   if (ageing && !(owed && ageingBucket(invoice.dueDate, now) === ageing)) return false
   return inDays(invoice.issueDate, issuedFrom, issuedTo)
+}
+
+// A plan says what a page does with a drill: `patch` rewrites the address (a param with a matching table
+// column is set to that column's own value, e.g. an owner id to the owner's name; null removes one), `filters`
+// are the ones the table can't express (applied to the rows), `ignored` names what couldn't be used.
+function plan(raw, rules) {
+  const patch = {}
+  const filters = {}
+  const ignored = []
+  for (const [key, value] of Object.entries(raw || {})) {
+    const rule = rules[key]
+    const result = rule?.(value)
+    if (!result) {
+      patch[key] = null
+      ignored.push(key)
+      continue
+    }
+    if (result.set) {
+      patch[key] = null
+      Object.assign(patch, result.set)
+    }
+    if (result.filter) Object.assign(filters, result.filter)
+  }
+  return { patch, filters, ignored }
+}
+const KEEP = {}
+const keepIf = (clean) => (value) => (clean(value) === undefined ? undefined : KEEP)
+const filterIf = (key, clean) => (value) => {
+  const out = clean(value)
+  return out === undefined ? undefined : { filter: { [key]: out } }
+}
+// A person or client named by id becomes their name (the table filters by name); a name stays if it exists.
+const byName = (param, ids, names) => (value) => {
+  if (HEX.test(value)) return ids?.has(value) ? { set: { [param]: ids.get(value) } } : undefined
+  return !names || names.has(value) ? KEEP : undefined
+}
+
+/** `known`: `ownerIdToName` (members), `ownerNames`, `teamIds`, `tags` (sets of what exists). */
+export function clientsPlan(raw, known = {}) {
+  const tagOf = (value) => [...(known.tags || [])].find((t) => t.toLowerCase() === value.toLowerCase())
+  return plan(raw, {
+    status: keepIf(oneOf(STATUSES)),
+    tier: keepIf(oneOf(TIERS)),
+    source: keepIf(oneOf(SOURCES)),
+    owner: byName("owner", known.ownerIdToName, known.ownerNames),
+    tag: (value) => { const t = tagOf(value); return t ? { set: { tags: t } } : undefined },
+    tags: (value) => (tagOf(value) ? KEEP : undefined),
+    team: filterIf("team", ref(known.teamIds)),
+    health: filterIf("health", oneOf(["healthy", "attention", "at_risk"], { risk: "at_risk" })),
+    noContactDays: filterIf("noContactDays", (value) => (/^\d{1,4}$/.test(value) && Number(value) > 0 ? Number(value) : undefined)),
+  })
+}
+
+/** `known`: `clientIdToName`, `clientNames`, `currencies`. */
+export function invoicesPlan(raw, known = {}) {
+  const dated = Object.fromEntries(["ageing", "currency", "issuedFrom", "issuedTo"].filter((k) => raw[k]).map((k) => [k, raw[k]]))
+  const rest = invoicesDrill(dated, { currencies: known.currencies })
+  return plan(raw, {
+    // draft, paid, void, partly_paid and overdue are the table's own status values; “sent” and “unpaid” (every invoice still owing) are not.
+    status: (value) => {
+      if (value === "sent" || value === "unpaid") return { set: { unpaid: "1" }, filter: { unpaid: true } }
+      return oneOf(["draft", "paid", "void", "partly_paid", "overdue"])(value) ? KEEP : undefined
+    },
+    unpaid: (value) => (flag(value) ? { filter: { unpaid: true } } : undefined),
+    client: byName("client", known.clientIdToName, known.clientNames),
+    currency: (value) => (rest.filters.currency ? { filter: { currency: rest.filters.currency } } : undefined),
+    ageing: (value) => (rest.filters.ageing ? { filter: { ageing: rest.filters.ageing } } : undefined),
+    issuedFrom: (value) => (rest.filters.issuedFrom ? { filter: { issuedFrom: rest.filters.issuedFrom } } : undefined),
+    issuedTo: (value) => (rest.filters.issuedTo ? { filter: { issuedTo: rest.filters.issuedTo } } : undefined),
+  })
+}
+
+/** `known`: `clientIdToName` and `clientNames`, from the projects' own client text. */
+export function projectsPlan(raw, known = {}) {
+  return plan(raw, {
+    status: keepIf(oneOf(["active", "inactive", "archived"])),
+    category: keepIf(oneOf(["development", "design", "marketing", "infrastructure", "research"])),
+    priority: keepIf(oneOf(["low", "medium", "high", "critical"])),
+    client: byName("client", known.clientIdToName, known.clientNames),
+    overdue: filterIf("overdue", flag),
+    dueFrom: filterIf("dueFrom", day),
+    dueTo: filterIf("dueTo", day),
+  })
 }
 
 /* ── Pipeline ──────────────────────────────────────────── */
@@ -204,7 +306,7 @@ export function tasksDrill(raw) {
 
 /* ── Documents ─────────────────────────────────────────── */
 
-export const DOCUMENT_DRILL_KEYS = ["type"]
+export const DOCUMENT_DRILL_KEYS = ["type", "reportType"]
 const FILE_TYPES = {
   document: ["docx", "doc", "txt", "md", "rtf"],
   spreadsheet: ["xlsx", "xls", "csv"],
@@ -221,6 +323,12 @@ export function typeOfFile(ext) {
 }
 
 export const documentsDrill = (raw) => build(raw, { type: oneOf([...Object.keys(FILE_TYPES), "other"]) })
+// The table's own Type filter groups files differently, so the report's type lives under another name.
+const FILE_TYPE = oneOf([...Object.keys(FILE_TYPES), "other"])
+export const documentsPlan = (raw) => plan(raw, {
+  type: (value) => (FILE_TYPE(value) ? { set: { reportType: value }, filter: { type: value } } : undefined),
+  reportType: filterIf("type", FILE_TYPE),
+})
 
 /* ── Audit trail and message reports ───────────────────── */
 

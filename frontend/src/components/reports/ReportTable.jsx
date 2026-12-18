@@ -1,3 +1,4 @@
+import { reportHref } from "./drill.js"
 import { Link } from "react-router-dom"
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -23,7 +24,7 @@ export function ReportTable({ rows, series, format, currency, firstColumn = "Gro
         {rows.map((row) => (
           <TableRow key={row.key}>
             <TableCell>
-              {row.drill ? <Link to={row.drill} className="font-medium underline-offset-4 hover:underline">{row.label}</Link> : row.label}
+              {row.drill ? <Link to={reportHref(row.drill)} className="font-medium underline-offset-4 hover:underline">{row.label}</Link> : row.label}
             </TableCell>
             {series.map((s) => <TableCell key={s.key} className="text-right tabular-nums">{formatValue(row[s.key], s.format || format, currency)}</TableCell>)}
             {compared && <TableCell className="text-right tabular-nums">{formatValue(row.previous, format, currency)}</TableCell>}

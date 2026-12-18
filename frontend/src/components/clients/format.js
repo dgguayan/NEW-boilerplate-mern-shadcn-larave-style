@@ -22,10 +22,13 @@ export function formatMoney(amount, currency = "USD") {
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" })
 export const formatDate = (value) => (value && !Number.isNaN(new Date(value).getTime()) ? dateFormat.format(new Date(value)) : "—")
 
-/** The search string a saved view stores: the current one without the page number. */
+/**
+ * The search string a saved view stores: the current one without the page number, the Reports marker, and
+ * the filters from a Reports link that the table has no column for (they would do nothing once reopened).
+ */
 export function viewQuery(search) {
   const params = new URLSearchParams(search)
-  params.delete("page")
+  for (const key of ["page", "via", "team", "health", "noContactDays"]) params.delete(key)
   return params.toString()
 }
 
