@@ -184,8 +184,11 @@ export async function computeFor(recipient, schedule, target, now, tick) {
       continue;
     }
     try {
-      const out = await runAs(recipient, queryFor(entry.config, { range: doc.range || undefined, filters: doc.filters, zone }), now);
-      done.push(out.result ? { entry, result: out.result } : { ...entry.layout, unavailable: true, reason: out.denied });
+      const widgetQuery = queryFor(entry.config, { range: doc.range || undefined, filters: doc.filters, zone });
+      const out = await runAs(recipient, widgetQuery, now);
+      // With no range of the dashboard's own, each widget says what period it covers (none for an as-of widget).
+      const own = doc.range || isAsOf(viewOf(entry.config)) ? null : resolveRange({ ...(applyView(widgetQuery).range || {}) }, zone, now);
+      done.push(out.result ? { entry, result: out.result, range: own && { start: own.start, end: own.end, label: own.label } } : { ...entry.layout, unavailable: true, reason: out.denied });
     } catch (err) {
       // One widget that fails (a timeout, say) is only that widget's problem: it says "error", not "no access".
       logger.error({ message: 'Report widget failed', scheduleId: schedule._id ? String(schedule._id) : undefined, widget: entry.layout.id, error: err.message });
@@ -204,7 +207,7 @@ export async function computeFor(recipient, schedule, target, now, tick) {
     kind: 'dashboard',
     name: doc.name,
     widgets: done.map((w) => (!w.result ? w : {
-      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), ...(isAsOf(viewOf(w.entry.config)) && { asOf: true }), config: w.entry.config, result: cut(w.result, Math.min(rows, each), viewOf(w.entry.config)),
+      ...w.entry.layout, chart: w.entry.widget.chart, title: w.entry.widget.title || w.entry.report?.name || null, ...(viewOf(w.entry.config) && { view: viewOf(w.entry.config) }), ...(isAsOf(viewOf(w.entry.config)) && { asOf: true }), ...(w.range && { range: w.range }), config: w.entry.config, result: cut(w.result, Math.min(rows, each), viewOf(w.entry.config)),
     })),
   });
   return { range: range && { start: range.start, end: range.end, label: range.label }, data: fit(shape) };

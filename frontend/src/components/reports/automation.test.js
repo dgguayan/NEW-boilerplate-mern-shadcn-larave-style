@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   alertBlock, alertBody, alertToDraft, canAutomate, canShareLinks, conditionText, emptyAlert, emptySchedule, formatInZone, linkStatus, nextRunText,
   runNowOutcome, scheduleBlock, scheduleBody, scheduleText, scheduleToDraft, SHARE_WARNING, shareNotes, shareBody, shortenedWidgets, lastRunText, alertState, RANGE_CHOICES, scheduleState, notificationLink,
+  afterRunNow, changedBody, missingRecipients, unknownOutcome, UNKNOWN_OUTCOME,
 } from "./automation.js"
 
 const catalog = {
@@ -82,7 +83,7 @@ describe("what a schedule row says", () => {
     expect(scheduleState({ ...base, active: false, pausedReason: "report-unavailable" })).toMatch(/deleted or isn’t shared with its owner/)
     expect(scheduleState({ ...base, active: false, pausedReason: "owner-inactive" })).toMatch(/owner’s account is inactive/)
     expect(scheduleState({ ...base, active: false, pausedReason: "bad-schedule" })).toMatch(/can’t be worked out/)
-    expect(scheduleState({ ...base, active: false })).toBe("Paused by its owner.")
+    expect(scheduleState({ ...base, active: false })).toBe("Paused. Resume it to send again.")
     expect(scheduleState(base)).toBe("")
   })
   it("shows the last run, or that there has been none, and keeps the last error visible", () => {
@@ -170,6 +171,7 @@ describe("what an alert row says", () => {
     expect(alertState({ active: true, unavailable: "money", lastError: null })).toBe("You can’t see this alert’s figures: it needs access to money figures.")
     expect(alertState({ active: true, unavailable: "access", lastError: null })).toBe("You no longer have access to this alert’s data.")
     expect(alertState({ active: false, unavailable: null, lastError: null })).toBe("Off")
+    expect(alertState({ active: false, unavailable: null, lastError: "This check failed." })).toBe("Off. Last check: This check failed.")
     expect(alertState({ active: true, unavailable: null, lastError: "Something went wrong." })).toBe("Last check: Something went wrong.")
     expect(alertState({ active: true, unavailable: null, lastError: null })).toBe("")
   })
@@ -207,14 +209,66 @@ describe("share links", () => {
 describe("where a notification opens", () => {
   it("opens the snapshot a scheduled report carries, or Reports for a notice without one", () => {
     expect(notificationLink({ type: "report_scheduled", link: "/reports/snapshots/abc" })).toBe("/reports/snapshots/abc")
-    expect(notificationLink({ type: "report_scheduled", link: "/reports" })).toBe("/reports")
+    expect(notificationLink({ type: "report_scheduled", link: "/reports" })).toBe("/reports?tab=saved")
+    expect(notificationLink({ type: "report_alert", link: "/reports" })).toBe("/reports?tab=saved")
   })
   it("opens an alert on the records behind it, marked as from Reports; a link with no filters stays as it is", () => {
     expect(notificationLink({ type: "report_alert", link: "/clients/invoices?status=overdue" })).toBe("/clients/invoices?status=overdue&via=reports")
-    expect(notificationLink({ type: "report_alert", link: "/reports" })).toBe("/reports")
+    expect(notificationLink({ type: "report_alert", link: "/clients" })).toBe("/clients")
   })
   it("leaves every other kind alone", () => {
     expect(notificationLink({ type: "team_mention", link: "/teams/1?x=2" })).toBe("/teams/1?x=2")
     expect(notificationLink({ type: "document_shared", link: null })).toBeNull()
+  })
+})
+
+describe("fix round: edits send only what changed", () => {
+  const alert = { name: "A", config: { dataset: "clients", measure: "count", filters: {}, range: { preset: "last90" } }, condition: "above", threshold: 3, timeZone: "UTC", checkEvery: "day", cooldownHours: 24, recipients: [{ id: "u1", name: "U" }, { id: "u2", name: "V" }] }
+  it("a rename sends only the name: the config stays out, so the cooldown is not reset", () => {
+    const draft = { ...alertToDraft(alert), name: "B" }
+    expect(changedBody(alertBody(alertToDraft(alert)), alertBody(draft))).toEqual({ name: "B" })
+  })
+  it("a changed filter sends the whole config, and recipients compare as a set", () => {
+    const draft = { ...alertToDraft(alert), filters: { tier: "key" }, recipients: ["u2", "u1"] }
+    const out = changedBody(alertBody(alertToDraft(alert)), alertBody(draft))
+    expect(Object.keys(out)).toEqual(["config"])
+  })
+  it("nothing changed sends nothing", () => {
+    expect(changedBody(alertBody(alertToDraft(alert)), alertBody(alertToDraft(alert)))).toEqual({})
+  })
+  it("works for schedules", () => {
+    const schedule = { frequency: "weekly", weekday: 1, monthDay: null, hour: 8, timeZone: "UTC", recipients: [{ id: "u1", name: "U" }] }
+    expect(changedBody(scheduleBody(scheduleToDraft(schedule)), scheduleBody({ ...scheduleToDraft(schedule), hour: 9 }))).toEqual({ hour: 9 })
+  })
+})
+
+describe("fix round: recipients no longer in the member list", () => {
+  it("lists chosen people who are missing, with their stored name, and nobody else", () => {
+    const members = [{ id: "u1", name: "U" }]
+    expect(missingRecipients(members, ["u1", "u9"], [{ id: "u9", name: "Gone Person" }])).toEqual([{ id: "u9", name: "Gone Person" }])
+    expect(missingRecipients(members, ["u8"], [])).toEqual([{ id: "u8", name: "A former member" }])
+    expect(missingRecipients(null, ["u8"], [])).toEqual([])
+  })
+})
+
+describe("fix round: after Run now paused the schedule", () => {
+  const schedule = { id: "s", active: true, pausedReason: null, lastError: null }
+  it("shows it paused with the real reason", () => {
+    const out = afterRunNow(schedule, { sent: 0, skipped: [], failed: 0, paused: true, pausedReason: "owner-inactive" })
+    expect(out).toMatchObject({ active: false, pausedReason: "owner-inactive" })
+    expect(scheduleState(out)).toMatch(/owner’s account is inactive/)
+  })
+  it("leaves an unpaused schedule as it was", () => {
+    expect(afterRunNow(schedule, { sent: 1, skipped: [], failed: 0, paused: false })).toBe(schedule)
+  })
+})
+
+describe("fix round: an answer that never came", () => {
+  it("is unknown only when the server did not answer", () => {
+    expect(unknownOutcome({ code: "ECONNABORTED", message: "timeout of 10000ms exceeded" })).toBe(true)
+    expect(unknownOutcome({ message: "Network Error" })).toBe(true)
+    expect(unknownOutcome({ response: { status: 500 } })).toBe(false)
+    expect(unknownOutcome({ code: "ERR_CANCELED" })).toBe(false)
+    expect(UNKNOWN_OUTCOME).toMatch(/can’t tell/)
   })
 })

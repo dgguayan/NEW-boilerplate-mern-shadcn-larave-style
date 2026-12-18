@@ -392,7 +392,9 @@ test('the public payload holds no ids, emails, drill links or tenant data: chart
   const dashboard = (await open(tokenOf(await share('Alice', { dashboardId: board.id })))).body.data;
   assert.equal(dashboard.data.kind, 'dashboard');
   assert.equal(dashboard.data.widgets.length, 3);
-  assert.deepEqual(Object.keys(dashboard.data.widgets[0]).sort(), ['chart', 'h', 'result', 'title', 'w', 'x', 'y']);
+  assert.deepEqual(Object.keys(dashboard.data.widgets[0]).sort(), ['chart', 'h', 'range', 'result', 'title', 'w', 'x', 'y']);
+  assert.deepEqual(Object.keys(dashboard.data.widgets[0].range).sort(), ['end', 'label', 'start']);
+  assert.match(dashboard.data.widgets[0].range.label, /\d{4}/);
   assert.ok(!JSON.stringify(dashboard).includes('first'));
   assert.ok(!JSON.stringify(dashboard).includes('test-admin-only'));
 });
@@ -629,4 +631,18 @@ test('labels: a name like logo@2x.png is kept, an email is "Hidden", and so is t
   const report = await save('Alice', CLIENTS, { name: 'Mail jo@acme.com' });
   const link = await share('Alice', { savedReportId: report.id });
   assert.equal((await open(tokenOf(link))).body.data.title, 'Hidden');
+});
+
+test('a dashboard share gives each widget its own period only when the dashboard sets none, and an old copy without it still opens', async () => {
+  const own = await dash('Admin', [widget('a', { config: { ...CLIENTS, range: { preset: 'last30' } }, chart: 'bar', title: 'Own' })], { range: { preset: 'last90' } });
+  const withRange = (await open(tokenOf(await share('Alice', { dashboardId: own.id })))).body.data;
+  assert.equal(withRange.data.widgets[0].range, undefined);
+  const free = await dash('Admin', [widget('a', { config: { ...CLIENTS, range: { preset: 'last30' } }, chart: 'bar', title: 'Free' })]);
+  const link = await share('Alice', { dashboardId: free.id });
+  assert.ok((await open(tokenOf(link))).body.data.data.widgets[0].range.label);
+  // A copy made before widgets kept a period has none, and opens as it did.
+  await ReportShareLink.updateOne({ _id: link.id }, { $unset: { 'snapshot.data.widgets.0.range': '' } });
+  const old = await open(tokenOf(link));
+  assert.equal(old.status, 200);
+  assert.equal(old.body.data.data.widgets[0].range, undefined);
 });

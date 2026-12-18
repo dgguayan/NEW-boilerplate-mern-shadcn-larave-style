@@ -29,11 +29,15 @@ export function SingleNumberFields({ catalog, draft, people, set, autoFocus = fa
     }
     if (f.kind === "enum" || f.kind === "reference") {
       const options = f.kind === "enum" ? f.options : refs[f.ref] || []
+      // A stored choice that is not in the list any more (a deleted client, a deactivated person) is still sent: show it, so it can be cleared.
+      const stored = draft.filters[f.key] ? String(draft.filters[f.key]) : ""
+      const unknown = stored && (f.kind === "enum" || options.length > 0) && !options.some((o) => String(o.value) === stored)
       return (
         <Field key={f.key} label={required ? `${f.label} (required)` : f.label}>
           {(fid) => (
             <select id={fid} className={fieldClass} value={draft.filters[f.key] ? String(draft.filters[f.key]) : ""} onChange={(e) => setFilter(f.key, e.target.value)} required={required}>
               <option value="">{required ? "Choose one" : "Any"}</option>
+              {unknown && <option value={stored}>Unknown (no longer available)</option>}
               {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           )}

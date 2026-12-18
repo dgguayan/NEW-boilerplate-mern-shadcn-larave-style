@@ -6,7 +6,7 @@ import { createShareLink, errorMessage, getDashboard, getSaved } from "@/api/rep
 import { ErrorNotice } from "@/components/clients/shared.jsx"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { announceAutomationsChanged, formatInZone, holdsMoney, SHARE_DAYS, SHARE_WARNING, shareBody, shareNotes, shortenedWidgets } from "./automation.js"
+import { announceAutomationsChanged, formatInZone, holdsMoney, UNKNOWN_OUTCOME, unknownOutcome, SHARE_DAYS, SHARE_WARNING, shareBody, shareNotes, shortenedWidgets } from "./automation.js"
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 export const linkAddress = (url) => `${window.location.origin}${url}`
@@ -73,7 +73,8 @@ export function ShareDialog({ target, catalog, onClose, onCreated }) {
       announceAutomationsChanged()
       onCreated?.(made)
     } catch (err) {
-      setError(errorMessage(err, "Couldn’t create the link."))
+      // A link may well have been made even though the answer never came: say so, and show the lists, which are the truth.
+      if (unknownOutcome(err)) { setError(`${UNKNOWN_OUTCOME} A link may have been created; it would be listed under Share links.`); announceAutomationsChanged() } else setError(errorMessage(err, "Couldn’t create the link."))
     }
     setBusy(false)
   }

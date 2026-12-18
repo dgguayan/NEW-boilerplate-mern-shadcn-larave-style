@@ -1115,3 +1115,19 @@ test('the due scans have their indexes', async () => {
   assert.ok((await named(ReportAlert)).includes('alert_due'));
   assert.ok((await named(ReportSnapshot)).includes('snapshot_run_unique'));
 });
+
+test('a dashboard snapshot with no range of its own stores each widget\u2019s period, and one with a range stores none per widget', async () => {
+  const free = await call('Alice', 'POST', '/reports/dashboards', { name: 'Periods', visibility: 'tenant', widgets: [{ id: 'w', x: 0, y: 0, w: 4, h: 3, config: { ...CLIENTS, range: { preset: 'last30' } } }] }, 201);
+  const made = await schedule('Alice', { dashboardId: free.id, recipients: ids('Alice') });
+  await due(made.id);
+  await runReportJobs(new Date());
+  const [snap] = await snapshotsOf(made.id);
+  assert.ok(snap.data.widgets[0].range.label);
+  assert.ok(snap.data.widgets[0].range.start && snap.data.widgets[0].range.end);
+  const set = await call('Alice', 'POST', '/reports/dashboards', { name: 'Own range', visibility: 'tenant', range: { preset: 'last90' }, widgets: [{ id: 'w', x: 0, y: 0, w: 4, h: 3, config: CLIENTS }] }, 201);
+  const second = await schedule('Alice', { dashboardId: set.id, recipients: ids('Alice') });
+  await due(second.id);
+  await runReportJobs(new Date());
+  const [two] = await snapshotsOf(second.id);
+  assert.equal(two.data.widgets[0].range, undefined);
+});

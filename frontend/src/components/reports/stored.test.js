@@ -38,7 +38,7 @@ describe("separate currencies", () => {
     expect(first.currency).toBe("EUR")
     expect(storedCurrencies(first)).toEqual([])
     expect(storedCurrencies(storedCard({ chart: "bar", title: "T", result }))).toEqual(["USD", "EUR"])
-    expect(storedCard({ chart: "bar", title: "T", result }).others).toEqual(["EUR"])
+    expect(storedCard({ chart: "bar", title: "T", result }).others).toEqual([])
   })
   it("keeps the as-of project views apart by currency too", () => {
     const rows = [{ keys: { status: { value: "~0", label: "Active" } }, value: 3, currency: "USD" }, { keys: { status: { value: "~0", label: "Active" } }, value: 8, currency: "EUR" }]
@@ -133,5 +133,91 @@ describe("the dashboard layout of a stored page", () => {
     const out = storedLayout([{ id: "b", x: 6, y: 0, w: 6 }, { id: "a", x: 0, y: 0, w: 99 }, { id: "c", x: 0, y: 3 }])
     expect(out.map((w) => w.id)).toEqual(["a", "b", "c"])
     expect(out.map((w) => w.span)).toEqual([12, 6, 12])
+  })
+})
+
+// ---- each currency keeps its own amount (fix round 1)
+const eachView = (await import("./views.jsx"))
+describe("the picked currency prints its own amount", () => {
+  const amounts = (card) => card.rows.map((r) => r.value)
+  it("a number reads totals.byCurrency, not the first currency", () => {
+    const result = { rows: [], totals: { value: 1000, byCurrency: { USD: 1000, EUR: 50 } }, meta: { measure: "collected", format: "money", currency: "USD", currencies: ["USD", "EUR"] } }
+    const usd = storedCard({ chart: "number", title: "T", result })
+    const eur = storedCard({ chart: "number", title: "T", result, currency: "EUR" })
+    expect(storedCurrencies(usd)).toEqual(["USD", "EUR"])
+    expect(usd.headline).toBe("$1,000.00")
+    expect(eur.headline).toBe("€50.00")
+  })
+  it("starts on the biggest currency (the first listed), not on whichever the totals list first", () => {
+    const result = { rows: [], totals: { value: 1000, byCurrency: { EUR: 50, USD: 1000 } }, meta: { measure: "collected", format: "money", currencies: ["USD", "EUR"] } }
+    const card = storedCard({ chart: "number", title: "T", result })
+    expect(card.currency).toBe("USD")
+    expect(card.headline).toBe("$1,000.00")
+  })
+  it("a plain chart and two groupings filter rows by currency", () => {
+    const grouped = (label, split, value, currency) => ({ keys: { date: { value: label, label }, status: { value: split, label: split } }, value, currency })
+    const result = money([grouped("Jan", "paid", 100, "USD"), grouped("Jan", "open", 40, "USD"), grouped("Jan", "paid", 7, "EUR"), grouped("Jan", "open", 3, "EUR")], { dims: ["date", "status"] })
+    const eur = storedCard({ chart: "stackedBar", title: "T", result, currency: "EUR" })
+    expect(eur.rows).toHaveLength(1)
+    expect(eur.rows[0].paid).toBe(7)
+    expect(eur.rows[0].open).toBe(3)
+    expect(storedCard({ chart: "bar", title: "T", result: money([row("Jan", 100, "USD"), row("Jan", 9, "EUR")]), currency: "EUR" }).rows.map((r) => r.value)).toEqual([9])
+  })
+  it("a special report holds one currency: no picker, its own meta.currency, and 'Also in' as text", () => {
+    const result = { rows: [], totals: {}, meta: { currency: "USD", currencies: ["USD", "EUR"] }, topClients: [{ client: { name: "Acme" }, revenue: 1000 }] }
+    const card = storedCard({ view: "revenue.topClients", result, currency: "EUR" })
+    expect(storedCurrencies(card)).toEqual([])
+    expect(card.currency).toBe("USD")
+    expect(card.others).toEqual(["EUR"])
+  })
+  it("a list whose rows carry currencies keeps only the picked one", () => {
+    const rows = [{ keys: {}, value: 1000, currency: "USD", label: "a" }, { keys: {}, value: 50, currency: "EUR", label: "b" }]
+    const card = storedCard({ view: "revenue.topClients", result: { rows: [], totals: {}, meta: { currency: "USD", currencies: ["USD", "EUR"] }, topClients: rows.map((r) => ({ client: { name: r.label }, revenue: r.value, currency: r.currency })) }, currency: "EUR" })
+    expect(card.rows.map((r) => r.revenue)).toEqual([50])
+  })
+  it("every view and every money shape: a picker is offered only when both currencies are held, and the amounts differ per currency", () => {
+    const keys = Object.keys(eachView.VIEWS || {})
+    for (const key of keys) {
+      const rowOf = (currency, value) => ({ keys: { date: { value: "Jan", label: "Jan" } }, value, currency, label: "x", key: "x", client: { name: "x" }, revenue: value, collected: value, outstanding: value, amount: value, total: value })
+      const result = { rows: [rowOf("USD", 1000), rowOf("EUR", 50)], totals: {}, meta: { format: "money", currency: "USD", currencies: ["USD", "EUR"] } }
+      const usd = storedCard({ view: key, title: "T", result, currency: "USD" })
+      const eur = storedCard({ view: key, title: "T", result, currency: "EUR" })
+      if (usd.kind === "chart" && usd.unit === "money") expect([key, amounts(usd), amounts(eur)]).toEqual([key, [1000], [50]])
+      if (storedCurrencies(usd).length) expect(storedCurrencies(eur)).toEqual(["USD", "EUR"])
+    }
+  })
+  it("never offers a picker when only one currency has rows", () => {
+    const result = money([row("Jan", 100, "USD")], { currencies: ["USD", "EUR"] })
+    const card = storedCard({ chart: "bar", title: "T", result })
+    expect(storedCurrencies(card)).toEqual([])
+    expect(card.others).toEqual(["EUR"])
+  })
+})
+
+describe("stored cards follow the saved chart and grouping", () => {
+  it("a funnel view saved as a bar is drawn as a bar", () => {
+    const view = Object.keys(eachView.VIEWS || {}).find((k) => eachView.viewDef(k)?.chart === "funnel")
+    if (!view) return
+    const result = { rows: [{ keys: { stage: { value: "a", label: "A" } }, value: 3 }], totals: {}, meta: { dims: ["stage"] } }
+    expect(storedCard({ view, chart: "bar", title: "T", result }).type).toBe("bar")
+  })
+  it("a view grouped another way does not keep its own first column", () => {
+    const view = Object.keys(eachView.VIEWS || {}).find((k) => eachView.viewDef(k)?.firstColumn && eachView.viewDef(k)?.groupBy)
+    if (!view) return
+    const other = eachView.viewDef(view).groupBy.join() === "status" ? "priority" : "status"
+    const result = { rows: [{ keys: { [other]: { value: "a", label: "A" } }, value: 3 }], totals: {}, meta: { dims: [other] } }
+    expect(storedCard({ view, chart: "bar", title: "T", result }).firstColumn).not.toBe(eachView.viewDef(view).firstColumn)
+  })
+})
+
+describe("small stored-card wording", () => {
+  it("a shortened list with no rows says so", () => {
+    const card = storedCard({ view: "revenue.topClients", result: { rows: [], totals: {}, rowsTruncated: true, meta: { currency: "USD" }, topClients: [] } })
+    expect(card.kind).toBe("empty")
+    expect(card.emptyText).toMatch(/shortened/)
+  })
+  it("an as-of card does not say 'as they are now'", () => {
+    const card = storedCard({ view: "projects.byStatus", asOf: true, title: "T", result: { rows: [], totals: {}, meta: {} } })
+    expect(card.description || "").not.toMatch(/as they are now/)
   })
 })

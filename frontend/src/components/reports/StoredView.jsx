@@ -15,9 +15,9 @@ const SHORTENED = "This list is shortened: only the first rows were kept."
  * no export, no notes. Money is shown in one currency at a time; with several, a picker chooses which. `asOf` says it shows figures as of
  * the day the snapshot was taken, with `takenAt`.
  */
-export function StoredCard({ view, chart, title, result, unavailable, asOf, takenAt, zone, className }) {
+export function StoredCard({ view, chart, title, result, unavailable, asOf, takenAt, zone, range, className }) {
   const [picked, setPicked] = useState("")
-  const card = useMemo(() => storedCard({ view, chart, title, result, unavailable, currency: picked }), [view, chart, title, result, unavailable, picked])
+  const card = useMemo(() => storedCard({ view, chart, title, result, unavailable, currency: picked, asOf }), [view, chart, title, result, unavailable, picked, asOf])
   const currencies = storedCurrencies(card)
   const series = card.kind === "chart" && card.compared && !["donut", "funnel"].includes(card.type) ? [...card.series, { key: "previous", label: "Previous period" }] : card.series
 
@@ -28,6 +28,7 @@ export function StoredCard({ view, chart, title, result, unavailable, asOf, take
           <h2 className="text-sm font-semibold">{card.title}</h2>
           {card.description && <p className="text-xs text-muted-foreground">{card.description}</p>}
           {asOf && <p className="text-xs text-muted-foreground">{asOfText(takenAt, zone)}</p>}
+          {!asOf && range?.label && <p className="text-xs text-muted-foreground">{range.label}</p>}
         </div>
         {currencies.length > 1 && (
           <Select value={card.currency || ""} onValueChange={setPicked}>
@@ -81,7 +82,7 @@ export function StoredView({ data, name, takenAt, zone }) {
       <div className="grid gap-4 lg:grid-cols-12">
         {widgets.map((w, index) => (
           <StoredCard
-            key={w.id ?? index} view={w.view} chart={w.chart} title={w.title} result={w.result} unavailable={w.unavailable ? w.reason : undefined} asOf={w.asOf} takenAt={takenAt} zone={zone}
+            key={w.id ?? index} view={w.view} chart={w.chart} title={w.title} result={w.result} unavailable={w.unavailable ? w.reason : undefined} asOf={w.asOf} range={w.range} takenAt={takenAt} zone={zone}
             className={SPAN[w.span]}
           />
         ))}

@@ -7,7 +7,7 @@ import { fieldClass } from "@/components/admin/shared"
 import { ErrorNotice, Field } from "@/components/clients/shared.jsx"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { announceAutomationsChanged, alertBlock, alertBody, alertNowQuery, alertToDraft, CHECKS, CONDITIONS, emptyAlert, RANGE_CHOICES } from "./automation.js"
+import { announceAutomationsChanged, alertBlock, changedBody, alertBody, alertNowQuery, alertToDraft, CHECKS, CONDITIONS, emptyAlert, RANGE_CHOICES } from "./automation.js"
 import { formatChange, formatValue } from "./format.js"
 import { canPreview, changeGoal, isMoneyGoal } from "./goalView.js"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
@@ -59,7 +59,10 @@ export function AlertDialog({ alert, catalog, people, zone, onClose, onSaved }) 
     setBusy(true)
     setError("")
     try {
-      const out = alert ? await updateAlert(alert.id, alertBody(draft)) : await createAlert(alertBody(draft))
+      // An edit sends only what changed: the whole config would restart the alert’s cooldown and run it at once.
+      const patch = alert ? changedBody(alertBody(alertToDraft(alert)), alertBody(draft)) : null
+      if (alert && !Object.keys(patch).length) { toast("Nothing was changed"); return onClose() }
+      const out = alert ? await updateAlert(alert.id, patch) : await createAlert(alertBody(draft))
       toast.success(alert ? "Alert saved" : "Alert created", alert ? undefined : { description: "It is checked as soon as the next job runs." })
       announceAutomationsChanged()
       onSaved(out)
@@ -109,7 +112,7 @@ export function AlertDialog({ alert, catalog, people, zone, onClose, onSaved }) 
               </select>
             )}
           </Field>
-          <RecipientPicker members={members} failed={failed} value={draft.recipients} onChange={(next) => set({ recipients: next })} label="Tell" />
+          <RecipientPicker members={members} failed={failed} known={alert?.recipients} value={draft.recipients} onChange={(next) => set({ recipients: next })} label="Tell" />
           <p className="text-xs text-muted-foreground">People who can’t open this data aren’t told, and never see its value.</p>
           <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm" role="status" aria-live="polite">
             {reading.status === "idle" && (money ? "Choose a currency to see the value now." : "Choose what to measure to see the value now.")}
@@ -123,6 +126,7 @@ export function AlertDialog({ alert, catalog, people, zone, onClose, onSaved }) 
               </>
             )}
           </p>
+          {alert && !alert.mine && <p className="text-xs text-muted-foreground">The value above is read as you. The alert itself is checked as {alert.ownerName || "its owner"}, who may see more or less.</p>}
           {error && <ErrorNotice message={error} />}
         </form>
         <DialogFooter>

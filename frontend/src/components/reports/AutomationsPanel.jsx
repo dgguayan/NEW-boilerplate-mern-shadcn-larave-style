@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useAuth } from "@/hooks/useAuth"
-import { alertState, AUTOMATIONS_CHANGED, canAutomate, canShareLinks, conditionText, formatInZone, lastRunText, linkStatus, nextRunText, runNowOutcome, scheduleState, scheduleText } from "./automation.js"
+import { alertState, AUTOMATIONS_CHANGED, canAutomate, canShareLinks, conditionText, formatInZone, lastRunText, linkStatus, UNKNOWN_OUTCOME, unknownOutcome, nextRunText, runNowOutcome, scheduleState, scheduleText } from "./automation.js"
 import { AlertDialog } from "./AlertDialog.jsx"
 import { entryOf, measureOptions } from "./builder.js"
 import { formatValue } from "./format.js"
@@ -96,7 +96,10 @@ export function AutomationsPanel() {
     return () => window.removeEventListener(AUTOMATIONS_CHANGED, again)
   }, [reloadSchedules, reloadAlerts, reloadLinks, reloadSnapshots])
 
-  const fail = (err, fallback) => toast.error(errorMessage(err, fallback))
+  const reloadAll = () => { reloadSchedules(); reloadAlerts(); reloadLinks(); reloadSnapshots() }
+  // A failed action may still have changed something (or the lists were stale): the lists are read again, and a lost answer says so.
+  const fail = (err, fallback) => { toast.error(unknownOutcome(err) ? UNKNOWN_OUTCOME : errorMessage(err, fallback)); reloadAll() }
+  const [running, setRunning] = useState(() => new Set())
 
   const toggleSchedule = async (item) => {
     try {
@@ -106,12 +109,18 @@ export function AutomationsPanel() {
     } catch (err) { fail(err, "Couldn’t change this schedule.") }
   }
   const runNow = async (item) => {
+    if (running.has(item.id)) return
+    setRunning((old) => new Set(old).add(item.id))
+    const progress = toast.loading(`Sending “${targetName(item.target)}”…`)
     try {
       const outcome = runNowOutcome(await runScheduleNow(item.id))
       toast[outcome.tone === "success" ? "success" : outcome.tone === "warning" ? "warning" : "error"](outcome.text)
       reloadSchedules()
       reloadSnapshots()
-    } catch (err) { fail(err, "Couldn’t send this report.") }
+    } catch (err) { fail(err, "Couldn’t send this report.") } finally {
+      toast.dismiss(progress)
+      setRunning((old) => { const next = new Set(old); next.delete(item.id); return next })
+    }
   }
   const askDeleteSchedule = (item) => setConfirm({
     title: `Delete the schedule for “${targetName(item.target)}”?`, description: "It stops sending. Reports already sent stay with the people who got them.", action: "Delete schedule", destructive: true,
@@ -178,7 +187,7 @@ export function AutomationsPanel() {
                   <TableCell>
                     <Actions label={`the schedule for ${targetName(item.target)}`}>
                       <DropdownMenuItem onSelect={() => setDialog({ kind: "schedule", schedule: item })}><Pencil aria-hidden="true" /> Edit</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => runNow(item)}><Send aria-hidden="true" /> Run now</DropdownMenuItem>
+                      <DropdownMenuItem disabled={running.has(item.id)} onSelect={() => runNow(item)}><Send aria-hidden="true" /> {running.has(item.id) ? "Sending…" : "Run now"}</DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onSelect={() => askDeleteSchedule(item)}><Trash2 aria-hidden="true" /> Delete</DropdownMenuItem>
                     </Actions>

@@ -55,7 +55,7 @@ export const listSchedules = ({ signal } = {}) => data(api.get(`${base}/schedule
 export const createSchedule = (body) => data(api.post(`${base}/schedules`, body))
 export const updateSchedule = (id, body) => data(api.patch(`${base}/schedules/${id}`, body))
 export const deleteSchedule = (id) => data(api.delete(`${base}/schedules/${id}`))
-export const runScheduleNow = (id) => data(api.post(`${base}/schedules/${id}/run-now`))
+export const runScheduleNow = (id) => data(api.post(`${base}/schedules/${id}/run-now`, undefined, { timeout: 120000 }))
 
 /** Alerts (a single number and a condition), same owner rules as schedules. */
 export const listAlerts = ({ signal } = {}) => data(api.get(`${base}/alerts`, { signal }))
@@ -69,7 +69,7 @@ export const getSnapshot = (id, { signal } = {}) => data(api.get(`${base}/snapsh
 
 /** Share links: the creator's (an administrator sees all). `url` and `token` come only on one's own, and the full link is shown once. */
 export const listShareLinks = ({ signal } = {}) => data(api.get(`${base}/share-links`, { signal }))
-export const createShareLink = (body) => data(api.post(`${base}/share-links`, body))
+export const createShareLink = (body) => data(api.post(`${base}/share-links`, body, { timeout: 120000 }))
 export const revokeShareLink = (id) => data(api.post(`${base}/share-links/${id}/revoke`))
 
 // The page behind a share link has no account: this client sends no sign-in token and no cookie, and never retries

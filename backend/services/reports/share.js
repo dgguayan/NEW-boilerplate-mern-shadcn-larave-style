@@ -125,7 +125,7 @@ export function publicData(data) {
   if (data?.kind === 'dashboard') {
     const widgets = (data.widgets || []).filter((w) => w?.result).map((w) => {
       const view = knownView(w.view);
-      return { x: w.x, y: w.y, w: w.w, h: w.h, chart: clean(w.chart, 'chart') ?? null, title: w.title == null ? null : label(w.title), ...(view && { view }), ...(isAsOf(view) && { asOf: true }), result: cleanResult(w.result, view) };
+      return { x: w.x, y: w.y, w: w.w, h: w.h, chart: clean(w.chart, 'chart') ?? null, title: w.title == null ? null : label(w.title), ...(view && { view }), ...(isAsOf(view) && { asOf: true }), ...(!isAsOf(view) && w.range?.label && { range: cleanRange(w.range) }), result: cleanResult(w.result, view) };
     });
     return { kind: 'dashboard', widgets };
   }

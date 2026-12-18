@@ -8,7 +8,7 @@ import { ErrorNotice, Field } from "@/components/clients/shared.jsx"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
-import { announceAutomationsChanged, emptySchedule, FREQUENCIES, nextRunText, runNowOutcome, scheduleBlock, scheduleBody, scheduleState, scheduleToDraft, WEEKDAYS } from "./automation.js"
+import { afterRunNow, announceAutomationsChanged, changedBody, emptySchedule, FREQUENCIES, nextRunText, runNowOutcome, scheduleBlock, scheduleBody, scheduleState, scheduleToDraft, UNKNOWN_OUTCOME, unknownOutcome, WEEKDAYS } from "./automation.js"
 import { RecipientPicker, useMembers } from "./RecipientPicker.jsx"
 
 const ZONES = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []
@@ -42,8 +42,10 @@ export function ScheduleDialog({ target, schedule, zone, onClose, onChanged }) {
     setBusy("save")
     setError("")
     try {
+      const patch = current ? changedBody(scheduleBody(scheduleToDraft(current)), scheduleBody(draft)) : null
+      if (current && !Object.keys(patch).length) { toast("Nothing was changed"); return onClose() }
       const out = current
-        ? await updateSchedule(current.id, scheduleBody(draft))
+        ? await updateSchedule(current.id, patch)
         : await createSchedule(scheduleBody(draft, kind === "dashboard" ? { dashboardId: target.id } : { savedReportId: target.id }))
       toast.success(current ? "Schedule saved" : "Schedule created", current ? undefined : { description: "Manage it under Automations in Saved." })
       announceAutomationsChanged()
@@ -77,13 +79,16 @@ export function ScheduleDialog({ target, schedule, zone, onClose, onChanged }) {
     try {
       const result = await runScheduleNow(current.id)
       setOutcome(runNowOutcome(result))
+      setCurrent((old) => afterRunNow(old, result))
       announceAutomationsChanged()
       onChanged?.()
     } catch (err) {
-      setError(errorMessage(err, "Couldn’t send this report."))
+      if (unknownOutcome(err)) { setError(UNKNOWN_OUTCOME); announceAutomationsChanged() } else setError(errorMessage(err, "Couldn’t send this report."))
     }
     setBusy("")
   }
+  // Run now sends the schedule as it is saved: edits not yet saved would be ignored, so it waits for them.
+  const unsaved = current ? Object.keys(changedBody(scheduleBody(scheduleToDraft(current)), scheduleBody(draft))).length > 0 : false
 
   const state = current ? scheduleState(current) : ""
   return (
@@ -119,7 +124,7 @@ export function ScheduleDialog({ target, schedule, zone, onClose, onChanged }) {
               </select>
             )}
           </Field>
-          <RecipientPicker members={members} failed={failed} value={draft.recipients} onChange={(next) => set({ recipients: next })} label="Send it to" />
+          <RecipientPicker members={members} failed={failed} known={schedule?.recipients} value={draft.recipients} onChange={(next) => set({ recipients: next })} label="Send it to" />
           <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm">
             Each person is sent the {kind} as <strong>they</strong> can see it. Someone who can’t open it, or its money figures, is skipped and you are told.
             {kind === "dashboard" && " Widgets a person can’t open are left out of their copy."}
@@ -133,11 +138,12 @@ export function ScheduleDialog({ target, schedule, zone, onClose, onChanged }) {
                   {busy === "toggle" ? <LoaderCircle className="animate-spin" data-icon="inline-start" /> : current.active ? <Pause data-icon="inline-start" /> : <Play data-icon="inline-start" />}
                   {current.active ? "Pause" : "Resume"}
                 </Button>
-                <Button type="button" size="sm" variant="outline" onClick={runNow} disabled={Boolean(busy)}>
+                <Button type="button" size="sm" variant="outline" onClick={runNow} disabled={Boolean(busy) || unsaved}>
                   {busy === "run" ? <LoaderCircle className="animate-spin" data-icon="inline-start" /> : <Send data-icon="inline-start" />}
                   Run now
                 </Button>
               </div>
+              {unsaved && <p className="text-xs text-muted-foreground">You have changes that aren’t saved. Run now sends the saved schedule, so save first.</p>}
               {outcome && <p role="status" className={cn("rounded-md border px-3 py-2", TONE[outcome.tone])}>{outcome.text}</p>}
             </div>
           )}

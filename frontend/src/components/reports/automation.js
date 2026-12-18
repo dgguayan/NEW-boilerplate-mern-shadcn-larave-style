@@ -88,7 +88,7 @@ export function scheduleState(schedule) {
   const parts = []
   if (!schedule.active) {
     const reason = PAUSE_REASON[schedule.pausedReason]
-    parts.push(reason ? `Paused: ${reason}.${schedule.pausedReason === "bad-schedule" ? " Edit the time, then resume it." : ""}` : "Paused by its owner.")
+    parts.push(reason ? `Paused: ${reason}.${schedule.pausedReason === "bad-schedule" ? " Edit the time, then resume it." : ""}` : "Paused. Resume it to send again.")
   }
   if (schedule.lastError) parts.push(`Last run: ${schedule.lastError}`)
   return parts.join(" ")
@@ -173,7 +173,7 @@ export function conditionText(alert, catalog) {
 export function alertState(alert) {
   if (alert.unavailable === "money") return "You can’t see this alert’s figures: it needs access to money figures."
   if (alert.unavailable) return "You no longer have access to this alert’s data."
-  if (!alert.active) return "Off"
+  if (!alert.active) return alert.lastError ? `Off. Last check: ${alert.lastError}` : "Off"
   return alert.lastError ? `Last check: ${alert.lastError}` : ""
 }
 
@@ -222,10 +222,43 @@ export function holdsMoney(catalog, configs) {
  * Where a notification opens. A scheduled report opens the link it carries (its snapshot, or Reports for a skipped or paused notice);
  * an alert opens the records behind its figure, marked as coming from Reports like any other drill.
  */
-export const notificationLink = (item) => (item.type === "report_alert" ? reportHref(item.link) : item.link)
+export const notificationLink = (item) => {
+  // A notice that says something stopped or was skipped carries only "/reports": it belongs next to the lists that show why.
+  if (item.link === "/reports") return "/reports?tab=saved"
+  return item.type === "report_alert" ? reportHref(item.link) : item.link
+}
 
 // ---------------------------------------------------------------- telling the panel
 
 export const AUTOMATIONS_CHANGED = "reports:automations-changed"
 /** A schedule, alert or link was made or changed from a menu elsewhere: the Automations panel, if it is on screen, reads its lists again. */
 export const announceAutomationsChanged = () => window.dispatchEvent(new Event(AUTOMATIONS_CHANGED))
+
+// ---------------------------------------------------------------- fix round
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const settled = (body) => ({ ...body, ...(body.recipients && { recipients: [...body.recipients].sort() }) })
+
+/**
+ * What to PATCH: only the fields whose value differs from `before`, both made by the same body builder. Sending the whole form would clear an
+ * alert’s cooldown (the server restarts it whenever its config is sent) and run it at once. `{}` means nothing changed.
+ */
+export function changedBody(before, after) {
+  const a = settled(before)
+  const b = settled(after)
+  return Object.fromEntries(Object.entries(b).filter(([key, value]) => !same(value, a[key])))
+}
+
+/** People chosen but absent from the member list (deactivated since), as removable rows with the name stored with the schedule or alert. */
+export function missingRecipients(members, ids, known = []) {
+  if (!members) return []
+  const present = new Set(members.map((m) => m.id))
+  return ids.filter((id) => !present.has(id)).map((id) => ({ id, name: known.find((k) => k.id === id)?.name || "A former member" }))
+}
+
+/** The schedule as Run now left it: a run that paused it says so in the dialog too, so Pause is not offered on a paused schedule. */
+export const afterRunNow = (schedule, result) => (result?.paused ? { ...schedule, active: false, pausedReason: result.pausedReason ?? null } : schedule)
+
+export const UNKNOWN_OUTCOME = "The connection was lost before the server answered, so we can’t tell whether this worked. The lists have been reloaded: check Automations in Saved before trying again."
+/** A request that never got an answer (a timeout, a lost connection): its outcome is unknown, not a failure. A cancelled one is neither. */
+export const unknownOutcome = (err) => !err?.response && err?.code !== "ERR_CANCELED" && err?.name !== "CanceledError"
