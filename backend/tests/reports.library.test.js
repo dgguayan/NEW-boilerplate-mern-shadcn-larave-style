@@ -509,3 +509,49 @@ test('dashboard filters refuse underscore keys, and widgets can’t overflow the
   assert.equal((await overflow(11, 1)).status, 201);
   assert.equal((await overflow(0, 12)).status, 201);
 });
+
+test('a dashboard save can name the version it was read from, and a newer one wins with 409', async () => {
+  const board = await dash('Alice', { name: 'Versioned', visibility: 'tenant', widgets: [widget('a', { config: CLIENTS })] });
+  assert.ok(board.updatedAt);
+  // Saved with the version it was read from: fine, and the answer carries the new version.
+  const first = await call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: [widget('a', { config: CLIENTS, x: 2 })], expectedUpdatedAt: board.updatedAt });
+  assert.equal(first.widgets[0].x, 2);
+  assert.ok(new Date(first.updatedAt) > new Date(board.updatedAt));
+  // Another window pinned something meanwhile: this one still holds the old version.
+  const stale = await raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { widgets: [widget('b', { config: CLIENTS })], expectedUpdatedAt: board.updatedAt });
+  assert.equal(stale.status, 409);
+  assert.match(stale.body.message, /changed/i);
+  const stored = await ReportDashboard.findById(board.id).lean();
+  assert.deepEqual(stored.widgets.map((w) => w.id), ['a'], 'a refused save writes nothing');
+  assert.equal(stored.widgets[0].x, 2);
+  // With the latest version it goes through; without a version nothing changes from before.
+  await call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'Versioned again', expectedUpdatedAt: first.updatedAt });
+  await call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'No version needed' });
+  // A bad version is a validation error, and a refused save for someone who can't edit is still 403 before any version talk.
+  assert.equal((await raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'x', expectedUpdatedAt: 'yesterday' })).status, 422);
+  assert.equal((await raw('Bob', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'x', expectedUpdatedAt: first.updatedAt })).status, 403);
+});
+
+test('two saves with the same version: exactly one wins', async () => {
+  const board = await dash('Alice', { name: 'Race', widgets: [widget('a', { config: CLIENTS })] });
+  const send = (name) => raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name, expectedUpdatedAt: board.updatedAt });
+  const answers = await Promise.all([send('One'), send('Two'), send('Three')]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [200, 409, 409]);
+  const winner = answers.find((a) => a.status === 200).body.data.name;
+  assert.equal((await ReportDashboard.findById(board.id).lean()).name, winner);
+});
+
+test('every dashboard write moves the version on, even within one millisecond, and a default does not', async () => {
+  const board = await dash('Alice', { name: 'Ticks' });
+  const realNow = Date.now;
+  Date.now = () => new Date(board.updatedAt).getTime(); // the clock stands still
+  try {
+    const one = await call('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'One', expectedUpdatedAt: board.updatedAt });
+    assert.ok(new Date(one.updatedAt) > new Date(board.updatedAt));
+    const stale = await raw('Alice', 'PATCH', `/reports/dashboards/${board.id}`, { name: 'Two', expectedUpdatedAt: board.updatedAt });
+    assert.equal(stale.status, 409);
+  } finally { Date.now = realNow; }
+  const before = (await call('Alice', 'GET', `/reports/dashboards/${board.id}`)).updatedAt;
+  await call('Alice', 'PUT', `/reports/dashboards/${board.id}/default`, {});
+  assert.equal((await call('Alice', 'GET', `/reports/dashboards/${board.id}`)).updatedAt, before, 'setting a default leaves the layout version alone');
+});

@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react"
 import { LoaderCircle } from "lucide-react"
+import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 
 import { createDashboard, errorMessage, getDashboard, listDashboards, updateDashboard } from "@/api/reports.api"
@@ -9,6 +10,8 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { appendWidget, newWidgetId, pinChoices } from "./builder.js"
+import { pinToDashboard } from "./pinning.js"
+import { isConflict } from "./saver.js"
 
 const NEW = "__new"
 
@@ -18,6 +21,7 @@ const NEW = "__new"
  */
 export function PinDialog({ widget, onClose }) {
   const formId = useId()
+  const navigate = useNavigate()
   const [dashboards, setDashboards] = useState(null)
   const [choice, setChoice] = useState("")
   const [name, setName] = useState("")
@@ -48,14 +52,14 @@ export function PinDialog({ widget, onClose }) {
       if (creating) {
         target = await createDashboard({ name: name.trim(), widgets: appendWidget([], entry) })
       } else {
-        // The widgets already there go back exactly as they were read, then the new one.
-        const current = await getDashboard(choice)
-        target = await updateDashboard(choice, { widgets: appendWidget(current.widgets, entry) })
+        // The widgets already there go back exactly as they were read, then the new one. If the dashboard was saved elsewhere
+        // meanwhile, it is read again and the widget goes onto that.
+        target = await pinToDashboard({ id: choice, entry, get: getDashboard, update: updateDashboard })
       }
-      toast.success(`Pinned to “${target.name}”`)
+      toast.success(`Pinned to “${target.name}”`, { action: { label: "Open dashboard", onClick: () => navigate(`/reports/dashboards/${target.id}`) } })
       onClose()
     } catch (err) {
-      setError(err?.code === "dashboard-full" ? err.message : errorMessage(err, "Couldn’t pin this report."))
+      setError(err?.code === "dashboard-full" ? err.message : isConflict(err) ? "This dashboard keeps changing in another tab or window. Try again in a moment." : errorMessage(err, "Couldn’t pin this report."))
       setBusy(false)
     }
   }

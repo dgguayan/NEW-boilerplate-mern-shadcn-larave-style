@@ -126,6 +126,8 @@ export const dashboardUpdateSchema = Joi.object({
   widgets,
   range: dashRange.allow(null),
   filters: filterMap,
+  // The `updatedAt` of the version this change was made from: a newer stored version refuses it with 409.
+  expectedUpdatedAt: Joi.date().iso(),
 }).min(1);
 export const defaultSchema = Joi.object({ default: Joi.boolean().default(true) });
 

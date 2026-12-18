@@ -15,7 +15,7 @@ const today = () => new Date().toLocaleDateString("en-CA")
  * The notes on one saved report: a list with the author and day, a delete button on the ones this viewer may remove,
  * and a form to add one. Notes on a time series also show as markers on its chart.
  */
-export function NotesPanel({ reportId, notes, onChanged, className }) {
+export function NotesPanel({ reportId, notes, onChanged, className, bare = false }) {
   const dateId = useId()
   const textId = useId()
   const [date, setDate] = useState(today)
@@ -51,9 +51,9 @@ export function NotesPanel({ reportId, notes, onChanged, className }) {
   })
 
   return (
-    <section className={cn("rounded-xl border bg-card p-4", className)} aria-label="Notes">
-      <h2 className="text-sm font-semibold">Notes</h2>
-      <p className="text-xs text-muted-foreground">Mark what happened on a day, like a launch or a price change. Time series show the note on that day.</p>
+    <section id={bare ? undefined : "report-notes"} className={cn("rounded-xl border bg-card p-4", className)} aria-label="Notes">
+      {!bare && <h2 className="text-sm font-semibold">Notes</h2>}
+      {!bare && <p className="text-xs text-muted-foreground">Mark what happened on a day, like a launch or a price change. Time series show the note on that day.</p>}
       {notes.length === 0 ? (
         <p className="py-4 text-sm text-muted-foreground">No notes yet.</p>
       ) : (

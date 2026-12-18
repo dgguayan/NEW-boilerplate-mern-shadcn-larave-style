@@ -3,7 +3,7 @@ import { createContext, useContext } from "react"
 // The Reports page keeps its state in the address bar. These helpers read it, write it back (leaving
 // defaults out so links stay short) and turn it into what the API takes.
 
-export const TABS = ["overview", "revenue", "pipeline", "clients", "projects", "teams", "calendar", "documents", "messaging", "activity", "saved"]
+export const TABS = ["overview", "revenue", "pipeline", "clients", "projects", "teams", "calendar", "documents", "messaging", "activity", "saved", "dashboards"]
 
 export const PRESETS = [
   { value: "today", label: "Today" },
@@ -26,6 +26,7 @@ export const COMPARES = [
 ]
 
 export const FILTER_KEYS = ["owner", "team", "client", "tag", "currency"]
+export const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "PHP", "SGD"]
 
 export const DEFAULTS = { tab: "overview", range: "last90" }
 
@@ -44,6 +45,7 @@ export const FILTERS_BY_TAB = {
   messaging: [],
   activity: [],
   saved: FILTER_KEYS,
+  dashboards: [],
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/

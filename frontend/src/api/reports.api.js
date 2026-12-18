@@ -33,8 +33,18 @@ export const listNotes = (id, { signal } = {}) => data(api.get(`${base}/saved/${
 export const createNote = (id, body) => data(api.post(`${base}/saved/${id}/notes`, body))
 export const deleteNote = (noteId) => data(api.delete(`${base}/notes/${noteId}`))
 
-/** Dashboards: the list, one with its widgets, create, and a patch (`widgets` replaces the whole list). */
+/** Dashboards: the list, one with its widgets, create, and a patch (`widgets` replaces the whole list; `expectedUpdatedAt` refuses the save with 409 if another one came first). */
 export const listDashboards = ({ signal } = {}) => data(api.get(`${base}/dashboards`, { signal }))
 export const getDashboard = (id, { signal } = {}) => data(api.get(`${base}/dashboards/${id}`, { signal }))
 export const createDashboard = (body) => data(api.post(`${base}/dashboards`, body))
 export const updateDashboard = (id, body) => data(api.patch(`${base}/dashboards/${id}`, body))
+export const deleteDashboard = (id) => data(api.delete(`${base}/dashboards/${id}`))
+/** Sets (or, with `false`, clears) this person's default dashboard. */
+export const setDefaultDashboard = (id, on = true) => data(api.put(`${base}/dashboards/${id}/default`, { default: on }))
+
+/** Goals. The list gives each goal's `current` only; one goal by id also gives the past periods (`history`). */
+export const listGoals = ({ signal } = {}) => data(api.get(`${base}/goals`, { signal }))
+export const getGoal = (id, { signal } = {}) => data(api.get(`${base}/goals/${id}`, { signal }))
+export const createGoal = (body) => data(api.post(`${base}/goals`, body))
+export const updateGoal = (id, body) => data(api.patch(`${base}/goals/${id}`, body))
+export const deleteGoal = (id) => data(api.delete(`${base}/goals/${id}`))

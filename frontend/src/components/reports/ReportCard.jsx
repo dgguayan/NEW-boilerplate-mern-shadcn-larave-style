@@ -1,7 +1,7 @@
 import { reportHref } from "./drill.js"
 import { useEffect, useId, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { BookmarkPlus, Download, MoreHorizontal, Pin, Table2 } from "lucide-react"
+import { BookmarkPlus, Download, MessageSquarePlus, MoreHorizontal, NotebookText, Pin, Table2 } from "lucide-react"
 
 import { errorMessage, runReport, wasCancelled } from "@/api/reports.api"
 import { Button } from "@/components/ui/button"
@@ -57,7 +57,7 @@ export function ReportCard(props) {
  * `query` is the card's own part of the query (dataset, measure, groupBy, interval); `special` names a special report
  * (its measure defaults to "value"). Clicking a mark opens the records behind it.
  */
-function ChartCard({ view: viewKey, title: titleProp, description: descriptionProp, query, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, saveable = true, savedId }) {
+function ChartCard({ view: viewKey, title: titleProp, description: descriptionProp, query, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, noteFlow, saveable = true, savedId }) {
   const draw = drawing(viewKey, { title: titleProp, description: descriptionProp, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, groupBy: query?.groupBy })
   const { title, description, special, allowTypes, series: seriesProp, firstColumn, unit: unitProp, rowsOf, footer } = draw
   const chart = draw.chart ?? "bar"
@@ -195,6 +195,17 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
                   <Pin /> Pin to dashboard
                 </DropdownMenuItem>
               )}
+              {noteFlow && (timeSeries || notes?.length > 0) && <DropdownMenuSeparator />}
+              {noteFlow && timeSeries && (
+                <DropdownMenuItem onSelect={() => noteFlow.onAdd(view.rows[view.rows.length - 1]?.key)}>
+                  <MessageSquarePlus /> Add note…
+                </DropdownMenuItem>
+              )}
+              {noteFlow?.onOpen && notes?.length > 0 && (
+                <DropdownMenuItem onSelect={noteFlow.onOpen}>
+                  <NotebookText /> Notes ({notes.length})
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -223,7 +234,7 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
           ) : showData ? (
             <ReportTable rows={view.rows} series={view.main} format={view.unit} currency={currency} firstColumn={first} goodWhen={goodWhen} />
           ) : (
-            <ReportChart type={type} rows={view.rows} series={chartSeries} format={view.unit} currency={currency} open={open} label={title} marks={placed?.placed} />
+            <ReportChart type={type} rows={view.rows} series={chartSeries} format={view.unit} currency={currency} open={open} label={title} marks={placed?.placed} onPickDate={noteFlow && timeSeries ? (row) => noteFlow.onAdd(row.key) : undefined} onOpenNotes={noteFlow?.onOpen} />
           )}
           {footer?.(result)}
           {others.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Also in {others.join(", ")}</p>}

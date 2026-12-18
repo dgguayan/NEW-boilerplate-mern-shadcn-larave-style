@@ -5,10 +5,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { COMPARES, FILTERS_BY_TAB, PRESETS } from "./params.js"
+import { COMPARES, CURRENCIES, FILTERS_BY_TAB, PRESETS } from "./params.js"
 
 const ALL = "all"
-const CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "PHP", "SGD"]
 
 /** A control that is switched off on tabs that do not use it, with the reason on hover and focus. */
 function Gate({ used, children }) {
@@ -23,7 +22,7 @@ function Gate({ used, children }) {
   )
 }
 
-function Pick({ label, value, options, all, onChange, disabled, className = "w-36" }) {
+export function Pick({ label, value, options, all, onChange, disabled, className = "w-36" }) {
   return (
     <Select value={value || ALL} onValueChange={(next) => onChange(next === ALL ? "" : next)} disabled={disabled}>
       <SelectTrigger size="sm" className={className} aria-label={label}>

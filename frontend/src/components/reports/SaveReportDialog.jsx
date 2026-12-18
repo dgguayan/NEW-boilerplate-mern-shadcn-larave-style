@@ -20,7 +20,7 @@ const VISIBILITY = [
  * Name, description and who sees a saved report. `onSubmit(values)` saves and resolves when done; the dialog closes then.
  * `values` is `{ name, description, visibility, teamId }`. Teams are the ones this person belongs to (every team for administrators).
  */
-export function SaveReportDialog({ heading, description, submitLabel = "Save report", initial, money = false, onClose, onSubmit }) {
+export function SaveReportDialog({ heading, description, submitLabel = "Save report", initial, money = false, withDescription = true, failure = "Couldn’t save this report.", onClose, onSubmit }) {
   const formId = useId()
   const [values, setValues] = useState({ name: initial?.name || "", description: initial?.description || "", visibility: initial?.visibility || "private", teamId: initial?.teamId || "" })
   const [teams, setTeams] = useState(null)
@@ -51,7 +51,7 @@ export function SaveReportDialog({ heading, description, submitLabel = "Save rep
       await onSubmit({ name: values.name.trim(), description: values.description.trim(), visibility: values.visibility, teamId: values.visibility === "team" ? values.teamId : null })
       onClose()
     } catch (err) {
-      setError(errorMessage(err, "Couldn’t save this report."))
+      setError(errorMessage(err, failure))
       setBusy(false)
     }
   }
@@ -67,9 +67,11 @@ export function SaveReportDialog({ heading, description, submitLabel = "Save rep
           <Field label="Name">
             {(id) => <input id={id} className={fieldClass} value={values.name} onChange={set("name")} required maxLength={80} autoFocus />}
           </Field>
-          <Field label="Description (optional)">
-            {(id) => <textarea id={id} rows={2} maxLength={300} className={cn(fieldClass, "h-auto py-2")} value={values.description} onChange={set("description")} />}
-          </Field>
+          {withDescription && (
+            <Field label="Description (optional)">
+              {(id) => <textarea id={id} rows={2} maxLength={300} className={cn(fieldClass, "h-auto py-2")} value={values.description} onChange={set("description")} />}
+            </Field>
+          )}
           <Field label="Who can see it" hint={visibilityNote(values.visibility, { teamName: team?.name, money })}>
             {(id) => (
               <select id={id} className={fieldClass} value={values.visibility} onChange={set("visibility")}>

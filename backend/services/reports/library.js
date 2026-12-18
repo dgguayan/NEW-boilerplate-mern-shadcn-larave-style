@@ -311,8 +311,21 @@ export async function updateDashboard(user, id, body) {
   if (body.visibility !== undefined || body.teamId !== undefined) {
     Object.assign(patch, await resolveSharing(user, body.visibility ?? item.visibility, body.teamId ?? item.teamId));
   }
-  const updated = await ReportDashboard.findOneAndUpdate({ _id: id, tenantId: user.tenantId, deletedAt: null }, { $set: patch }, { new: true }).lean();
-  if (!updated) throw notFound();
+  const expected = body.expectedUpdatedAt ? new Date(body.expectedUpdatedAt) : null;
+  // Every write moves the version on by at least a millisecond, so two saves can never share one.
+  patch.updatedAt = new Date(Math.max(Date.now(), item.updatedAt.getTime() + 1));
+  const stale = () => fail('This dashboard was changed in another tab or window.', 409);
+  if (expected && item.updatedAt > expected) throw stale();
+  // The version check is part of the write itself, so two saves of the same version cannot both go through.
+  const updated = await ReportDashboard.findOneAndUpdate(
+    { _id: id, tenantId: user.tenantId, deletedAt: null, ...(expected && { updatedAt: expected }) },
+    { $set: patch },
+    { new: true },
+  ).lean();
+  if (!updated) {
+    const still = expected && await ReportDashboard.exists({ _id: id, tenantId: user.tenantId, deletedAt: null });
+    throw still ? stale() : notFound();
+  }
   return presentDashboard(user, updated);
 }
 

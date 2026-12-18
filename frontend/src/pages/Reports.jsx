@@ -24,6 +24,7 @@ import { MessagingTab } from "@/components/reports/tabs/MessagingTab.jsx"
 import { OverviewTab } from "@/components/reports/tabs/OverviewTab.jsx"
 import { PipelineTab } from "@/components/reports/tabs/PipelineTab.jsx"
 import { ProjectsTab } from "@/components/reports/tabs/ProjectsTab.jsx"
+import { DashboardsTab } from "@/components/reports/tabs/DashboardsTab.jsx"
 import { SavedTab } from "@/components/reports/tabs/SavedTab.jsx"
 import { RevenueTab } from "@/components/reports/tabs/RevenueTab.jsx"
 import { TeamsTab } from "@/components/reports/tabs/TeamsTab.jsx"
@@ -41,6 +42,7 @@ const TABS = {
   messaging: MessagingTab,
   activity: ActivityTab,
   saved: SavedTab,
+  dashboards: DashboardsTab,
 }
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
 
@@ -67,7 +69,7 @@ export default function Reports() {
 
   const params = readReportParams(searchParams)
   // Saved reports are for everyone: the catalog lists the tabs that depend on a role, this one does not.
-  const tabs = catalog ? [...catalog.tabs.filter((key) => key !== "saved"), "saved"] : []
+  const tabs = catalog ? [...catalog.tabs.filter((key) => key !== "saved" && key !== "dashboards"), "saved", "dashboards"] : []
   // A tab this viewer cannot see (a link from someone with more access) falls back to the overview.
   const tab = tabs.includes(params.tab) ? params.tab : "overview"
   // On an open saved report, choosing "All ..." for a filter the report saved switches that saved filter off (`off=...`) instead of just clearing it.
@@ -148,7 +150,7 @@ export default function Reports() {
       )}
       {catalog && (
         <ReportScope.Provider value={scope}>
-          {(tab !== "saved" || viewing) && (
+          {((tab !== "saved" && tab !== "dashboards") || viewing) && (
             <FilterBar
               params={barParams} people={people} tab={tab} zone={ZONE} seesMoney={catalog.seesMoney} onChange={change} onReset={reset}
               {...(viewing && { canReset: asOf ? explicit.filters.length + explicit.off.length > 0 : explicit.any, resetLabel: "Reset to the report’s settings" })}

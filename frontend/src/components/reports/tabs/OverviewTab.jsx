@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { toCsv } from "../csv.js"
 import { formatChange, formatValue } from "../format.js"
 import { KpiCard } from "../KpiCard.jsx"
+import { GoalsRow } from "../GoalsRow.jsx"
 import { filtersLabel, rangeLabel, toOverviewParams, useReportScope } from "../params.js"
 import { ReportCard } from "../ReportCard.jsx"
 
@@ -71,6 +72,7 @@ export function OverviewTab() {
           {state.kpis.map((kpi) => <KpiCard key={kpi.key} kpi={kpi} goodWhen={LOWER_IS_BETTER.has(kpi.key) ? "down" : "up"} />)}
         </div>
       )}
+      <GoalsRow />
       <div className="grid gap-4 lg:grid-cols-2">
         {seesMoney && (
           <ReportCard title="Revenue vs invoiced" view="revenue.collectedVsInvoiced" query={REVENUE_QUERY} />

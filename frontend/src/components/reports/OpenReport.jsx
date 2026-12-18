@@ -3,13 +3,14 @@ import { useSearchParams } from "react-router-dom"
 import { Link } from "react-router-dom"
 import { ArrowLeft, SquarePen, X } from "lucide-react"
 
-import { errorMessage, getSaved, listNotes, runSaved, wasCancelled } from "@/api/reports.api"
+import { errorMessage, getSaved, runSaved, wasCancelled } from "@/api/reports.api"
 import { ErrorNotice } from "@/components/clients/shared.jsx"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cardChart } from "./builder.js"
 import { VISIBILITY_LABELS } from "./messages.js"
+import { AddNoteDialog, useReportNotes } from "./NoteMarkers.jsx"
 import { NotesPanel } from "./NotesPanel.jsx"
 import { ReportScope, useReportScope } from "./params.js"
 import { ReportCard } from "./ReportCard.jsx"
@@ -34,27 +35,18 @@ export function OpenReport({ id }) {
   const scope = useReportScope()
   const [searchParams] = useSearchParams()
   const [state, setState] = useState({})
-  const [notes, setNotes] = useState([])
-  const [version, setVersion] = useState(0)
-  const reloadNotes = useCallback(() => setVersion((v) => v + 1), [])
+  const { notes, reload: reloadNotes } = useReportNotes(id)
+  const [addDate, setAddDate] = useState(null)
 
   useEffect(() => {
     const controller = new AbortController()
     setState({})
-    // Another report's notes are not this one's, even if this one's request fails.
-    setNotes([])
     getSaved(id, { signal: controller.signal })
       .then((report) => { setState({ report }); scope.setOpenConfig?.(report.config) })
       .catch((err) => { if (!wasCancelled(err)) setState({ error: err?.response?.status === 404 ? "missing" : errorMessage(err, "Couldn’t open this report.") }) })
     return () => { controller.abort(); scope.setOpenConfig?.(null) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    listNotes(id, { signal: controller.signal }).then(setNotes).catch(() => { /* notes are extra: the report still opens */ })
-    return () => controller.abort()
-  }, [id, version])
 
   const report = state.report
   // The report runs with its own range, comparison and filters, and the reader's choices (the ones in the address) laid over them.
@@ -130,10 +122,12 @@ export function OpenReport({ id }) {
             keepPrevious
             savedId={report.id}
             notes={notes}
+            noteFlow={{ onAdd: (date) => setAddDate(date || ""), onOpen: () => document.getElementById("report-notes")?.scrollIntoView({ block: "center" }) }}
             className="w-full"
           />
           </ReportScope.Provider>
           <NotesPanel reportId={report.id} notes={notes} onChanged={reloadNotes} />
+          {addDate !== null && <AddNoteDialog reportId={report.id} date={addDate} onClose={() => setAddDate(null)} onAdded={reloadNotes} />}
         </>
       )}
     </div>
