@@ -19,7 +19,7 @@ export const TEXT_KEY = 'text:';
 const isText = (v) => typeof v === 'string' && v.startsWith(TEXT_KEY);
 const TIME_DIM = 'date';
 
-const fail = (message, status) => Object.assign(new Error(message), { status });
+const fail = (message, status, code) => Object.assign(new Error(message), { status, ...(code && { code }) });
 const oid = (value) => new mongoose.Types.ObjectId(String(value));
 const round = (n, places) => Math.round(n * 10 ** places) / 10 ** places;
 const humanize = (v) => String(v).replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
@@ -156,7 +156,7 @@ async function runDataset(user, query, entry, range) {
   const zone = query.zone || 'UTC';
   const measure = entry.measures?.[query.measure];
   if (!measure) throw fail('Unknown measure.', 422);
-  if (measure.money && !seesMoney(user)) throw fail(MONEY_DENIED, 403);
+  if (measure.money && !seesMoney(user)) throw fail(MONEY_DENIED, 403, 'money');
   const dims = query.groupBy || [];
   for (const key of dims) if (!entry.dimensions[key]) throw fail(`“${key}” isn’t something this dataset can be grouped by.`, 422);
   if (new Set(dims).size !== dims.length) throw fail('Group by two different fields.', 422);
@@ -264,14 +264,24 @@ async function runDataset(user, query, entry, range) {
   return result;
 }
 
+/**
+ * The access gate every query passes. 404 for an unknown dataset or report; 403 with `code: 'money'`
+ * for money denied, `code: 'access'` for a dataset the role may not use. Returns the catalog entry.
+ */
+export function assertAccess(user, query) {
+  const entry = getEntry(query.dataset);
+  if (!entry) throw fail('Report not found', 404);
+  if (entry.money && !seesMoney(user)) throw fail(MONEY_DENIED, 403, 'money');
+  if (!allowedRole(entry, user)) throw fail('You don’t have access to this report.', 403, 'access');
+  if (entry.kind !== 'special' && entry.measures?.[query.measure]?.money && !seesMoney(user)) throw fail(MONEY_DENIED, 403, 'money');
+  return entry;
+}
+
 /** Answer one report query. Every chart in the app goes through here. */
 export async function runQuery(user, query, { now = new Date() } = {}) {
   // The request validator checks this too; jobs and saved reports call runQuery without it.
   if (query.zone && !IANAZone.isValidZone(query.zone)) throw fail('Unknown time zone.', 422);
-  const entry = getEntry(query.dataset);
-  if (!entry) throw fail('Report not found', 404);
-  if (entry.money && !seesMoney(user)) throw fail(MONEY_DENIED, 403);
-  if (!allowedRole(entry, user)) throw fail('You don’t have access to this report.', 403);
+  const entry = assertAccess(user, query);
   const range = resolveRange({ ...(query.range || {}), compare: query.compare }, query.zone || 'UTC', now);
   if (entry.kind === 'special') {
     const out = await entry.run({ user, range, filters: query.filters || {}, zone: query.zone || 'UTC', query, now });

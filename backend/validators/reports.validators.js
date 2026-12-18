@@ -8,7 +8,10 @@ const range = Joi.alternatives().try(
   Joi.object({ from: day.required(), to: day.required() }),
 ).default({ preset: 'last90' });
 
-export const querySchema = Joi.object({
+const zone = Joi.string().max(60).custom((value, helpers) => (IANAZone.isValidZone(value) ? value : helpers.error('any.invalid'))).messages({ 'any.invalid': 'Unknown time zone.' });
+const filterMap = Joi.object().pattern(Joi.string().max(40), Joi.alternatives().try(Joi.string().max(100).allow(''), Joi.boolean(), Joi.number()));
+const filters = filterMap.default({});
+const queryKeys = {
   dataset: Joi.string().max(60).required(),
   measure: Joi.string().max(60).required(),
   groupBy: Joi.array().items(Joi.string().max(60)).max(2).default([]),
@@ -16,11 +19,24 @@ export const querySchema = Joi.object({
   interval: Joi.string().valid(...INTERVALS),
   range,
   compare: Joi.string().valid('previous', 'year'),
-  filters: Joi.object().pattern(Joi.string().max(40), Joi.alternatives().try(Joi.string().max(100).allow(''), Joi.boolean(), Joi.number())).default({}),
+  filters,
   sort: Joi.string().valid('value', 'label'),
   limit: Joi.number().integer().min(1).max(50),
-  zone: Joi.string().max(60).custom((value, helpers) => (IANAZone.isValidZone(value) ? value : helpers.error('any.invalid'))).messages({ 'any.invalid': 'Unknown time zone.' }).default('UTC'),
-});
+};
+
+// Fields starting with an underscore are hidden and built-in only (the overview's "right now" snapshots).
+const reserved = (q) => [q.measure, q.dateField, ...(q.groupBy || []), ...Object.keys(q.filters || {})].filter((v) => typeof v === 'string' && v.startsWith('_'));
+// The one exception for POST /query: the Overview and Projects tabs ask for the projects dataset "right now" with `_asOf`.
+const isNowSnapshot = (q) => q.dataset === 'projects' && q.dateField === '_asOf' && q.range?.preset === 'today';
+const noReserved = (allowSnapshot) => (q, helpers) => {
+  const hidden = reserved(allowSnapshot && isNowSnapshot(q) ? { ...q, dateField: undefined } : q);
+  return hidden.length ? helpers.message('Fields starting with an underscore are reserved.') : q;
+};
+
+export const querySchema = Joi.object({ ...queryKeys, zone: zone.default('UTC') }).custom(noReserved(true));
+
+// A saved report's config: the query without a zone (the viewer's zone applies), and no snapshot exception.
+export const configSchema = Joi.object(queryKeys).custom(noReserved(false));
 
 // GET /reports/overview: the Reports URL params, flat.
 export const overviewSchema = Joi.object({
@@ -28,6 +44,78 @@ export const overviewSchema = Joi.object({
   from: day,
   to: day,
   compare: Joi.string().valid('previous', 'year'),
-  zone: Joi.string().max(60).custom((value, helpers) => (IANAZone.isValidZone(value) ? value : helpers.error('any.invalid'))).messages({ 'any.invalid': 'Unknown time zone.' }).default('UTC'),
+  zone: zone.default('UTC'),
   currency: Joi.string().trim().uppercase().pattern(/^[A-Z]{3}$/),
+});
+
+const visibility = Joi.string().valid('private', 'team', 'tenant');
+const objectId = Joi.string().hex().length(24);
+const chart = Joi.string().valid('bar', 'stackedBar', 'line', 'area', 'donut', 'funnel', 'table', 'kpi');
+const name = Joi.string().trim().min(1).max(80);
+
+const dashRange = Joi.alternatives().try(
+  Joi.object({ preset: Joi.string().valid(...PRESETS.filter((p) => p !== 'custom')).required() }),
+  Joi.object({ from: day.required(), to: day.required() }),
+);
+
+export const savedSchema = Joi.object({
+  name: name.required(),
+  description: Joi.string().trim().max(300).allow('').default(''),
+  config: configSchema.required(),
+  chart: chart.default('bar'),
+  visibility: visibility.default('private'),
+  teamId: objectId.allow(null),
+});
+export const savedUpdateSchema = Joi.object({
+  name,
+  description: Joi.string().trim().max(300).allow(''),
+  config: configSchema,
+  chart,
+  visibility,
+  teamId: objectId.allow(null),
+}).min(1);
+export const savedListSchema = Joi.object({
+  scope: Joi.string().valid('mine', 'shared', 'favorites').default('mine'),
+  q: Joi.string().trim().max(80).allow(''),
+});
+export const favoriteSchema = Joi.object({ favorite: Joi.boolean().required() });
+export const runSchema = Joi.object({
+  range: dashRange,
+  filters: filterMap,
+  zone: zone.default('UTC'),
+}).custom((q, helpers) => (Object.keys(q.filters || {}).some((k) => k.startsWith('_')) ? helpers.message('Fields starting with an underscore are reserved.') : q));
+
+const widget = Joi.object({
+  id: Joi.string().trim().min(1).max(40).required(),
+  savedReportId: objectId,
+  config: configSchema,
+  chart: chart.default('bar'),
+  title: Joi.string().trim().max(80).allow(''),
+  x: Joi.number().integer().min(0).max(11).required(),
+  y: Joi.number().integer().min(0).max(1000).required(),
+  w: Joi.number().integer().min(1).max(12).required(),
+  h: Joi.number().integer().min(1).max(8).required(),
+}).xor('savedReportId', 'config');
+const widgets = Joi.array().items(widget).max(24).unique('id');
+export const dashboardSchema = Joi.object({
+  name: name.required(),
+  visibility: visibility.default('private'),
+  teamId: objectId.allow(null),
+  widgets: widgets.default([]),
+  range: dashRange,
+  filters: filterMap,
+});
+export const dashboardUpdateSchema = Joi.object({
+  name,
+  visibility,
+  teamId: objectId.allow(null),
+  widgets,
+  range: dashRange.allow(null),
+  filters: filterMap,
+}).min(1);
+export const defaultSchema = Joi.object({ default: Joi.boolean().default(true) });
+
+export const noteSchema = Joi.object({
+  date: day.required(),
+  text: Joi.string().trim().min(1).max(200).required(),
 });
