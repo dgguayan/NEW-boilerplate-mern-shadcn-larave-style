@@ -30,7 +30,7 @@ const REFS = {
 
 export const changeOf = (value, previous) => (previous ? round(((value - previous) / previous) * 100, 1) : null);
 
-const timeLabel = (key, interval, zone) => {
+export const timeLabel = (key, interval, zone) => {
   const d = DateTime.fromISO(key, { zone });
   if (interval === 'month') return d.toFormat('MMM yyyy');
   if (interval === 'quarter') return `Q${d.quarter} ${d.year}`;
@@ -67,7 +67,7 @@ function filterMatch(entry, filters) {
   return match;
 }
 
-async function run(model, pipeline) {
+export async function aggregate(model, pipeline) {
   try {
     return await model.aggregate(pipeline).option({ maxTimeMS: MAX_TIME_MS });
   } catch (err) {
@@ -97,7 +97,7 @@ async function cellsFor(ctx, span, { dims, interval }) {
   if (interval) id.t = { $dateTrunc: { date: `$${dateField}`, unit: interval, timezone: zone, startOfWeek: 'monday' } };
   if (money) id.c = `$${entry.currencyPath}`;
   stages.push({ $group: { _id: id, value: accumulator(measure), n: { $sum: 1 } } });
-  const rows = await run(model, stages);
+  const rows = await aggregate(model, stages);
   return rows.map((row) => ({
     dims: dims.map((_, i) => (row._id[`d${i}`] == null ? null : row._id[`d${i}`])),
     t: row._id.t ? bucketKey(row._id.t, interval, zone) : undefined,
@@ -153,7 +153,7 @@ async function runDataset(user, query, entry, range) {
   if (!(entry.dateFields || []).includes(dateField)) throw fail('Unknown date field.', 422);
   const interval = query.interval || null;
   if (interval && !INTERVALS.includes(interval)) throw fail('Unknown interval.', 422);
-  const money = !!measure.money && !!entry.currencyPath;
+  const money = !!measure.money; // always split by currency; register() guarantees a currencyPath
   const ctx = { entry, measure, dateField, zone, user, money, filters: query.filters || {}, currency: query.filters?.currency };
   const cap = Math.min(query.limit || MAX_GROUPS, MAX_GROUPS);
 
@@ -261,7 +261,7 @@ export async function runQuery(user, query, { now = new Date() } = {}) {
   if (!allowedRole(entry, user)) throw fail('You don’t have access to this report.', 403);
   const range = resolveRange({ ...(query.range || {}), compare: query.compare }, query.zone || 'UTC', now);
   if (entry.kind === 'special') {
-    const out = await entry.run({ user, range, filters: query.filters || {}, zone: query.zone || 'UTC', query });
+    const out = await entry.run({ user, range, filters: query.filters || {}, zone: query.zone || 'UTC', query, now });
     return { rows: [], totals: { value: 0 }, truncated: false, meta: {}, ...out };
   }
   return runDataset(user, query, entry, range);

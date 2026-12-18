@@ -1,6 +1,7 @@
 import { catalogFor, tabsFor } from '../services/reports/catalog.js';
 import { runQuery } from '../services/reports/engine.js';
 import '../services/reports/datasets/clients.js';
+import '../services/reports/datasets/sales.js';
 import { seesMoney } from '../services/clients/access.js';
 import * as apiResponse from '../utils/apiResponse.js';
 

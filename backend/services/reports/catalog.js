@@ -4,6 +4,10 @@ const entries = new Map();
 
 /** Register a dataset or special report. Registering a key again replaces it. */
 export function register(entry) {
+  // A money measure without a currency to split on would silently sum across currencies.
+  if (entry.kind !== 'special' && !entry.currencyPath && Object.values(entry.measures || {}).some((m) => m.money)) {
+    throw new Error(`Report “${entry.key}” has a money measure but no currencyPath.`);
+  }
   entries.set(entry.key, entry);
   return entry;
 }

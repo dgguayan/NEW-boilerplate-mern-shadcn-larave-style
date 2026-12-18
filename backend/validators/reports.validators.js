@@ -1,4 +1,5 @@
 import Joi from 'joi';
+import { IANAZone } from 'luxon';
 import { INTERVALS, PRESETS } from '../services/reports/range.js';
 
 const day = Joi.string().isoDate();
@@ -18,5 +19,5 @@ export const querySchema = Joi.object({
   filters: Joi.object().pattern(Joi.string().max(40), Joi.alternatives().try(Joi.string().max(100).allow(''), Joi.boolean(), Joi.number())).default({}),
   sort: Joi.string().valid('value', 'label'),
   limit: Joi.number().integer().min(1).max(50),
-  zone: Joi.string().max(60).default('UTC'),
+  zone: Joi.string().max(60).custom((value, helpers) => (IANAZone.isValidZone(value) ? value : helpers.error('any.invalid'))).messages({ 'any.invalid': 'Unknown time zone.' }).default('UTC'),
 });

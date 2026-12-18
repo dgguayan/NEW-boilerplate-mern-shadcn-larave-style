@@ -192,6 +192,18 @@ const counter = new Schema({
 });
 counter.index({ tenantId: 1, key: 1 }, { unique: true });
 
+// One row per status change (and per create with a status other than lead, with `from: null`).
+// Indexes: { tenantId, at } (lifecycle reports by period) and { tenantId, clientId } (merge and purge).
+const statusChange = new Schema({
+  ...client,
+  from: { type: String, enum: CLIENT_STATUSES, default: null },
+  to: { type: String, enum: CLIENT_STATUSES, required: true },
+  at: { type: Date, default: Date.now },
+  byId: id('User', false),
+});
+statusChange.index({ tenantId: 1, at: 1 });
+statusChange.index({ tenantId: 1, clientId: 1 });
+
 export const Client = mongoose.model('Client', clientSchema);
 export const ClientContact = mongoose.model('ClientContact', contact);
 export const ClientDeal = mongoose.model('ClientDeal', deal);
@@ -202,4 +214,5 @@ export const ClientField = mongoose.model('ClientField', field);
 export const ClientPref = mongoose.model('ClientPref', pref);
 export const ClientView = mongoose.model('ClientView', view);
 export const ClientCounter = mongoose.model('ClientCounter', counter);
-export const clientModels = [Client, ClientContact, ClientDeal, ClientInvoice, ClientActivity, ClientTask, ClientField, ClientPref, ClientView, ClientCounter];
+export const ClientStatusChange = mongoose.model('ClientStatusChange', statusChange);
+export const clientModels = [Client, ClientContact, ClientDeal, ClientInvoice, ClientActivity, ClientTask, ClientField, ClientPref, ClientView, ClientCounter, ClientStatusChange];

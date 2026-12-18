@@ -14,7 +14,7 @@ const { default: DocItem } = await import('../models/DocItem.model.js');
 const { default: CalendarEvent } = await import('../models/CalendarEvent.model.js');
 const { default: Notification } = await import('../models/Notification.model.js');
 const { default: AuditLog } = await import('../models/AuditLog.model.js');
-const { clientModels, Client, ClientInvoice, ClientContact, ClientPref } = await import('../models/Client.model.js');
+const { clientModels, Client, ClientInvoice, ClientContact, ClientPref, ClientStatusChange } = await import('../models/Client.model.js');
 const { signAccessToken } = await import('../utils/jwt.js');
 
 const accounts = {};
@@ -633,4 +633,42 @@ test('import: CSV strings are coerced (numbers, dates, enum case, bare domains, 
   const c = await Client.findOne({ tenantId: workspace._id, nameKey: 'csv co' }).lean();
   assert.deepEqual([c.custom.seats, c.custom.since, c.status, c.tier, c.website], [12, '2026-03-01', 'active', 'key', 'https://csvco.com']);
   assert.equal((await Client.findOne({ tenantId: workspace._id, nameKey: 'csv www' }).lean()).website, 'https://www.csvwww.com/about');
+});
+
+test('status changes are recorded: create, single, bulk, import, merge and purge', async () => {
+  const changes = (clientId) => ClientStatusChange.find({ tenantId: workspace._id, clientId }).sort({ at: 1 }).lean();
+  // Create: a lead writes nothing; anything else writes from: null.
+  const lead = await make('Alice', { name: 'Status Lead' });
+  assert.equal((await changes(lead._id)).length, 0);
+  const born = await make('Alice', { name: 'Status Born Active', status: 'active' });
+  const [first] = await changes(born._id);
+  assert.equal(first.from, null);
+  assert.equal(first.to, 'active');
+  assert.equal(String(first.byId), accounts.Alice.id);
+  // Single: only a real change writes.
+  await call('Alice', 'PATCH', `/clients/${lead._id}`, { status: 'active' });
+  await call('Alice', 'PATCH', `/clients/${lead._id}`, { status: 'active', industry: 'Retail' });
+  const single = await changes(lead._id);
+  assert.equal(single.length, 1);
+  assert.deepEqual([single[0].from, single[0].to, String(single[0].byId)], ['lead', 'active', accounts.Alice.id]);
+  // Bulk.
+  const other = await make('Alice', { name: 'Status Bulk' });
+  await call('Alice', 'POST', '/clients/bulk', { ids: [lead._id, other._id], status: 'churned' });
+  assert.deepEqual((await changes(lead._id)).map((c) => c.to), ['active', 'churned']);
+  assert.deepEqual((await changes(other._id)).map((c) => [c.from, c.to]), [['lead', 'churned']]);
+  // Import: a non-lead status writes from: null, a lead writes nothing.
+  const imported = await call('Alice', 'POST', '/clients/import', { rows: [{ name: 'Status Imp Active', status: 'active' }, { name: 'Status Imp Lead' }] });
+  assert.equal(imported.created, 2);
+  const impActive = await Client.findOne({ tenantId: workspace._id, name: 'Status Imp Active' }).lean();
+  const impLead = await Client.findOne({ tenantId: workspace._id, name: 'Status Imp Lead' }).lean();
+  assert.deepEqual((await changes(impActive._id)).map((c) => [c.from, c.to]), [[null, 'active']]);
+  assert.equal((await changes(impLead._id)).length, 0);
+  // Merge moves the source's records to the survivor.
+  await call('Admin', 'POST', `/clients/${other._id}/merge`, { intoId: born._id });
+  assert.equal((await changes(other._id)).length, 0);
+  assert.deepEqual((await changes(born._id)).map((c) => c.to), ['active', 'churned']);
+  // Purge removes them.
+  await call('Admin', 'POST', `/clients/${born._id}/trash`);
+  await call('Admin', 'DELETE', `/clients/${born._id}`);
+  assert.equal((await changes(born._id)).length, 0);
 });
