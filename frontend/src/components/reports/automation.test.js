@@ -272,3 +272,15 @@ describe("fix round: an answer that never came", () => {
     expect(UNKNOWN_OUTCOME).toMatch(/can’t tell/)
   })
 })
+
+describe("fix round 2", () => {
+  it("a gateway answer is an unknown outcome, a definite refusal is not", () => {
+    for (const status of [502, 503, 504]) expect(unknownOutcome({ response: { status } })).toBe(true)
+    for (const status of [400, 403, 404, 409, 422, 500]) expect(unknownOutcome({ response: { status } })).toBe(false)
+  })
+  it("compares configs whatever the key order", () => {
+    const a = { name: "A", config: { dataset: "clients", measure: "count", filters: { tier: "key", owner: "u" } } }
+    const b = { name: "A", config: { measure: "count", filters: { owner: "u", tier: "key" }, dataset: "clients" } }
+    expect(changedBody(a, b)).toEqual({})
+  })
+})

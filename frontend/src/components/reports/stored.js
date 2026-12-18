@@ -60,7 +60,9 @@ export const storedCurrencies = (card) => (card.unit === "money" && (card.choice
  * A special report stores the figures of a single currency whatever `meta.currencies` lists, so it holds none to pick from.
  */
 export function heldCurrencies({ number, result, rows }) {
-  if (number) return Object.entries(result.totals?.byCurrency || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([code]) => code)
+  // Only a plain dataset result (it names its `meta.measure`) has totals.byCurrency in its own measure; a special report’s holds
+  // something else (a project budget’s holds budgets while its totals.value is spent).
+  if (number) return result.meta?.measure ? Object.entries(result.totals?.byCurrency || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([code]) => code) : []
   return [...new Set((rows || []).map((row) => row?.currency).filter(Boolean))]
 }
 
@@ -88,27 +90,31 @@ export function storedCard({ view: viewKey, chart: chartKey, title: titleProp, r
   const listed = isListView(known)
   const valueKey = draw.valueKey ?? "value"
   const isNumber = !listed && chart === "number"
-  const rowSource = listed || draw.rowsOf ? draw.rowsOf(result) : result.rows
-  const held = unit === "money" ? heldCurrencies({ number: isNumber, result, rows: rowSource }) : []
+  const rowsAll = listed || draw.rowsOf ? draw.rowsOf(result) : result.rows
+  const rowSource0 = rowsAll
+  const held = unit === "money" ? heldCurrencies({ number: isNumber, result, rows: rowsAll }) : []
   const choices = held.length > 1 ? held : []
-  const fixed = meta.currency || meta.currencies?.[0] || held[0] || null
+  // One currency’s rows are all that survived a cut: that is the one to show, whatever the metadata lists first.
+  const fixed = (held.length === 1 && !isNumber ? held[0] : null) || meta.currency || meta.currencies?.[0] || held[0] || null
   const currency = unit !== "money" ? null : choices.length ? (choices.includes(picked) ? picked : [meta.currency, ...(meta.currencies || [])].find((c) => choices.includes(c)) || choices[0]) : fixed
   const shortened = Boolean(result.rowsTruncated)
+  // With a picker, a row that carries no currency belongs to none of them: it is left out, not shown under every currency.
+  const rowSource = choices.length ? rowSource0.filter((row) => row?.currency === currency) : rowSource0
   const common = { ...base, result, unit, currency, currencies: meta.currencies || [], choices, others: unit === "money" && !choices.length ? otherCurrencies(meta, currency) : [], shortened, footer: draw.footer, meta }
 
   if (listed) {
-    const rows = choices.length ? rowSource.filter((row) => !row.currency || row.currency === currency) : rowSource
+    const rows = rowSource
     return { ...common, kind: rows.length ? "list" : "empty", emptyText: shortened && !rows.length ? SHORT_EMPTY : draw.emptyText || "Nothing in this range.", rows, columns: draw.columns, rowKey: draw.rowKey, context: { currency, meta } }
   }
 
   if (isNumber) {
-    // A share of a curated view keeps no totals: a headline there would be empty or zero, so it is not printed.
-    const value = known ? undefined : choices.length ? result.totals.byCurrency[currency] : result.totals?.[valueKey]
+    // A share of a curated view keeps no totals, so there is nothing to print; a signed-in snapshot stores them and shows them as the live card does.
+    const value = choices.length ? result.totals.byCurrency[currency] : result.totals?.[valueKey]
     return Number.isFinite(Number(value)) && value !== null && value !== undefined
       ? { ...common, kind: "number", headline: formatValue(value, unit, currency) }
       : { ...common, kind: "empty", emptyText: "This snapshot holds no headline figure." }
   }
-  const pivoted = pivot(draw.rowsOf ? { ...result, rows: draw.rowsOf(result) } : result, { currency, valueKey })
+  const pivoted = pivot({ ...result, rows: rowSource }, { currency, valueKey })
   const series = pivoted.series.length ? pivoted.series.map((name) => ({ key: name, label: name })) : draw.series || [{ key: "value", label: title }]
   // No row of a stored result leads anywhere, whatever a view’s own rows say.
   const rows = pivoted.rows.map((row) => ({ ...row, drill: null }))

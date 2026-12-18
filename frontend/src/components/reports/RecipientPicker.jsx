@@ -24,7 +24,7 @@ export function RecipientPicker({ members, failed = false, value, onChange, labe
   const shown = useMemo(() => (members || []).filter((m) => m.name.toLowerCase().includes(query.trim().toLowerCase())), [members, query])
   const chosen = new Set(value)
   // People chosen earlier who are not active any more: shown with the name stored with the schedule or alert, so they can be removed.
-  const gone = useMemo(() => missingRecipients(members, value, known), [members, value, known])
+  const gone = useMemo(() => (failed ? [] : missingRecipients(members, value, known)), [members, value, known, failed])
   const toggle = (memberId) => onChange(chosen.has(memberId) ? value.filter((v) => v !== memberId) : [...value, memberId])
 
   return (

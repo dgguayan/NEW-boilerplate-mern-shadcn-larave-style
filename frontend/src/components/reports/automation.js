@@ -236,7 +236,9 @@ export const announceAutomationsChanged = () => window.dispatchEvent(new Event(A
 
 // ---------------------------------------------------------------- fix round
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+// Compared whatever the key order: a filter switched away and back must not look like a change.
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v)
+const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
 const settled = (body) => ({ ...body, ...(body.recipients && { recipients: [...body.recipients].sort() }) })
 
 /**
@@ -259,6 +261,6 @@ export function missingRecipients(members, ids, known = []) {
 /** The schedule as Run now left it: a run that paused it says so in the dialog too, so Pause is not offered on a paused schedule. */
 export const afterRunNow = (schedule, result) => (result?.paused ? { ...schedule, active: false, pausedReason: result.pausedReason ?? null } : schedule)
 
-export const UNKNOWN_OUTCOME = "The connection was lost before the server answered, so we can’t tell whether this worked. The lists have been reloaded: check Automations in Saved before trying again."
+export const UNKNOWN_OUTCOME = "The server didn’t answer in time, so we can’t tell whether this worked. It may take a couple of minutes to appear. The lists have been reloaded: check Automations in Saved before trying again."
 /** A request that never got an answer (a timeout, a lost connection): its outcome is unknown, not a failure. A cancelled one is neither. */
-export const unknownOutcome = (err) => !err?.response && err?.code !== "ERR_CANCELED" && err?.name !== "CanceledError"
+export const unknownOutcome = (err) => (err?.response ? [502, 503, 504].includes(err.response.status) : err?.code !== "ERR_CANCELED" && err?.name !== "CanceledError")
