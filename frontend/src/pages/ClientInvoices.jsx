@@ -12,7 +12,7 @@ import { ErrorNotice, InvoiceBadge, Metric } from "@/components/clients/shared"
 import { SortableHeader } from "@/components/data-table/columns"
 import { DataTable } from "@/components/data-table/data-table"
 import { DrillChip } from "@/components/reports/DrillChip"
-import { INVOICE_DRILL_KEYS, invoicesPlan, matchInvoice } from "@/components/reports/drill"
+import { INVOICE_DRILL_KEYS, INVOICE_ROW_KEYS, invoicesPlan, matchInvoice } from "@/components/reports/drill"
 import { useDrill, useDrillNotice, useDrillPlan } from "@/components/reports/useDrill"
 import { SelectFilter } from "@/components/data-table/filters"
 import { Badge } from "@/components/ui/badge"
@@ -29,7 +29,7 @@ export default function ClientInvoicesPage() {
   const [version, setVersion] = useState(0)
   const [flow, setFlow] = useState(null)
   const reload = useCallback(() => setVersion((v) => v + 1), [])
-  const drill = useDrill(INVOICE_DRILL_KEYS)
+  const drill = useDrill(INVOICE_DRILL_KEYS, INVOICE_ROW_KEYS)
 
   useEffect(() => { clientsApi.listClients().then((res) => setClients(res.data.data.items)).catch(() => {}) }, [])
   useEffect(() => {

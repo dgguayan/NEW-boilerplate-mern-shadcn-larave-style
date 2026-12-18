@@ -2,27 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 
-import { clearDrillParams, DRILL_NOTICE, isFromReports, pickDrill } from "./drill.js"
+import { APPLIED_VALUE, clearDrillParams, DRILL_NOTICE, isFromReports, MARKER, readDrill } from "./drill.js"
 
 /**
  * The filters a link from Reports put in the address (only when it carries the `via=reports` marker).
- * `raw` is `{ key: value }` or null; `active` is true while the marker is there, for the “Filtered from
- * Reports” chip (even when every filter turned out to be unusable); `rewrite(patch)` changes the address in
- * place (null removes a param) so a filter can move onto the table's own filter; `clear` removes the marker
- * and all of `keys`. Everything stays in the address, so a reload or Back/Forward keeps it.
+ * `keys` are every param a drill can use; `ownKeys` are the ones no table column uses (default: all of them).
+ * A fresh link reads all `keys`; once a page has applied it (`useDrillPlan`) the marker becomes
+ * `via=reports-applied` and only `ownKeys` are read, so a filter the user then picks in the table is the table's.
+ * `raw` is `{ key: value }` or null, `fresh` is true until applied, `active` drives the “Filtered from Reports” chip
+ * (a drill filter is still in the address, or the link arrived with some that couldn’t be used), `rewrite(patch)`
+ * changes the address in place (null removes a param) and `clear` removes the marker and all of `keys`.
  */
-export function useDrill(keys) {
+export function useDrill(keys, ownKeys = keys) {
   const [params, setParams] = useSearchParams()
   const marked = isFromReports(params)
-  const found = pickDrill(params, keys)
+  const { fresh, raw: found, present } = readDrill(params, keys, ownKeys)
   const signature = found ? JSON.stringify(found) : ""
   const raw = useMemo(() => (signature ? JSON.parse(signature) : null), [signature])
-  // The chip is for links that carried filters, not for a bare marker.
-  const [seen, setSeen] = useState(Boolean(signature))
-  useEffect(() => {
-    if (!marked) setSeen(false)
-    else if (signature) setSeen(true)
-  }, [marked, signature])
+  const [kept, setKept] = useState(false)
+  useEffect(() => { if (!marked) setKept(false) }, [marked])
 
   const rewrite = useCallback((patch) => {
     setParams((old) => {
@@ -34,17 +32,27 @@ export function useDrill(keys) {
       return next
     }, { replace: true })
   }, [setParams])
+  // A link with none of the drill's filters has nothing to apply.
+  useEffect(() => { if (fresh && !present) rewrite({ [MARKER]: APPLIED_VALUE }) }, [fresh, present, rewrite])
   const clear = useCallback(() => setParams((old) => clearDrillParams(old, keys), { replace: true }), [setParams, keys])
-  return { raw, active: marked && (seen || Boolean(signature)), rewrite, clear }
+  const keep = useCallback(() => setKept(true), [])
+  return { raw, fresh, active: marked && (present || kept), rewrite, clear, keep }
 }
 
-/** Applies a plan's address changes once they are needed; true while one is still waiting (hold the table back). */
+/**
+ * Applies a fresh drill's plan: the address changes (see the plans in drill.js) and the marker becomes the applied
+ * form, in one replace. Returns true while that is still to happen (hold the table back).
+ */
 export function useDrillPlan(drill, plan) {
-  const patch = plan?.patch
-  const pending = Boolean(patch) && Object.keys(patch).length > 0
-  const key = pending ? JSON.stringify(patch) : ""
-  const { rewrite } = drill
-  useEffect(() => { if (key) rewrite(JSON.parse(key)) }, [key, rewrite])
+  const pending = drill.fresh && Boolean(plan)
+  const key = pending ? JSON.stringify(plan.patch) : ""
+  const ignored = pending && plan.ignored.length > 0
+  const { rewrite, keep } = drill
+  useEffect(() => {
+    if (!key) return
+    if (ignored) keep()
+    rewrite({ ...JSON.parse(key), [MARKER]: APPLIED_VALUE })
+  }, [key, ignored, rewrite, keep])
   return pending
 }
 

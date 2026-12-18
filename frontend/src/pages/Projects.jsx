@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ProjectsDataTable } from '@/components/projects/projects-data-table.jsx';
 import { projectAccess } from '@/components/projects/access.js';
 import { DrillChip } from '@/components/reports/DrillChip';
-import { PROJECT_DRILL_KEYS, matchProject, projectsPlan } from '@/components/reports/drill';
+import { PROJECT_DRILL_KEYS, PROJECT_ROW_KEYS, matchProject, projectsPlan } from '@/components/reports/drill';
 import { useDrill, useDrillNotice, useDrillPlan } from '@/components/reports/useDrill';
 import { ProjectDocumentsSheet } from '@/components/projects/ProjectDocumentsSheet.jsx';
 import { fetchAllPages } from '@/lib/fetch-all-pages';
@@ -253,7 +253,7 @@ export default function Projects() {
   const [confirmDelete, setConfirmDelete] = useState(null); // { projects, clear? }
   const [busy, setBusy] = useState(false);
   const [documentsFor, setDocumentsFor] = useState(null);
-  const drill = useDrill(PROJECT_DRILL_KEYS);
+  const drill = useDrill(PROJECT_DRILL_KEYS, PROJECT_ROW_KEYS);
 
   useEffect(() => {
     let cancelled = false;

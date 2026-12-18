@@ -26,6 +26,9 @@ describe("saved views", () => {
   it("keeps table filters by name but not the Reports marker or filters the table has no column for", () => {
     expect(viewQuery("?tier=key&owner=Jane%20Doe&via=reports&health=at_risk&team=abc&noContactDays=30")).toBe("tier=key&owner=Jane+Doe")
   })
+  it("drops the applied form of the marker as well", () => {
+    expect(viewQuery("?via=reports-applied&tier=key&reportType=pdf")).toBe("tier=key&reportType=pdf")
+  })
   it("builds the address", () => {
     expect(viewPath("tier=strategic")).toBe("/clients?tier=strategic")
     expect(viewPath("")).toBe("/clients")

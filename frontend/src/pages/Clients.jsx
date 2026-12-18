@@ -13,7 +13,7 @@ import { fieldClass, PageHeader } from "@/components/admin/shared"
 import { ClientForm } from "@/components/clients/ClientForm"
 import { ClientProfile } from "@/components/clients/ClientProfile"
 import { DrillChip } from "@/components/reports/DrillChip"
-import { CLIENT_DRILL_KEYS, clientsPlan, matchClient } from "@/components/reports/drill"
+import { CLIENT_DRILL_KEYS, CLIENT_ROW_KEYS, clientsPlan, matchClient } from "@/components/reports/drill"
 import { useDrill, useDrillNotice, useDrillPlan } from "@/components/reports/useDrill"
 import { ImportDialog } from "@/components/clients/ImportDialog"
 import {
@@ -404,7 +404,7 @@ function ClientDirectory() {
   const [views, setViews] = useState([])
   const [fieldDefs, setFieldDefs] = useState([])
   const [members, setMembers] = useState([])
-  const drill = useDrill(CLIENT_DRILL_KEYS)
+  const drill = useDrill(CLIENT_DRILL_KEYS, CLIENT_ROW_KEYS)
   const show = params.get("show") || ""
   const view = params.get("view") === "grid" ? "grid" : "list"
   const trashView = show === "trash"

@@ -17,7 +17,21 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 // address exactly as it always did (a saved view, a bookmarked filter).
 export const MARKER = "via"
 export const MARKER_VALUE = "reports"
-export const isFromReports = (params) => params.get(MARKER) === MARKER_VALUE
+// Once a page has moved the drill onto its own table filters it rewrites the marker to the applied form; from
+// then on the table's filters (status, type, owner...) are the user's and are never read as a drill again.
+export const APPLIED_VALUE = "reports-applied"
+export const isFromReports = (params) => [MARKER_VALUE, APPLIED_VALUE].includes(params.get(MARKER))
+
+/**
+ * The drill in an address: `fresh` (just arrived from Reports: every key is read), `applied` (only `ownKeys`, the
+ * ones no table column uses, are read), `raw` (those values or null) and `present` (any of `keys` in the address,
+ * for the chip).
+ */
+export function readDrill(params, keys, ownKeys = keys) {
+  const fresh = params.get(MARKER) === MARKER_VALUE
+  const applied = params.get(MARKER) === APPLIED_VALUE
+  return { fresh, applied, raw: pickDrill(params, fresh ? keys : ownKeys), present: Boolean(pickDrill(params, keys)) }
+}
 
 /** A drill link with the marker. A link with no filters (an "Other" group, a plain page) is left as it is. */
 export const reportHref = (to) => (typeof to === "string" && to.includes("?") ? `${to}&${MARKER}=${MARKER_VALUE}` : to)
@@ -110,6 +124,10 @@ export function matchClient(filters, client, now = new Date()) {
 
 /* ── Invoices ──────────────────────────────────────────── */
 
+export const CLIENT_ROW_KEYS = ["team", "health", "noContactDays"]
+export const INVOICE_ROW_KEYS = ["unpaid", "currency", "ageing", "issuedFrom", "issuedTo"]
+export const PROJECT_ROW_KEYS = ["overdue", "dueFrom", "dueTo"]
+export const DOCUMENT_ROW_KEYS = ["reportType"]
 export const INVOICE_DRILL_KEYS = ["status", "unpaid", "client", "currency", "ageing", "issuedFrom", "issuedTo"]
 export const AGEING = ["current", "1-30", "31-60", "61-90", "90+"]
 // draft, sent, paid and void are an invoice's own status; the rest are what the table shows or what a report counts together.

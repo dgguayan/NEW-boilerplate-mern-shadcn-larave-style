@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
-  clearDrillParams, clientsPlan, documentsPlan, invoicesPlan, isFromReports, projectsPlan, reportHref,
+  clearDrillParams, readDrill, CLIENT_ROW_KEYS, DOCUMENT_ROW_KEYS, INVOICE_ROW_KEYS, DOCUMENT_DRILL_KEYS, INVOICE_DRILL_KEYS, clientsPlan, documentsPlan, invoicesPlan, isFromReports, projectsPlan, reportHref,
   ageingBucket, clientsDrill, dealsDrill, documentsDrill, insightsRange, invoicesDrill, matchClient, matchDeal, matchInvoice, matchProject,
   messageReportsDrill, pickDrill, projectsDrill, tasksDrill, auditDrill, typeOfFile,
 } from "./drill.js"
@@ -220,5 +220,42 @@ describe("plans: what moves onto the table's own filters", () => {
     expect(documentsPlan({ type: "pdf" })).toEqual({ patch: { type: null, reportType: "pdf" }, filters: { type: "pdf" }, ignored: [] })
     expect(documentsPlan({ reportType: "pdf" }).patch).toEqual({})
     expect(documentsPlan({ type: "movie" })).toMatchObject({ patch: { type: null }, ignored: ["type"] })
+  })
+})
+
+describe("after a report link was applied, the table's filters belong to the table", () => {
+  const read = (search, keys, own) => readDrill(new URLSearchParams(search), keys, own)
+  it("a fresh link reads every drill key", () => {
+    const r = read("via=reports&type=pdf", DOCUMENT_DRILL_KEYS, DOCUMENT_ROW_KEYS)
+    expect(r).toMatchObject({ fresh: true, applied: false, raw: { type: "pdf" }, present: true })
+  })
+  it("documents: picking csv or pdf in the Type select afterwards is not read as a drill", () => {
+    for (const type of ["csv", "pdf", "office"]) {
+      const r = read(`via=reports-applied&reportType=pdf&type=${type}`, DOCUMENT_DRILL_KEYS, DOCUMENT_ROW_KEYS)
+      expect(r.fresh).toBe(false)
+      expect(r.raw).toEqual({ reportType: "pdf" })
+      expect(documentsPlan(r.raw).patch).toEqual({})
+    }
+  })
+  it("invoices: picking Sent afterwards stays the table's status filter", () => {
+    const r = read("via=reports-applied&unpaid=1&status=sent", INVOICE_DRILL_KEYS, INVOICE_ROW_KEYS)
+    expect(r.raw).toEqual({ unpaid: "1" })
+    expect(invoicesPlan(r.raw, {}).patch).toEqual({})
+  })
+  it("clients: owner, tier and tags are the table's once applied; health still filters the rows", () => {
+    const r = read("via=reports-applied&owner=Jane&tier=key&health=at_risk", ["owner", "tier", "health"], CLIENT_ROW_KEYS)
+    expect(r.raw).toEqual({ health: "at_risk" })
+  })
+  it("survives a re-read and a plain page without the marker reads nothing", () => {
+    const again = read("via=reports-applied&reportType=pdf", DOCUMENT_DRILL_KEYS, DOCUMENT_ROW_KEYS)
+    expect(again.raw).toEqual({ reportType: "pdf" })
+    expect(read("type=pdf", DOCUMENT_DRILL_KEYS, DOCUMENT_ROW_KEYS)).toMatchObject({ fresh: false, applied: false, raw: null, present: false })
+  })
+  it("the chip has nothing to show once none of the drill's filters remain in the address", () => {
+    expect(read("via=reports-applied&q=x", DOCUMENT_DRILL_KEYS, DOCUMENT_ROW_KEYS).present).toBe(false)
+    expect(read("via=reports-applied&type=csv", DOCUMENT_DRILL_KEYS, DOCUMENT_ROW_KEYS).present).toBe(true)
+  })
+  it("Clear works from the applied form too", () => {
+    expect(clearDrillParams(new URLSearchParams("via=reports-applied&owner=Jane&unpaid=1&q=x"), ["owner", "unpaid"]).toString()).toBe("q=x")
   })
 })
