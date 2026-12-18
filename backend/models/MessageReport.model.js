@@ -39,6 +39,8 @@ const reportSchema = new mongoose.Schema(
 );
 
 reportSchema.index({ tenantId: 1, status: 1, createdAt: -1 });
+// Reports count message reports by date.
+reportSchema.index({ tenantId: 1, createdAt: -1 }, { name: 'reports_tenant_created' });
 reportSchema.index({ messageId: 1, reporterId: 1 }, { unique: true });
 
 export default mongoose.model('MessageReport', reportSchema);

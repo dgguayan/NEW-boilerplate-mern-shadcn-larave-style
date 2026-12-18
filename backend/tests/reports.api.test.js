@@ -567,3 +567,177 @@ test('calendar report: managers get the insights payload, role user gets 403', a
   const admin = await work('Admin', 'calendar', 'count');
   assert.ok(admin.rows.length >= 12);
 });
+
+// ---- Task 4: documents, messaging, activity and the overview ----
+const { default: DocItem } = await import('../models/DocItem.model.js');
+const { default: DocActivity } = await import('../models/DocActivity.model.js');
+const { default: DocShareLink } = await import('../models/DocShareLink.model.js');
+const { default: Conversation } = await import('../models/Conversation.model.js');
+const { default: Message } = await import('../models/Message.model.js');
+const { default: MessageReport } = await import('../models/MessageReport.model.js');
+const { default: AuditLog } = await import('../models/AuditLog.model.js');
+
+const contentQuery = (actor, dataset, measure, body = {}, status = 200) => call(actor, 'POST', '/reports/query', { dataset, measure, range: { preset: 'last90' }, ...body }, status);
+const fileOf = (owner, name, ext, size, extra = {}) => DocItem.create({
+  tenantId: workspace._id, kind: 'file', name, ownerId: owner, visibility: 'private',
+  versions: [{ no: 1, fileId: new mongoose.Types.ObjectId(), size, mimeType: 'x/y', ext }], ...extra,
+});
+
+test('documents: a private file the viewer cannot open is not counted, trashed files never are', async () => {
+  const folder = await DocItem.create({ tenantId: workspace._id, kind: 'folder', name: 'Shared', ownerId: accounts.Alice.id, visibility: 'view' });
+  const hidden = await DocItem.create({ tenantId: workspace._id, kind: 'folder', name: 'Hidden', ownerId: accounts.Alice.id, visibility: 'private' });
+  await fileOf(accounts.Alice.id, 'Private plan', 'xlsx', 500);
+  await fileOf(accounts.Alice.id, 'Handbook', 'pdf', 1000, { visibility: 'view', parentId: folder._id, ancestors: [folder._id] });
+  await fileOf(accounts.Alice.id, 'Photo', 'png', 200, { visibility: 'view' });
+  await fileOf(accounts.Alice.id, 'Old', 'pdf', 9999, { visibility: 'view', deleted: true, deletedAt: new Date() });
+  await fileOf(accounts.Alice.id, 'Nested secret', 'pdf', 40, { visibility: 'private', parentId: hidden._id, ancestors: [hidden._id], access: [{ userId: accounts.Bob.id, role: 'viewer' }] });
+  const alice = await contentQuery('Alice', 'documents', 'count');
+  assert.equal(alice.totals.value, 4);
+  const bob = await contentQuery('Bob', 'documents', 'count');
+  assert.equal(bob.totals.value, 3); // Handbook, Photo and the file shared with him by name
+  const admin = await contentQuery('Admin', 'documents', 'count');
+  assert.equal(admin.totals.value, 2); // private means private, even for administrators
+  const types = await contentQuery('Bob', 'documents', 'count', { groupBy: ['type'] });
+  assert.deepEqual(Object.fromEntries(types.rows.map((r) => [r.keys.type.value, r.value])), { pdf: 2, image: 1 });
+  assert.match(types.rows.find((r) => r.keys.type.value === 'pdf').drill, /^\/documents\?type=pdf$/);
+  const bytes = await contentQuery('Bob', 'documents', 'bytes');
+  assert.equal(bytes.totals.value, 1240);
+  const folders = await contentQuery('Bob', 'documents', 'count', { groupBy: ['folder'] });
+  const labelsOf = folders.rows.map((r) => r.keys.folder.label).sort();
+  assert.deepEqual(labelsOf, ['Library root', 'Shared', 'Shared with you']); // a folder Bob cannot open is not named
+  const owners = await contentQuery('Bob', 'documents', 'count', { groupBy: ['owner'] });
+  assert.equal(owners.rows[0].keys.owner.label, 'Alice');
+});
+
+test('docActivity and docShares only cover documents the viewer can see', async () => {
+  const mine = await DocItem.findOne({ tenantId: workspace._id, name: 'Handbook' });
+  const secret = await DocItem.findOne({ tenantId: workspace._id, name: 'Private plan' });
+  const log = (doc, action) => DocActivity.create({ tenantId: workspace._id, docId: doc._id, action, actor: { userId: accounts.Alice.id, name: 'Alice' } });
+  await log(mine, 'viewed'); await log(mine, 'viewed'); await log(mine, 'downloaded'); await log(secret, 'viewed');
+  const bob = await contentQuery('Bob', 'docActivity', 'count', { groupBy: ['action'] });
+  assert.deepEqual(Object.fromEntries(bob.rows.map((r) => [r.keys.action.value, r.value])), { viewed: 2, downloaded: 1 });
+  const alice = await contentQuery('Alice', 'docActivity', 'count', { groupBy: ['doc'] });
+  assert.ok(alice.rows.some((r) => r.keys.doc.label === 'Private plan'));
+  const link = (doc, extra) => DocShareLink.create({ tenantId: workspace._id, docId: doc._id, token: `t${Math.random()}`, expiresAt: new Date(Date.now() + DAY), ...extra });
+  await link(mine, {}); await link(mine, { expiresAt: new Date(Date.now() - DAY) }); await link(mine, { revokedAt: new Date() }); await link(secret, {});
+  const shares = await contentQuery('Bob', 'docShares', 'count');
+  assert.deepEqual(shares.rows.map((r) => [r.key, r.count]), [['active', 1], ['expired', 1], ['revoked', 1]]);
+  assert.equal(shares.totals.value, 3);
+  const aliceShares = await contentQuery('Alice', 'docShares', 'count');
+  assert.equal(aliceShares.totals.active, 2);
+});
+
+test('messages, message reports and audit are admin only; messages carry no per-person data', async () => {
+  const group = await Conversation.create({ tenantId: workspace._id, type: 'group', name: 'Team', createdBy: accounts.Alice.id });
+  const direct = await Conversation.create({ tenantId: workspace._id, type: 'direct', directKey: 'a:b', createdBy: accounts.Alice.id });
+  const say = (conv, who, seq, extra = {}) => Message.create({ tenantId: workspace._id, conversationId: conv._id, seq, senderId: accounts[who].id, text: 'secret words', ...extra });
+  await say(group, 'Alice', 1); await say(group, 'Bob', 2); await say(direct, 'Alice', 1); await say(direct, 'Bob', 2);
+  await say(group, 'Bob', 3, { kind: 'system', text: '' });
+  await contentQuery('Alice', 'messages', 'count', {}, 403);
+  await contentQuery('Alice', 'messageReports', 'count', {}, 403);
+  await contentQuery('Alice', 'audit', 'count', {}, 403);
+  const byType = await contentQuery('Admin', 'messages', 'count', { groupBy: ['conversationType'] });
+  assert.deepEqual(Object.fromEntries(byType.rows.map((r) => [r.keys.conversationType.value, r.value])), { group: 2, direct: 2 });
+  const active = await contentQuery('Admin', 'messages', 'activeConversations');
+  assert.equal(active.totals.value, 2);
+  const series = await contentQuery('Admin', 'messages', 'activeConversations', { interval: 'month', groupBy: ['conversationType'] });
+  assert.ok(series.rows.every((r) => r.value <= 1));
+  const text = JSON.stringify([byType, active, series]);
+  assert.ok(!/secret words|senderId|userId|"user"|sender/i.test(text));
+  const catalog = (await call('Admin', 'GET', '/reports/catalog')).datasets.find((d) => d.key === 'messages');
+  assert.deepEqual(catalog.dimensions.map((d) => d.key), ['conversationType']);
+
+  const m = await Message.findOne({ tenantId: workspace._id });
+  await MessageReport.create({ tenantId: workspace._id, reporterId: accounts.Bob.id, conversationId: m.conversationId, messageId: m._id, reportedUserId: accounts.Alice.id, reason: 'spam' });
+  const reports = await contentQuery('Admin', 'messageReports', 'count', { groupBy: ['reason'] });
+  assert.equal(reports.rows[0].keys.reason.value, 'spam');
+  assert.equal(reports.rows[0].drill, '/message-reports?reason=spam');
+
+  await AuditLog.create([
+    { tenantId: workspace._id, actor: { userId: accounts.Alice.id, name: 'Alice' }, action: 'user.login', category: 'auth', status: 'success' },
+    { tenantId: workspace._id, actor: { userId: accounts.Alice.id, name: 'Alice' }, action: 'user.login', category: 'auth', status: 'failure' },
+  ]);
+  const byUser = await contentQuery('Admin', 'audit', 'count', { groupBy: ['user'] });
+  assert.equal(byUser.rows[0].keys.user.label, 'Alice');
+  const byCategory = await contentQuery('Admin', 'audit', 'count', { groupBy: ['category'], filters: { status: 'failure' } });
+  assert.match(byCategory.rows[0].drill, /^\/audit-trail\?category=auth&status=failure&from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/);
+  const other = await contentQuery('Outsider', 'audit', 'count');
+  assert.equal(other.totals.value, 0);
+});
+
+test('overview: role user gets exactly the non-money KPIs; the others get all ten in order', async () => {
+  const bob = await call('Bob', 'GET', '/reports/overview?range=last30&compare=previous');
+  assert.deepEqual(bob.kpis.map((k) => k.key), ['newClients', 'atRiskClients', 'activeProjects', 'overdueProjects', 'tasksCompleted']);
+  const alice = await call('Alice', 'GET', '/reports/overview?range=last30&compare=previous&zone=Asia/Manila');
+  assert.deepEqual(alice.kpis.map((k) => k.key), ['collected', 'outstanding', 'overdue', 'winRate', 'newClients', 'atRiskClients', 'activeProjects', 'overdueProjects', 'tasksCompleted', 'eventsHeld']);
+  for (const k of alice.kpis) assert.ok(Array.isArray(k.spark) && typeof k.value === 'number' && typeof k.drill === 'string' && k.label, k.key);
+  await call('Alice', 'GET', '/reports/overview?zone=Not/AZone', undefined, 422);
+  await call('Alice', 'GET', '/reports/overview?range=bogus', undefined, 422);
+  await call(null, 'GET', '/reports/overview', undefined, 401);
+});
+
+// Workspaces made for the overview tests, so no earlier test's data is in them.
+async function freshAccount(name, role) {
+  const tenant = await Tenant.create({ name, slug: `${name.toLowerCase()}-overview-test` });
+  const account = await User.create({ name, role, tenantId: tenant._id, email: `${name.toLowerCase()}@overview.test`, passwordHash: 'unused' });
+  accounts[name] = { id: String(account._id), tenantId: tenant._id, token: signAccessToken({ userId: account._id, role, tenantId: tenant._id, name }) };
+  return tenant;
+}
+
+test('overview: an empty workspace shows zeros and no change', async () => {
+  await freshAccount('Quiet', 'admin');
+  const empty = await call('Quiet', 'GET', '/reports/overview?range=last30&compare=previous');
+  assert.equal(empty.kpis.length, 10);
+  for (const k of empty.kpis) {
+    assert.equal(k.value, 0, k.key);
+    assert.equal(k.change, null, k.key);
+    assert.ok(Number.isFinite(k.value) && k.spark.every(Number.isFinite), k.key);
+  }
+  const none = await call('Quiet', 'GET', '/reports/overview');
+  assert.ok(none.kpis.every((k) => k.change === null && k.previous === null));
+});
+
+test('overview: money KPIs are built from the specials, per currency, and never mix', async () => {
+  const mgr = 'Banker';
+  const bank = await freshAccount('Banker', 'manager');
+  const overviewOf = (qs = '') => call(mgr, 'GET', `/reports/overview?range=last30&compare=previous${qs}`);
+  const client = await Client.create({ tenantId: bank._id, name: 'Overview Co' });
+  const invoice = (c, extra = {}) => ClientInvoice.create({
+    tenantId: bank._id, clientId: c._id, number: `B-${++invoiceSeq}`, issueDate: ago(DAY), dueDate: new Date(Date.now() + 30 * DAY),
+    items: [{ description: 'Work', quantity: 1, unitPrice: 100 }], status: 'sent', currency: 'USD', ...extra,
+  });
+  await invoice(client, { currency: 'USD', status: 'paid', payments: [{ amount: 100, paidAt: ago(2 * DAY) }] });
+  await invoice(client, { currency: 'EUR', status: 'paid', items: [{ description: 'W', quantity: 1, unitPrice: 900 }], payments: [{ amount: 900, paidAt: ago(2 * DAY) }] });
+  await invoice(client, { currency: 'EUR', dueDate: ago(5 * DAY), items: [{ description: 'W', quantity: 1, unitPrice: 300 }] });
+  await invoice(client, { currency: 'EUR', items: [{ description: 'W', quantity: 1, unitPrice: 50 }] });
+  const data = await overviewOf();
+  const kpi = (d, key) => d.kpis.find((k) => k.key === key);
+  assert.equal(kpi(data, 'collected').currency, 'EUR');
+  assert.equal(kpi(data, 'collected').value, 900);
+  assert.equal(kpi(data, 'collected').format, 'money');
+  assert.ok(kpi(data, 'collected').spark.length >= 4 && kpi(data, 'collected').spark.reduce((a, b) => a + b, 0) === 900);
+  assert.equal(kpi(data, 'outstanding').value, 350);
+  assert.equal(kpi(data, 'overdue').value, 300);
+  assert.match(kpi(data, 'overdue').drill, /^\/clients\/invoices\?/);
+  const usd = await overviewOf('&currency=USD');
+  assert.equal(kpi(usd, 'collected').value, 100);
+  assert.equal(kpi(usd, 'collected').currency, 'USD');
+  assert.equal(kpi(usd, 'outstanding').value, 0);
+  assert.equal(kpi(data, 'newClients').value, 1);
+  assert.equal(kpi(data, 'newClients').previous, 0);
+  assert.equal(kpi(data, 'newClients').change, null);
+});
+
+test('overview: active and overdue projects are counted as they stand now, whatever the range', async () => {
+  const old = await project({ title: 'Long running', status: 'active', dueDate: ago(10 * DAY) });
+  await Project.collection.updateOne({ _id: old._id }, { $set: { createdAt: ago(300 * DAY) } });
+  const before = await call('Alice', 'GET', '/reports/overview?range=last7');
+  const kpi = (d, key) => d.kpis.find((k) => k.key === key);
+  const bobBefore = kpi(await call('Bob', 'GET', '/reports/overview?range=last7'), 'activeProjects').value;
+  assert.ok(kpi(before, 'activeProjects').value >= 1 && kpi(before, 'overdueProjects').value >= 1);
+  assert.equal(kpi(before, 'activeProjects').previous, null);
+  assert.equal(kpi(before, 'overdueProjects').drill, '/projects?status=active&overdue=1');
+  assert.equal(bobBefore, 1); // only his own
+  const catalog = await call('Alice', 'GET', '/reports/catalog');
+  assert.ok(catalog.datasets.every((d) => d.dateFields.every((f) => !f.startsWith('_'))));
+});

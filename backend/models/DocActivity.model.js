@@ -41,6 +41,8 @@ const docActivitySchema = new mongoose.Schema(
 
 docActivitySchema.index({ tenantId: 1, docId: 1, createdAt: -1 });
 docActivitySchema.index({ tenantId: 1, 'actor.userId': 1, createdAt: -1 });
+// Reports count activity by date across a workspace.
+docActivitySchema.index({ tenantId: 1, createdAt: -1 }, { name: 'reports_tenant_created' });
 docActivitySchema.index({ createdAt: 1 }, { expireAfterSeconds: 365 * 24 * 3600 });
 
 export default mongoose.model('DocActivity', docActivitySchema);

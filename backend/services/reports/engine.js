@@ -4,6 +4,7 @@ import User from '../../models/User.model.js';
 import { Client } from '../../models/Client.model.js';
 import { Team } from '../../models/Team.model.js';
 import Project from '../../models/Project.model.js';
+import DocItem from '../../models/DocItem.model.js';
 import { seesMoney } from '../clients/access.js';
 import { allowedRole, getEntry } from './catalog.js';
 import { bucketKey, buckets, INTERVALS, resolveRange } from './range.js';
@@ -29,6 +30,7 @@ const REFS = {
   Client: { model: Client, field: 'name', missing: 'Deleted' },
   Team: { model: Team, field: 'name', missing: 'Deleted' },
   Project: { model: Project, field: 'title', missing: 'Deleted' },
+  DocItem: { model: DocItem, field: 'name', missing: 'Deleted' },
 };
 
 export const changeOf = (value, previous) => (previous ? round(((value - previous) / previous) * 100, 1) : null);
@@ -52,6 +54,8 @@ function combine(op, cells) {
 
 const accumulator = (measure) => {
   if (measure.op === 'count') return { $sum: 1 };
+  // Distinct values are counted per cell, so they only add up across cells that cannot share a value.
+  if (measure.op === 'distinct') return { $addToSet: `$${measure.path}` };
   if (!['sum', 'avg', 'min', 'max'].includes(measure.op)) throw fail('Unknown measure.', 422);
   return { [`$${measure.op}`]: `$${measure.path}` };
 };
@@ -82,7 +86,7 @@ export async function aggregate(model, pipeline) {
 // Aggregate one span into cells: { dims: [raw...], t?: bucketKey, c?: currency, value, n }.
 async function cellsFor(ctx, span, { dims, interval }) {
   const { entry, measure, dateField, zone, user, money } = ctx;
-  const { model, match, pre = [] } = await entry.source(user);
+  const { model, match, pre = [] } = await entry.source(user, { dims, filters: ctx.filters }); // the dims let a source skip joins it doesn't need
   const base = { ...match };
   if (typeof base.tenantId === 'string') base.tenantId = oid(base.tenantId);
   const filters = filterMatch(entry, ctx.filters);
@@ -108,7 +112,7 @@ async function cellsFor(ctx, span, { dims, interval }) {
     dims: dims.map((_, i) => (row._id[`d${i}`] == null ? null : row._id[`d${i}`])),
     t: row._id.t ? bucketKey(row._id.t, interval, zone) : undefined,
     c: money ? row._id.c ?? undefined : undefined,
-    value: row.value ?? 0,
+    value: measure.op === 'distinct' ? row.value.length : row.value ?? 0,
     n: row.n,
   }));
 }
@@ -142,7 +146,7 @@ async function labelRefs(user, entry, dims, cells) {
 function labelOf(dim, value, names) {
   if (value === OTHER) return 'Other';
   if (isText(value)) return value.slice(TEXT_KEY.length);
-  if (dim.kind === 'ref') return value == null ? 'Unassigned' : names[dim.ref].get(String(value)) || REFS[dim.ref].missing;
+  if (dim.kind === 'ref') return value == null ? dim.nullLabel || 'Unassigned' : names[dim.ref].get(String(value)) || REFS[dim.ref].missing;
   if (dim.kind === 'bool') return value ? 'Yes' : 'No';
   if (value == null) return dim.kind === 'tag' ? 'No tag' : 'None';
   return dim.labels?.[value] || humanize(value);

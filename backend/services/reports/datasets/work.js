@@ -35,6 +35,8 @@ const projectFields = (user, now = new Date()) => [
     $addFields: {
       currency: { $ifNull: [{ $arrayElemAt: ['$_c.currency', 0] }, 'USD'] },
       clientName: { $arrayElemAt: ['$_c.name', 0] },
+      // The moment of the query: a hidden date field, so the overview can ask "right now" through the engine.
+      _asOf: now,
       // A linked client groups by id; a plain-text client groups by its text.
       clientKey: { $cond: [{ $ne: [{ $ifNull: ['$clientId', null] }, null] }, '$clientId', { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ['$client', ''] } }, 0] }, { $concat: [TEXT_KEY, '$client'] }, null] }] },
       overdue: { $and: [{ $eq: [{ $ifNull: ['$completedAt', null] }, null] }, { $ne: [{ $ifNull: ['$dueDate', null] }, null] }, { $lt: ['$dueDate', now] }] },
@@ -52,7 +54,7 @@ register({
   source: async (user) => ({ model: Project, match: projectMatch(user), pre: projectFields(user) }),
   currencyPath: 'currency',
   earlyDate: { createdAt: 'createdAt', dueDate: 'dueDate', completedAt: 'completedAt' },
-  dateFields: ['createdAt', 'dueDate', 'completedAt'],
+  dateFields: ['createdAt', 'dueDate', 'completedAt', '_asOf'],
   defaultDateField: 'createdAt',
   dimensions: {
     status: { label: 'Status', kind: 'enum', path: 'status', labels: labels(['active', 'inactive', 'archived']) },

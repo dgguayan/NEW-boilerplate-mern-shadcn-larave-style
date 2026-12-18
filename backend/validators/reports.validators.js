@@ -21,3 +21,13 @@ export const querySchema = Joi.object({
   limit: Joi.number().integer().min(1).max(50),
   zone: Joi.string().max(60).custom((value, helpers) => (IANAZone.isValidZone(value) ? value : helpers.error('any.invalid'))).messages({ 'any.invalid': 'Unknown time zone.' }).default('UTC'),
 });
+
+// GET /reports/overview: the Reports URL params, flat.
+export const overviewSchema = Joi.object({
+  range: Joi.string().valid(...PRESETS),
+  from: day,
+  to: day,
+  compare: Joi.string().valid('previous', 'year'),
+  zone: Joi.string().max(60).custom((value, helpers) => (IANAZone.isValidZone(value) ? value : helpers.error('any.invalid'))).messages({ 'any.invalid': 'Unknown time zone.' }).default('UTC'),
+  currency: Joi.string().trim().uppercase().pattern(/^[A-Z]{3}$/),
+});

@@ -51,6 +51,8 @@ const messageSchema = new mongoose.Schema(
 
 messageSchema.index({ conversationId: 1, seq: 1 }, { unique: true });
 messageSchema.index({ conversationId: 1, senderId: 1, clientId: 1 }, { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } });
+// Reports count messages by date across a workspace.
+messageSchema.index({ tenantId: 1, createdAt: -1 }, { name: 'reports_tenant_created' });
 messageSchema.index({ 'attachments.fileId': 1 }, { partialFilterExpression: { 'attachments.0': { $exists: true } } });
 
 export default mongoose.model('Message', messageSchema);
