@@ -155,6 +155,35 @@ const alert = new Schema({
 alert.index({ active: 1, nextRunAt: 1 }, { name: 'alert_due' });
 alert.index({ tenantId: 1, ownerId: 1, createdAt: -1 }, { name: 'alert_by_owner' });
 
+// A frozen snapshot of a saved report or dashboard that anyone with the link can open, no sign-in. The token is a
+// 32-byte random value kept like the documents module's (never selected by default; only the creator ever sees it).
+// `checks` is what the creator must still be allowed to run for the link to keep working. Never sent to anyone.
+export const SHARE_DAYS = [1, 7, 30];
+export const SHARE_KEEP_DAYS = 90; // an expired link stays listed (and its snapshot kept) this long
+const shareLink = new Schema({
+  ...tenant,
+  token: { type: String, required: true, select: false },
+  savedReportId: { ...id('SavedReport', false), default: undefined },
+  dashboardId: { ...id('ReportDashboard', false), default: undefined },
+  createdBy: id('User'),
+  expiresAt: { type: Date, required: true },
+  revokedAt: { type: Date, default: null },
+  views: { type: Number, default: 0 },
+  lastViewedAt: { type: Date, default: null },
+  auditedAt: { type: Date, default: null }, // the last "viewed" audit entry; one per link per hour
+  checks: { type: [{ _id: false, dataset: String, measure: String }], select: false },
+  snapshot: {
+    title: { type: String, required: true, maxlength: 200 },
+    range: { type: Schema.Types.Mixed, default: null },
+    data: { type: Schema.Types.Mixed, required: true },
+    takenAt: { type: Date, required: true },
+  },
+}, { timestamps: true });
+shareLink.index({ token: 1 }, { name: 'share_token', unique: true });
+shareLink.index({ tenantId: 1, createdBy: 1, createdAt: -1 }, { name: 'share_by_creator' });
+shareLink.index({ tenantId: 1, createdAt: -1 }, { name: 'share_by_tenant' });
+shareLink.index({ expiresAt: 1 }, { name: 'share_ttl', expireAfterSeconds: SHARE_KEEP_DAYS * 24 * 60 * 60 });
+
 export const SavedReport = mongoose.model('SavedReport', savedReport);
 export const ReportFavorite = mongoose.model('ReportFavorite', favorite);
 export const ReportDashboard = mongoose.model('ReportDashboard', dashboard);
@@ -164,4 +193,5 @@ export const ReportGoal = mongoose.model('ReportGoal', goal);
 export const ReportSchedule = mongoose.model('ReportSchedule', schedule);
 export const ReportSnapshot = mongoose.model('ReportSnapshot', snapshot);
 export const ReportAlert = mongoose.model('ReportAlert', alert);
-export const reportModels = [SavedReport, ReportFavorite, ReportDashboard, ReportPref, ReportNote, ReportGoal, ReportSchedule, ReportSnapshot, ReportAlert];
+export const ReportShareLink = mongoose.model('ReportShareLink', shareLink);
+export const reportModels = [ReportShareLink, SavedReport, ReportFavorite, ReportDashboard, ReportPref, ReportNote, ReportGoal, ReportSchedule, ReportSnapshot, ReportAlert];

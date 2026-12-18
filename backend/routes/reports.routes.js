@@ -6,7 +6,7 @@ import tenantMiddleware from '../middlewares/tenant.middleware.js';
 import validate from '../middlewares/validate.middleware.js';
 import {
   alertSchema, alertUpdateSchema, goalSchema, goalUpdateSchema, scheduleSchema, scheduleUpdateSchema,
-  dashboardSchema, dashboardUpdateSchema, defaultSchema, favoriteSchema, noteSchema, overviewSchema, querySchema, runSchema, savedListSchema, savedSchema, savedUpdateSchema,
+  dashboardSchema, dashboardUpdateSchema, defaultSchema, favoriteSchema, noteSchema, overviewSchema, querySchema, runSchema, savedListSchema, savedSchema, savedUpdateSchema, shareLinkSchema,
 } from '../validators/reports.validators.js';
 
 const router = Router();
@@ -64,5 +64,9 @@ router.post('/alerts', validate(alertSchema), controller.createAlert);
 router.get('/alerts/:id', controller.getAlert);
 router.patch('/alerts/:id', validate(alertUpdateSchema), controller.updateAlert);
 router.delete('/alerts/:id', controller.deleteAlert);
+
+router.get('/share-links', controller.listShareLinks);
+router.post('/share-links', validate(shareLinkSchema), controller.createShareLink);
+router.post('/share-links/:id/revoke', controller.revokeShareLink);
 
 export default router;

@@ -90,7 +90,7 @@ async function resolveWidgets(owner, dashboard) {
 }
 
 /** The saved report or dashboard as `user` sees it (null when deleted or hidden from them). */
-async function loadTarget(user, { savedReportId, dashboardId }) {
+export async function loadTarget(user, { savedReportId, dashboardId }) {
   if (savedReportId) {
     const doc = await SavedReport.findOne({ _id: savedReportId, tenantId: user.tenantId, deletedAt: null }).lean();
     return doc && (await canSeeShared(user, doc)) ? { kind: 'report', doc, title: doc.name } : null;
@@ -100,7 +100,7 @@ async function loadTarget(user, { savedReportId, dashboardId }) {
 }
 
 /** At create time the caller needs a target they can see, and a dataset they may run (the engine's 403 otherwise). */
-async function checkTarget(user, body) {
+export async function checkTarget(user, body) {
   const target = await loadTarget(user, body);
   if (!target) throw notFound();
   if (target.kind === 'report') return checkConfig(user, target.doc.config);
@@ -145,7 +145,7 @@ async function runAs(recipient, query, now) {
 }
 
 /** The snapshot content for one recipient, computed as them. Null when they can use none of it. */
-async function computeFor(recipient, schedule, target, now, tick) {
+export async function computeFor(recipient, schedule, target, now, tick) {
   const zone = schedule.timeZone;
   if (target.kind === 'report') {
     const query = queryFor(target.doc.config, { zone });

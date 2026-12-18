@@ -13,6 +13,7 @@ import calendarRoutes from './routes/calendar.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import publicReportRoutes from './routes/public-reports.routes.js';
 import mapRoutes from './routes/map.routes.js';
 import documentRoutes from './routes/documents.routes.js';
 import sharedFileRoutes from './routes/shared-files.routes.js';
@@ -57,6 +58,8 @@ app.use(cookieParser());
 
 // ── Logging ───────────────────────────────────────────────
 if (process.env.NODE_ENV !== 'test') {
+  // A share link's token is its only secret: it is masked in the access log.
+  morgan.token('url', (req) => (req.originalUrl || req.url || '').replace(/^(\/api\/public\/reports\/)[^/?#]*/, '$1:token'));
   app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 }
 
@@ -70,6 +73,7 @@ app.use('/api/teams', teamRoutes);
 app.use('/api/calendar', calendarRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/public/reports', publicReportRoutes); // before the events routes; share tokens never reach a log
 app.use('/api/public', publicRoutes);
 app.use('/api/map', mapRoutes);
 app.use('/api/documents', documentRoutes);

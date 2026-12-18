@@ -9,6 +9,8 @@ import { seesMoney } from '../services/clients/access.js';
 import * as library from '../services/reports/library.js';
 import * as goals from '../services/reports/goals.js';
 import * as jobs from '../services/reports/jobs.js';
+import * as share from '../services/reports/share.js';
+import logger from '../utils/logger.js';
 import { audit } from '../utils/audit.js';
 import * as apiResponse from '../utils/apiResponse.js';
 
@@ -152,3 +154,32 @@ export const deleteAlert = handle(async (req, res) => {
   log(req, 'alert.deleted', 'alert', old, `Deleted alert “${old.name}”`);
   apiResponse.success(res, {});
 });
+
+const shareTarget = (link) => ({ type: 'share_link', id: link.id, label: link.title });
+export const listShareLinks = handle(async (req, res) => apiResponse.success(res, await share.listLinks(req.user)));
+export const createShareLink = handle(async (req, res) => {
+  const link = await share.createLink(req.user, req.body);
+  audit(req, { action: 'report.share_created', category: 'reports', target: shareTarget(link), summary: `Shared “${link.title}” with anyone who has the link, for ${req.body.days} ${req.body.days === 1 ? 'day' : 'days'}` });
+  apiResponse.created(res, link);
+});
+export const revokeShareLink = handle(async (req, res) => {
+  const { link, changed } = await share.revokeLink(req.user, req.params.id);
+  if (changed) audit(req, { action: 'report.share_revoked', category: 'reports', target: shareTarget(link), summary: `Turned off the link to “${link.title}”` });
+  apiResponse.success(res, link);
+});
+
+/**
+ * GET /api/public/reports/:token, no sign-in. Every closed case answers with the same 404, and nothing here
+ * logs or stores the token (an unexpected failure is logged without the request path, which holds it).
+ */
+export async function publicShare(req, res) {
+  try {
+    const opened = await share.openLink(req.params.token);
+    if (!opened) return res.status(404).json({ success: false, message: share.CLOSED });
+    if (opened.audit) share.auditView(req, opened.audit);
+    return apiResponse.success(res, opened.payload);
+  } catch (err) {
+    logger.error({ message: 'Shared report failed', error: err.message });
+    return res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
+  }
+}

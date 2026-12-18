@@ -191,3 +191,11 @@ export const alertUpdateSchema = Joi.object({
   cooldownHours: Joi.number().min(0).max(720),
   active: Joi.boolean(),
 }).min(1);
+
+// A share link: exactly one of a saved report or a dashboard, lasting 1, 7 or 30 days.
+export const shareLinkSchema = Joi.object({
+  savedReportId: objectId,
+  dashboardId: objectId,
+  days: Joi.number().valid(1, 7, 30).strict().required().messages({ 'any.only': 'Choose 1, 7 or 30 days.' }),
+  timeZone: zone.default('UTC'),
+}).xor('savedReportId', 'dashboardId').messages({ 'object.missing': 'Choose a report or a dashboard.', 'object.xor': 'Choose a report or a dashboard, not both.' });
