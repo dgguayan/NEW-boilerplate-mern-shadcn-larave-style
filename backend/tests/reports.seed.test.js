@@ -38,6 +38,12 @@ const { catalogFor } = await import('../services/reports/catalog.js');
 const { runQuery } = await import('../services/reports/engine.js');
 const { overview } = await import('../services/reports/overview.js');
 const { default: DocActivity } = await import('../models/DocActivity.model.js');
+const { default: Notification } = await import('../models/Notification.model.js');
+const R = await import('../models/Report.model.js');
+const library = await import('../services/reports/library.js');
+const { listGoals, getGoal, createGoal } = await import('../services/reports/goals.js');
+const { runReportJobs, getSnapshot } = await import('../services/reports/jobs.js');
+const { openLink } = await import('../services/reports/share.js');
 
 let tenant;
 let other;
@@ -47,14 +53,20 @@ const MODELS = [
   C.Client, C.ClientStatusChange, C.ClientDeal, C.ClientInvoice, C.ClientCounter, Project, Team, TeamMember, TeamTask,
   CalendarEvent, DocItem, DocActivity, DocShareLink, Conversation, ConversationMember, Message, MessageReport, AuditLog,
 ];
-const counts = () => Promise.all(MODELS.map((model) => model.countDocuments({})));
+// The library (phase 2): its records and the notifications about them.
+const LIBRARY = { SavedReport: R.SavedReport, ReportFavorite: R.ReportFavorite, ReportDashboard: R.ReportDashboard, ReportNote: R.ReportNote, ReportGoal: R.ReportGoal, ReportSchedule: R.ReportSchedule, ReportSnapshot: R.ReportSnapshot, ReportAlert: R.ReportAlert, ReportShareLink: R.ReportShareLink, Notification };
+const counts = () => Promise.all([...MODELS, ...Object.values(LIBRARY)].map((model) => model.countDocuments({})));
+const as = (user) => ({ tenantId: tenant._id, userId: user._id, role: user.role, name: user.name });
+const person = (email) => User.findOne({ tenantId: tenant._id, email }).lean();
+const HOUR = 3_600_000;
+let firstResult;
 const seededIds = async (name) => (await ReportSeedRegistry.find({ tenantId: tenant._id, model: name }).lean()).flatMap((r) => r.ids);
 
 before(async () => {
   await mongoose.connect(uri.toString());
   assert.notEqual(mongoose.connection.name, defaultName, 'refusing to run against the default database');
   await mongoose.connection.db.dropDatabase();
-  const indexed = [...C.clientModels, Tenant, User, Project, Team, TeamMember, TeamTask, CalendarEvent, DocItem, Conversation, ConversationMember, Message, MessageReport, ReportSeedRegistry];
+  const indexed = [...R.reportModels, Notification, ...C.clientModels, Tenant, User, Project, Team, TeamMember, TeamTask, CalendarEvent, DocItem, Conversation, ConversationMember, Message, MessageReport, ReportSeedRegistry];
   await Promise.all(indexed.map((model) => model.createIndexes()));
   tenant = await Tenant.create({ name: 'Acme Corp', slug: 'acme' });
   const make = (name, email, role) => User.create({ name, email, role, tenantId: tenant._id, passwordHash: 'unused' });
@@ -76,6 +88,7 @@ after(async () => {
 
 test('every catalog entry has data over the last 90 days and last year', async () => {
   const result = await seedReports({ tenantId: tenant._id });
+  firstResult = result;
   assert.ok(!result.alreadySeeded);
   const catalog = catalogFor(asAdmin());
   assert.ok(catalog.length >= 21, `catalog has ${catalog.length} entries`);
@@ -204,5 +217,249 @@ test('reset removes only the sample records, and seeding again restores them', a
   const restored = await counts();
   // Invoice numbers come from a counter that only moves forward; every count matches.
   assert.deepEqual(restored.slice(0, 4), seeded.slice(0, 4));
-  assert.deepEqual(restored.slice(5), seeded.slice(5));
+  assert.deepEqual(restored.slice(5), seeded.slice(5), 'phase 2 comes back the same too');
+});
+
+// ---------------------------------------------------------------- phase 2: the library
+
+const seededDocs = async (name) => LIBRARY[name].find({ _id: { $in: await seededIds(name) } }).lean();
+const live = (out) => out.rows.some((row) => Number.isFinite(row.value) && row.value !== 0) || out.totals?.value > 0;
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+test('phase 2: four saved reports (private, team, workspace, money), stars, notes and two dashboards', async () => {
+  const [alice, plain, adminUser] = await Promise.all([person('manager@acme.com'), person('user@acme.com'), person('admin@acme.com')]);
+  const saved = await seededDocs('SavedReport');
+  assert.equal(saved.length, 4);
+  assert.deepEqual(saved.map((r) => r.visibility).sort(), ['private', 'team', 'tenant', 'tenant']);
+  const priv = saved.find((r) => r.visibility === 'private');
+  assert.equal(String(priv.ownerId), String(alice._id));
+  const team = saved.find((r) => r.visibility === 'team');
+  assert.ok(await TeamMember.exists({ teamId: team.teamId, userId: team.ownerId }), 'the team report’s owner belongs to that team');
+  const money = saved.find((r) => r.config.dataset === 'payments');
+  assert.equal(money.visibility, 'tenant');
+  const stars = await seededDocs('ReportFavorite');
+  assert.ok(stars.length >= 4 && stars.some((s) => String(s.userId) === String(plain._id)));
+
+  const boards = await seededDocs('ReportDashboard');
+  assert.equal(boards.length, 2);
+  for (const board of boards) {
+    assert.ok(board.widgets.length >= 4 && board.widgets.length <= 6, `${board.name} has ${board.widgets.length} widgets`);
+    for (const w of board.widgets) assert.ok(w.x + w.w <= 12, `${board.name}/${w.id} fits 12 columns`);
+    board.widgets.forEach((a, i) => board.widgets.slice(i + 1).forEach((b) => assert.ok(!overlap(a, b), `${board.name}: ${a.id} overlaps ${b.id}`)));
+  }
+  const charts = new Set(boards.flatMap((b) => b.widgets.map((w) => w.chart)));
+  assert.ok(charts.size >= 6, [...charts].join());
+  const pref = await R.ReportPref.findOne({ tenantId: tenant._id, userId: adminUser._id }).lean();
+  assert.equal(String(pref.defaultDashboardId), String(boards.find((b) => b.name === 'Business overview')._id));
+
+  const notes = await seededDocs('ReportNote');
+  assert.equal(notes.length, 3);
+  const start = DateTime.utc().startOf('day').minus({ days: 89 }).toJSDate();
+  for (const note of notes) {
+    assert.equal(String(note.savedReportId), String(money._id));
+    assert.ok(note.date >= start && note.date < new Date(), 'inside the revenue report’s last-90-days range');
+    const day = DateTime.fromJSDate(note.date, { zone: 'utc' });
+    const hit = await C.ClientInvoice.exists({ tenantId: tenant._id, status: { $ne: 'void' }, 'payments.paidAt': { $gte: day.toJSDate(), $lt: day.plus({ days: 1 }).toJSDate() } });
+    assert.ok(hit, `${day.toISODate()} has a payment`);
+  }
+});
+
+test('phase 2: every saved report and widget returns data for the person who owns or opens it', async () => {
+  const [alice, adminUser] = await Promise.all([person('manager@acme.com'), person('admin@acme.com')]);
+  for (const report of await seededDocs('SavedReport')) {
+    const out = await library.runSaved(as(report.ownerId.equals(alice._id) ? alice : adminUser), report._id);
+    assert.ok(!out.unavailable && live(out), `${report.name} has data`);
+  }
+  for (const board of await seededDocs('ReportDashboard')) {
+    const viewer = as(board.ownerId.equals(alice._id) ? alice : adminUser);
+    for (const w of (await library.getDashboard(viewer, board._id)).widgets) {
+      assert.ok(!w.unavailable, `${board.name}/${w.id} is available to its owner`);
+      const out = w.savedReportId ? await library.runSaved(viewer, w.savedReportId) : await runQuery(viewer, { ...w.config, zone: 'UTC' });
+      assert.ok(live(out), `${board.name}/${w.id} has data on first load`);
+    }
+  }
+});
+
+test('phase 2: the plain user gets “unavailable” on the money report, and no money goal', async () => {
+  const [plain, adminUser] = await Promise.all([person('user@acme.com'), person('admin@acme.com')]);
+  const money = (await seededDocs('SavedReport')).find((r) => r.config.dataset === 'payments');
+  assert.deepEqual(await library.runSaved(as(plain), money._id), { unavailable: true, reason: 'money' });
+  const board = (await seededDocs('ReportDashboard')).find((b) => b.name === 'Business overview');
+  const view = await library.getDashboard(as(plain), board._id);
+  assert.ok(view.widgets.some((w) => w.unavailable && w.reason === 'money'));
+  for (const w of view.widgets.filter((x) => x.unavailable)) assert.deepEqual(Object.keys(w).sort(), ['h', 'id', 'reason', 'unavailable', 'w', 'x', 'y'], 'a widget the plain user can’t use carries no config');
+  const goals = await listGoals(as(plain));
+  assert.ok(goals.length < 3);
+  for (const g of goals) assert.ok(!['payments', 'deals', 'invoices'].includes(g.goal.config.dataset));
+  const mine = await listGoals(as(adminUser));
+  assert.ok(mine.some((g) => g.goal.config.dataset === 'payments'));
+});
+
+test('phase 2: goals show one of each status today', async () => {
+  const alice = await person('manager@acme.com');
+  const items = await listGoals(as(alice));
+  assert.equal(items.length, 3);
+  assert.deepEqual(items.map((i) => i.current.status).sort(), ['behind', 'onTrack', 'reached']);
+  for (const i of items) assert.ok(i.goal.target > 0);
+});
+
+test('phase 2: schedules have a future next run, one past snapshot per recipient and its notification', async () => {
+  const now = new Date();
+  const schedules = await seededDocs('ReportSchedule');
+  assert.deepEqual(schedules.map((s) => s.frequency).sort(), ['monthly', 'weekly']);
+  const plain = await person('user@acme.com');
+  for (const s of schedules) {
+    assert.ok(s.active && s.nextRunAt > now, 'next run is in the future');
+    assert.ok(s.lastRunAt < now);
+    const snapshots = await R.ReportSnapshot.find({ scheduleId: s._id }).lean();
+    assert.equal(snapshots.length, s.recipients.length);
+    for (const snap of snapshots) {
+      assert.ok(snap.createdAt < now);
+      const notices = await Notification.find({ tenantId: tenant._id, type: 'report_scheduled', userId: snap.recipientId, link: `/reports/snapshots/${snap._id}` }).lean();
+      assert.equal(notices.length, 1);
+      const opened = await getSnapshot({ tenantId: tenant._id, userId: snap.recipientId }, snap._id);
+      assert.ok(!opened.unavailable && opened.data);
+    }
+  }
+  // The plain user is a recipient only of the report with no money in it.
+  const mine = await R.ReportSnapshot.find({ recipientId: plain._id }).lean();
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].data.kind, 'dashboard');
+});
+
+test('phase 2: alerts are named as asked, the triggered one is inside its cooldown, and none is due', async () => {
+  const now = new Date();
+  const alerts = await seededDocs('ReportAlert');
+  assert.equal(alerts.length, 3);
+  const names = alerts.map((a) => a.name);
+  assert.ok(names.includes('Overdue invoices above 10,000 USD'));
+  const hot = alerts.find((a) => a.name === 'Overdue invoices above 10,000 USD');
+  const since = now - hot.lastTriggeredAt;
+  assert.ok(since > 23 * HOUR && since < 25 * HOUR, 'triggered yesterday');
+  assert.ok(since < hot.cooldownHours * HOUR, 'still inside its cooldown');
+  assert.ok(hot.lastValue > 10000, `its figure is ${hot.lastValue}`);
+  assert.equal(alerts.filter((a) => a.lastTriggeredAt).length, 1);
+  for (const a of alerts) assert.ok(a.nextRunAt > now && a.active, `${a.name} is not due yet`);
+  assert.equal(await Notification.countDocuments({ tenantId: tenant._id, type: 'report_alert' }), 2);
+});
+
+test('phase 2: the open share link opens, the expired one is closed, and nothing prints a token', async () => {
+  const links = await R.ReportShareLink.find({ _id: { $in: await seededIds('ReportShareLink') } }).select('+token +checks').lean();
+  assert.equal(links.length, 2);
+  const [active] = links.filter((l) => l.expiresAt > new Date());
+  const [expired] = links.filter((l) => l.expiresAt <= new Date());
+  assert.ok(active && expired);
+  assert.ok(active.checks.length && expired.checks.length, 'both carry their checks');
+  const open = await openLink(active.token);
+  assert.equal(open.payload.data.kind, 'dashboard');
+  assert.ok(open.payload.data.widgets.length >= 4);
+  assert.equal(await openLink(expired.token), null);
+  assert.ok(!JSON.stringify(firstResult).includes(active.token) && !JSON.stringify(firstResult).includes(expired.token));
+});
+
+test('phase 2: the first job run after seeding sends nothing', async () => {
+  const before = { notices: await Notification.countDocuments({}), snaps: await R.ReportSnapshot.countDocuments({}), alerts: await R.ReportAlert.find({}).lean(), schedules: await R.ReportSchedule.find({}).lean() };
+  assert.deepEqual(await runReportJobs(), { schedules: 0, alerts: 0 });
+  assert.deepEqual(await runReportJobs(new Date(Date.now() + HOUR)), { schedules: 0, alerts: 0 });
+  assert.equal(await Notification.countDocuments({}), before.notices);
+  assert.equal(await R.ReportSnapshot.countDocuments({}), before.snaps);
+  assert.deepEqual(await R.ReportAlert.find({}).lean(), before.alerts);
+  assert.deepEqual(await R.ReportSchedule.find({}).lean(), before.schedules);
+});
+
+test('phase 2: goal statuses hold on the first day of a year, the last day of a year and mid-month', async () => {
+  const year = DateTime.utc().year;
+  const days = {
+    'the first of January': DateTime.utc(year + 1, 1, 1, 0, 30),
+    'the last day of December': DateTime.max(DateTime.utc(year, 12, 31, 23, 30), DateTime.utc()),
+    'mid-month': DateTime.utc(year + 1, 6, 15, 12),
+  };
+  const alice = await person('manager@acme.com');
+  for (const [label, day] of Object.entries(days)) {
+    const now = day.toJSDate();
+    await seedReports({ tenantId: tenant._id, reset: true });
+    await seedReports({ tenantId: tenant._id, now });
+    const items = await listGoals(as(alice), { now });
+    assert.deepEqual(items.map((i) => i.current?.status).sort(), ['behind', 'onTrack', 'reached'], label);
+    for (const i of items) {
+      assert.ok(i.goal.target > 0, label);
+      assert.equal((await getGoal(as(alice), i.goal.id, { now })).current.status, i.current.status);
+    }
+    // Everything is still scheduled for later, so the first tick sends nothing.
+    for (const a of await seededDocs('ReportAlert')) assert.ok(a.nextRunAt > now, label);
+    for (const s of await seededDocs('ReportSchedule')) assert.ok(s.nextRunAt > now, label);
+    const notices = await Notification.countDocuments({});
+    assert.deepEqual(await runReportJobs(now), { schedules: 0, alerts: 0 }, label);
+    assert.equal(await Notification.countDocuments({}), notices, label);
+  }
+  await seedReports({ tenantId: tenant._id, reset: true });
+  await seedReports({ tenantId: tenant._id });
+});
+
+test('phase 2: a workspace seeded with phase 1 only gets the library on the next run, and a run after that adds nothing', async () => {
+  const names = Object.keys(LIBRARY);
+  for (const name of names) {
+    await LIBRARY[name].deleteMany({ _id: { $in: await seededIds(name) } });
+    await ReportSeedRegistry.deleteMany({ tenantId: tenant._id, model: name });
+  }
+  await ReportSeedRegistry.deleteMany({ tenantId: tenant._id, model: 'phase2' });
+  assert.equal(await R.SavedReport.countDocuments({}), 0);
+  const phase1 = (await counts()).slice(0, MODELS.length);
+  const result = await seedReports({ tenantId: tenant._id });
+  assert.equal(result.addedToExisting, true);
+  assert.equal(result.savedReports, 4);
+  assert.equal(result.goals, 3);
+  assert.deepEqual((await counts()).slice(0, MODELS.length), phase1, 'phase 1 records are not touched or doubled');
+  const full = await counts();
+  assert.equal((await seedReports({ tenantId: tenant._id })).alreadySeeded, true);
+  assert.deepEqual(await counts(), full);
+});
+
+test('phase 2: a run that stopped part-way through the library starts it again cleanly', async () => {
+  // Phase 2 got as far as its saved reports and no further: no `phase2` marker.
+  for (const name of ['ReportDashboard', 'ReportGoal', 'ReportSchedule', 'ReportSnapshot', 'ReportAlert', 'ReportShareLink', 'ReportNote', 'Notification', 'phase2']) {
+    if (LIBRARY[name]) await LIBRARY[name].deleteMany({ _id: { $in: await seededIds(name) } });
+    await ReportSeedRegistry.deleteMany({ tenantId: tenant._id, model: name });
+  }
+  const full = await seedReports({ tenantId: tenant._id });
+  assert.equal(full.addedToExisting, true);
+  assert.equal(await R.SavedReport.countDocuments({}), 4, 'no second set of saved reports');
+  assert.equal(await R.ReportDashboard.countDocuments({}), 2);
+});
+
+test('phase 2: --reset removes the seeded library, even edited or starred, and keeps what a person made', async () => {
+  const [alice, adminUser] = await Promise.all([person('manager@acme.com'), person('admin@acme.com')]);
+  const admin = as(adminUser);
+  const mine = await library.createSaved(admin, { name: 'My own report', config: { dataset: 'projects', measure: 'count', groupBy: ['status'], range: { preset: 'last90' }, filters: {} }, chart: 'bar', visibility: 'tenant' });
+  const board = await library.createDashboard(admin, { name: 'My own dashboard', visibility: 'private', widgets: [{ id: 'a', chart: 'kpi', x: 0, y: 0, w: 4, h: 2, config: { dataset: 'projects', measure: 'count', range: { preset: 'last90' }, filters: {} } }], range: null, filters: {} });
+  await library.setFavorite(admin, mine.id, true);
+  const goal = await createGoal(as(alice), { name: 'My own goal', target: 5, period: 'year', visibility: 'private', config: { dataset: 'clients', measure: 'count', dateField: 'createdAt', filters: {} } });
+  const seeded = await seededDocs('SavedReport');
+  const revenue = seeded.find((r) => r.config.dataset === 'payments');
+  await library.updateSaved(admin, revenue._id, { name: 'Renamed by a person' });
+  await library.createNote(as(alice), revenue._id, { date: new Date(), text: 'A person’s note' });
+  await library.setDefaultDashboard(admin, board.id); // their own choice replaces the seeded default
+  const seededIdsBefore = new Set((await seededIds('SavedReport')).map(String));
+
+  await seedReports({ tenantId: tenant._id, reset: true });
+  assert.equal(await R.SavedReport.countDocuments({ _id: { $in: [...seededIdsBefore] } }), 0);
+  assert.equal(await R.ReportFavorite.countDocuments({ savedReportId: { $in: [...seededIdsBefore] } }), 0);
+  assert.equal(await R.ReportNote.countDocuments({ savedReportId: { $in: [...seededIdsBefore] } }), 0, 'notes on seeded reports go with them');
+  assert.equal(await R.ReportDashboard.countDocuments({}), 1);
+  assert.equal(await R.ReportGoal.countDocuments({}), 1);
+  assert.equal((await library.getSaved(admin, mine.id)).name, 'My own report');
+  assert.equal((await library.getDashboard(admin, board.id)).name, 'My own dashboard');
+  assert.equal(await R.ReportFavorite.countDocuments({ savedReportId: mine.id }), 1, 'their star on their own report stays');
+  assert.equal(String((await R.ReportPref.findOne({ userId: adminUser._id }).lean()).defaultDashboardId), board.id, 'their own default stays');
+  assert.equal((await getGoal(as(alice), goal.goal.id)).goal.name, 'My own goal');
+  assert.equal(await R.ReportSchedule.countDocuments({}), 0);
+  assert.equal(await R.ReportAlert.countDocuments({}), 0);
+  assert.equal(await R.ReportShareLink.countDocuments({}), 0);
+  assert.equal(await R.ReportSnapshot.countDocuments({}), 0);
+  assert.equal(await Notification.countDocuments({}), 0);
+
+  // Seeding again brings it all back beside what they made, and the default stays theirs.
+  await seedReports({ tenantId: tenant._id });
+  assert.equal(await R.SavedReport.countDocuments({}), 5);
+  assert.equal(String((await R.ReportPref.findOne({ userId: adminUser._id }).lean()).defaultDashboardId), board.id);
 });

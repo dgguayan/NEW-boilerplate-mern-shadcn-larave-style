@@ -18,6 +18,16 @@
  *  - direct and group conversations with messages every day, and a few message reports
  *  - audit entries across every category
  *
+ * Then the Reports library, made through the real services as the seeded accounts (Admin User, Manager User and
+ * Regular User), so every record passes the checks one made in the app does:
+ *  - 4 saved reports (private, team, workspace, and a money report the plain user sees as unavailable), stars,
+ *    2 dashboards (one the admin's default) with 5–6 widgets each, 3 chart notes on the revenue report
+ *  - 3 goals, one reached, one on track and one behind *today* (targets are worked out from the live figures)
+ *  - 2 schedules (weekly, monthly) with a past snapshot per recipient and its notification
+ *  - 3 alerts, one triggered yesterday, none due before the next check, so the server's first job tick sends nothing
+ *  - 1 open share link and 1 expired (the link's address is never printed)
+ * A workspace seeded before these existed gets them on the next run, with no reset.
+ *
  * Idempotent: every record it adds is listed in the `report_seed_registry` collection (the sample's
  * records can't all carry a `seedTag` field: most models are strict schemas), tagged `reports`. A second
  * run finds the registry and adds nothing; `--reset` deletes exactly the listed records. If
@@ -47,6 +57,20 @@ import { Team, TeamMember, TeamTask } from '../models/Team.model.js';
 import { Client, ClientCounter, ClientDeal, ClientInvoice, ClientStatusChange, clientNameKey } from '../models/Client.model.js';
 import { STAGE_PROBABILITY, invoiceTotals } from '../services/clients/money.js';
 import { FILE_TYPES, removeFiles, storeBuffer } from '../services/doc-storage.js';
+import Notification from '../models/Notification.model.js';
+import { ReportAlert, ReportDashboard, ReportFavorite, ReportGoal, ReportNote, ReportPref, ReportSchedule, ReportShareLink, ReportSnapshot, SavedReport } from '../models/Report.model.js';
+import { notify } from '../services/notification.service.js';
+// The catalog is registered by these imports, the way the controller loads it.
+import '../services/reports/datasets/clients.js';
+import '../services/reports/datasets/sales.js';
+import '../services/reports/datasets/work.js';
+import '../services/reports/datasets/content.js';
+import { getEntry } from '../services/reports/catalog.js';
+import { runQuery } from '../services/reports/engine.js';
+import { createDashboard, createNote, createSaved, memberTeamIds, setDefaultDashboard, setFavorite } from '../services/reports/library.js';
+import { createGoal, updateGoal } from '../services/reports/goals.js';
+import { actorFor, computeFor, createAlert, createSchedule, loadTarget, nextRunAt } from '../services/reports/jobs.js';
+import { createLink } from '../services/reports/share.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -68,18 +92,34 @@ export const ReportSeedRegistry = mongoose.models.ReportSeedRegistry || mongoose
 const MODELS = {
   Client, ClientStatusChange, ClientDeal, ClientInvoice, Project, Team, TeamMember, TeamTask, CalendarEvent,
   DocItem, DocActivity, DocShareLink, Conversation, ConversationMember, Message, MessageReport, AuditLog,
+  SavedReport, ReportFavorite, ReportDashboard, ReportNote, ReportGoal, ReportSchedule, ReportSnapshot, ReportAlert, ReportShareLink, Notification,
 };
+// Phase 2 (saved reports, dashboards, goals, schedules, alerts, share links, notes), added after the history.
+// `phase2` is written last, so a run that stopped part-way is told apart from a finished one.
+const PHASE2 = ['SavedReport', 'ReportFavorite', 'ReportDashboard', 'ReportNote', 'ReportGoal', 'ReportSchedule', 'ReportSnapshot', 'ReportAlert', 'ReportShareLink', 'Notification', 'phase2'];
 
-/** Remove every record the sample added to this workspace, and its registry. */
-async function removeSample(tenantId) {
-  const rows = await ReportSeedRegistry.find({ tenantId, tag: TAG }).lean();
+/**
+ * Remove the records the sample added (or only phase 2's). Things that hang off a seeded report or dashboard
+ * go with it even when a person made them: their stars and notes on it, a default pointing at it, the
+ * snapshots a seeded schedule went on to send. Everything else a person made stays.
+ */
+async function removeRows(tenantId, only) {
+  const rows = (await ReportSeedRegistry.find({ tenantId, tag: TAG }).lean()).filter((row) => !only || only.includes(row.model));
+  const idsOf = (name) => rows.filter((row) => row.model === name).flatMap((row) => row.ids);
+  const saved = idsOf('SavedReport');
+  if (saved.length) await Promise.all([ReportFavorite, ReportNote].map((Model) => Model.deleteMany({ tenantId, savedReportId: { $in: saved } })));
+  const boards = idsOf('ReportDashboard');
+  if (boards.length) await ReportPref.updateMany({ tenantId, defaultDashboardId: { $in: boards } }, { $set: { defaultDashboardId: null } });
+  const schedules = idsOf('ReportSchedule');
+  if (schedules.length) await ReportSnapshot.deleteMany({ tenantId, scheduleId: { $in: schedules } });
   for (const row of rows) {
     if (row.model === 'gridfs') await removeFiles(row.ids);
     else await MODELS[row.model]?.deleteMany({ tenantId, _id: { $in: row.ids } });
   }
-  await ReportSeedRegistry.deleteMany({ tenantId, tag: TAG });
+  await ReportSeedRegistry.deleteMany({ tenantId, tag: TAG, _id: { $in: rows.map((row) => row._id) } });
   return rows.length;
 }
+const removeSample = (tenantId) => removeRows(tenantId);
 
 // A small seeded generator, so a rerun makes the same shapes.
 function mulberry32(seed) {
@@ -140,13 +180,22 @@ export async function seedReports({ tenantId, now = new Date(), reset = false })
   const filter = { tenantId, tag: TAG };
 
   if (reset) return { workspace: tenant.name, removed: await removeSample(tenantId) };
-  // Already seeded and still intact: nothing to add. If seed:clients wiped it since, start over.
+  // The history already there and still intact: only phase 2 may be missing. If seed:clients wiped it since, start over.
   const marker = await ReportSeedRegistry.findOne({ ...filter, model: 'Client' }).lean();
+  let intact = false;
   if (marker) {
-    if (marker.ids.length && await Client.exists({ tenantId, _id: marker.ids[0] })) return { workspace: tenant.name, alreadySeeded: true };
-    await removeSample(tenantId);
+    intact = !!marker.ids.length && !!(await Client.exists({ tenantId, _id: marker.ids[0] }));
+    if (!intact) await removeSample(tenantId);
   }
+  if (intact && await ReportSeedRegistry.exists({ ...filter, model: 'phase2' })) return { workspace: tenant.name, alreadySeeded: true };
+  if (intact) await removeRows(tenantId, PHASE2); // a phase 2 that stopped part-way starts again
+  const counts = intact ? {} : await seedHistory({ tenantId, now });
+  Object.assign(counts, await seedLibrary({ tenantId, now }));
+  return { workspace: tenant.name, ...(intact && { addedToExisting: true }), ...counts };
+}
 
+/** Phase 1: 18 months of history. */
+async function seedHistory({ tenantId, now }) {
   const rng = mulberry32(20261218);
   const between = (min, max) => min + Math.floor(rng() * (max - min + 1));
   const pick = (list) => list[Math.floor(rng() * list.length)];
@@ -570,7 +619,294 @@ export async function seedReports({ tenantId, now = new Date(), reset = false })
   await insert(AuditLog, 'AuditLog', audits);
   counts.audit = audits.length;
 
-  return { workspace: tenant.name, ...counts };
+  return counts;
+}
+
+// ---------------------------------------------------------------- phase 2: the library
+
+const past = (Model, tenantId, id, fields) => Model.updateOne({ _id: id, tenantId }, { $set: fields }, { timestamps: false });
+const niceNumber = (x, dir) => {
+  if (!(x > 0)) return 0;
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(x)) - 1); // two significant digits
+  return (dir === 'up' ? Math.ceil(x / step) : Math.floor(x / step)) * step;
+};
+const cents = (x) => Math.round(x * 100) / 100;
+
+/** Targets to try for a status, given today's figure and how much of the period has gone. Best-looking first. */
+function targetsFor(want, value, elapsed, integer) {
+  const pace = elapsed > 0 ? value / elapsed : null; // what the whole period would reach at this rate
+  let list = [];
+  if (want === 'reached') list = [niceNumber(value * 0.85, 'down'), niceNumber(value, 'down'), value];
+  else if (want === 'onTrack' && pace !== null) list = [niceNumber(pace * 0.9, 'up'), niceNumber(pace * 0.9, 'down'), niceNumber(pace * 0.95, 'up'), niceNumber(pace * 0.95, 'down'), Math.floor(pace), value + (pace - value) / 2];
+  else if (want === 'behind' && pace !== null) list = [niceNumber(Math.max(pace * 1.6, 1), 'up'), niceNumber(Math.max(pace * 2, 1), 'up'), Math.ceil(pace * 2 + 1)];
+  return list.map((t) => (integer ? t : cents(t))).filter((t) => t > 0 && (!integer || Number.isInteger(t)));
+}
+
+/**
+ * A goal that shows `want` right now, whatever day this runs. Each option is tried in order: the goal is made with
+ * the real service, today's figure read from it, and the target set from that figure by the same status rule the
+ * service uses. An option that can't give the status today (nothing counted yet, say) gives way to the next.
+ */
+async function makeGoal(owner, { want, options }, now) {
+  for (const option of options) {
+    let made;
+    try {
+      made = await createGoal(owner, { target: 1, timeZone: 'UTC', visibility: 'tenant', ...option.body }, { now });
+    } catch (err) {
+      if (!err.status) throw err;
+      continue;
+    }
+    const id = made.goal.id;
+    if (made.current) {
+      for (const target of targetsFor(want, made.current.value, made.current.elapsed, option.integer)) {
+        const done = await updateGoal(owner, id, { target }, { now });
+        if (done.current?.status === want) return done;
+      }
+    }
+    await ReportGoal.deleteOne({ _id: id, tenantId: owner.tenantId });
+  }
+  throw new Error(`Couldn’t make a “${want}” goal for today.`);
+}
+
+const TASKS_DUE = { // always has figures: open tasks fall due in the coming weeks, finished ones fell due before
+  integer: true,
+  body: { name: 'Team tasks due this year', period: 'year', config: { dataset: 'teamTasks', measure: 'count', dateField: 'dueAt', filters: {} } },
+};
+
+const money = (n, currency) => `${currency} ${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+
+async function seedLibrary({ tenantId, now }) {
+  const users = await User.find({ tenantId, isActive: true }).sort({ createdAt: 1, _id: 1 }).lean();
+  const by = (email, role) => users.find((u) => u.email === email) || users.find((u) => u.role === role);
+  const adminUser = by('admin@acme.com', 'admin') || users.find((u) => u.role === 'superadmin') || users[0];
+  if (!adminUser) throw new Error('No users in this workspace. Run `npm run seed` first.');
+  const aliceUser = by('manager@acme.com', 'manager') || adminUser; // the manager who owns the private and team items
+  const plainUser = by('user@acme.com', 'user') || null; // no money, no admin reports
+  const actor = (u) => ({ tenantId, userId: u._id, role: u.role, name: u.name });
+  const [admin, alice, plain] = [actor(adminUser), actor(aliceUser), plainUser && actor(plainUser)];
+  const keep = (model, ids) => ReportSeedRegistry.create({ tenantId, tag: TAG, model, ids });
+  const at = (ms) => new Date(+now + ms);
+  const counts = { savedReports: 0, favourites: 0, dashboards: 0, goals: 0, schedules: 0, snapshots: 0, alerts: 0, shareLinks: 0, notes: 0 };
+
+  // A seeded team the manager belongs to, for the team report and dashboard (otherwise they go to the whole workspace).
+  const seededTeams = (await ReportSeedRegistry.find({ tenantId, tag: TAG, model: 'Team' }).lean()).flatMap((r) => r.ids.map(String));
+  const teamId = (await memberTeamIds(alice)).find((id) => seededTeams.includes(String(id))) || null;
+  const teamShare = teamId ? { visibility: 'team', teamId: String(teamId) } : { visibility: 'tenant' };
+
+  // ---- Saved reports: private, team, workspace, and a money one for everyone ----
+  const saved = {};
+  const addSaved = async (key, owner, body) => {
+    saved[key] = await createSaved(owner, { description: '', visibility: 'private', ...body });
+    await keep('SavedReport', [saved[key].id]);
+    counts.savedReports += 1;
+  };
+  await addSaved('contacted', alice, {
+    name: 'Clients contacted recently, by tier', description: 'Only you can see this one.', chart: 'donut',
+    config: { dataset: 'clients', measure: 'count', groupBy: ['tier'], dateField: 'lastContactAt', range: { preset: 'last90' }, filters: {} },
+  });
+  await addSaved('tasks', alice, {
+    name: 'Team tasks by status', description: 'Shared with the team.', chart: 'bar', ...teamShare,
+    config: { dataset: 'teamTasks', measure: 'count', groupBy: ['status'], range: { preset: 'last90' }, filters: {} },
+  });
+  await addSaved('projects', admin, {
+    name: 'Projects completed per month, last year', description: 'Shared with the whole workspace.', chart: 'line', visibility: 'tenant',
+    config: { dataset: 'projects', measure: 'count', dateField: 'completedAt', interval: 'month', range: { preset: 'lastYear' }, filters: {} },
+  });
+  await addSaved('revenue', admin, {
+    name: 'Collected revenue by week', description: 'Money figures: people without access to money see it as unavailable.', chart: 'area', visibility: 'tenant',
+    config: { dataset: 'payments', measure: 'amount', interval: 'week', range: { preset: 'last90' }, filters: {} },
+  });
+
+  // ---- Favourites ----
+  const star = async (user, item) => {
+    try {
+      await setFavorite(user, item.id, true);
+    } catch (err) {
+      if (err.status === 404) return; // that person can't see it
+      throw err;
+    }
+    const row = await ReportFavorite.findOne({ tenantId, userId: user.userId, savedReportId: item.id }).lean();
+    await keep('ReportFavorite', [row._id]);
+    counts.favourites += 1;
+  };
+  for (const [user, items] of [[alice, ['projects', 'revenue']], [admin, ['projects', 'revenue']], [plain, ['projects', 'tasks']]]) {
+    if (user) for (const key of items) await star(user, saved[key]);
+  }
+
+  // ---- Dashboards: the admin's default, and a team one ----
+  const addDashboard = async (owner, body) => {
+    const board = await createDashboard(owner, { range: null, filters: {}, ...body });
+    await keep('ReportDashboard', [board.id]);
+    counts.dashboards += 1;
+    return board;
+  };
+  const q = (dataset, measure, extra = {}) => ({ dataset, measure, filters: {}, range: { preset: 'last90' }, ...extra });
+  const board = await addDashboard(admin, {
+    name: 'Business overview', visibility: 'tenant',
+    widgets: [
+      { id: 'collected', chart: 'kpi', title: 'Collected, last 30 days', x: 0, y: 0, w: 4, h: 2, config: q('payments', 'amount', { range: { preset: 'last30' } }) },
+      { id: 'contacted', chart: 'kpi', title: 'Clients contacted, last 90 days', x: 4, y: 0, w: 4, h: 2, config: q('clients', 'count', { dateField: 'lastContactAt' }) },
+      { id: 'finished', chart: 'kpi', title: 'Tasks finished, last 30 days', x: 8, y: 0, w: 4, h: 2, config: q('teamTasks', 'count', { dateField: 'completedAt', range: { preset: 'last30' } }) },
+      { id: 'revenue', chart: 'line', title: 'Collected revenue by week', x: 0, y: 2, w: 8, h: 3, savedReportId: saved.revenue.id },
+      { id: 'funnel', chart: 'funnel', title: 'Pipeline', x: 8, y: 2, w: 4, h: 3, config: q('pipelineFunnel', 'value') },
+      { id: 'stages', chart: 'bar', title: 'Deal value by stage', x: 0, y: 5, w: 12, h: 3, config: q('deals', 'value', { groupBy: ['stage'] }) },
+    ],
+  });
+  const teamBoard = await addDashboard(alice, {
+    name: 'Team workload', ...teamShare,
+    widgets: [
+      { id: 'status', chart: 'donut', title: 'Tasks by status', x: 0, y: 0, w: 4, h: 3, config: q('teamTasks', 'count', { groupBy: ['status'] }) },
+      { id: 'by-team', chart: 'stackedBar', title: 'Tasks by team and status', x: 4, y: 0, w: 8, h: 3, config: q('teamTasks', 'count', { groupBy: ['team', 'status'] }) },
+      { id: 'weekly', chart: 'area', title: 'Tasks finished per week', x: 0, y: 3, w: 8, h: 3, config: q('teamTasks', 'count', { dateField: 'completedAt', interval: 'week' }) },
+      { id: 'due', chart: 'table', title: 'Projects due, by priority', x: 8, y: 3, w: 4, h: 3, config: q('projects', 'count', { groupBy: ['priority'], dateField: 'dueDate' }) },
+      { id: 'blocked', chart: 'kpi', title: 'Blocked tasks', x: 0, y: 6, w: 4, h: 2, config: q('teamTasks', 'count', { filters: { status: 'blocked' } }) },
+    ],
+  });
+  // The admin's default, unless they already chose one. The preference row is theirs (not listed): a reset only clears
+  // it when it still points at this dashboard.
+  const pref = await ReportPref.findOne({ tenantId, userId: admin.userId }).lean();
+  if (!pref?.defaultDashboardId) await setDefaultDashboard(admin, board.id);
+
+  // ---- Goals: one of each status for today (see makeGoal) ----
+  const goals = [
+    [admin, { want: 'reached', options: [
+      { body: { name: 'Payments collected this quarter (USD)', period: 'quarter', config: { dataset: 'payments', measure: 'amount', dateField: 'paidAt', filters: { currency: 'USD' } } } },
+      { body: { name: 'Payments collected this year (USD)', period: 'year', config: { dataset: 'payments', measure: 'amount', dateField: 'paidAt', filters: { currency: 'USD' } } } },
+      TASKS_DUE,
+    ] }],
+    [alice, { want: 'onTrack', options: [
+      { integer: true, body: { name: 'New clients this year', period: 'year', config: { dataset: 'clients', measure: 'count', dateField: 'createdAt', filters: {} } } },
+      { body: { name: 'Invoiced this year (USD)', period: 'year', config: { dataset: 'invoices', measure: 'total', dateField: 'issueDate', filters: { currency: 'USD' } } } },
+      TASKS_DUE,
+    ] }],
+    [alice, { want: 'behind', options: [
+      { integer: true, body: { name: 'Deals won this quarter', period: 'quarter', visibility: 'private', config: { dataset: 'deals', measure: 'count', dateField: 'closedAt', filters: { stage: 'won' } } } },
+      { integer: true, body: { name: 'Deals won this year', period: 'year', visibility: 'private', config: { dataset: 'deals', measure: 'count', dateField: 'closedAt', filters: { stage: 'won' } } } },
+    ] }],
+  ];
+  for (const [owner, plan] of goals) {
+    const made = await makeGoal(owner, plan, now);
+    await keep('ReportGoal', [made.goal.id]);
+    counts.goals += 1;
+  }
+
+  // ---- Schedules, each with one past run: a snapshot per recipient, computed as them, and its notification ----
+  const lastSlot = (schedule) => {
+    let slot = nextRunAt(schedule, at(-40 * DAY));
+    for (;;) {
+      const next = nextRunAt(schedule, slot);
+      if (+next > +now) return slot;
+      slot = next;
+    }
+  };
+  const schedules = [
+    [admin, { savedReportId: saved.revenue.id, frequency: 'weekly', weekday: 1, hour: 8, timeZone: 'UTC', recipients: [adminUser._id, aliceUser._id] }],
+    [alice, { dashboardId: teamBoard.id, frequency: 'monthly', monthDay: 1, hour: 8, timeZone: 'UTC', recipients: [aliceUser._id, ...(plainUser ? [plainUser._id] : [])] }],
+  ];
+  for (const [owner, body] of schedules) {
+    const made = await createSchedule(owner, body, { now }); // its next run is after `now`
+    await keep('ReportSchedule', [made.id]);
+    counts.schedules += 1;
+    const schedule = await ReportSchedule.findOne({ _id: made.id, tenantId }).lean();
+    const slot = lastSlot(schedule);
+    const sentAt = new Date(+slot + 2 * 60_000);
+    await past(ReportSchedule, tenantId, schedule._id, { lastRunAt: sentAt });
+    const target = await loadTarget(await actorFor(tenantId, owner.userId), schedule);
+    for (const recipientId of schedule.recipients) {
+      const recipient = await actorFor(tenantId, recipientId);
+      const computed = recipient && await computeFor(recipient, schedule, target, slot, async () => {});
+      if (!computed) continue;
+      const snapshot = await ReportSnapshot.create({ tenantId, scheduleId: schedule._id, recipientId, runKey: `s${+slot}`, title: target.title, ...computed });
+      await keep('ReportSnapshot', [snapshot._id]);
+      await past(ReportSnapshot, tenantId, snapshot._id, { createdAt: sentAt });
+      counts.snapshots += 1;
+      const dedupeKey = `report-snapshot:${snapshot._id}`;
+      await notify(tenantId, [{
+        userId: recipientId, type: 'report_scheduled', title: `“${target.title}” is ready`.slice(0, 200),
+        body: `Your ${schedule.frequency} report from ${owner.name}.`, link: `/reports/snapshots/${snapshot._id}`, dedupeKey,
+      }]);
+      const notice = await Notification.findOne({ tenantId, dedupeKey }).lean();
+      await keep('Notification', [notice._id]);
+      await past(Notification, tenantId, notice._id, { createdAt: sentAt });
+    }
+  }
+
+  // ---- Alerts: all three have just been checked, so none is due until later (nothing fires on the first tick) ----
+  const alerts = [
+    {
+      owner: admin, hoursSinceCheck: 2, triggeredAgo: 24 * HOUR, recipients: [adminUser._id, aliceUser._id],
+      body: {
+        name: 'Overdue invoices above 10,000 USD', condition: 'above', threshold: 10000, cooldownHours: 72,
+        config: { dataset: 'invoices', measure: 'total', dateField: 'dueDate', filters: { status: 'sent', currency: 'USD' }, range: { preset: 'last90' } },
+      },
+    },
+    {
+      owner: alice, hoursSinceCheck: 14, recipients: [adminUser._id, aliceUser._id],
+      body: {
+        name: 'Fewer than 3 deals won this quarter', condition: 'below', threshold: 3,
+        config: { dataset: 'deals', measure: 'count', dateField: 'closedAt', filters: { stage: 'won' }, range: { preset: 'thisQuarter' } },
+      },
+    },
+    {
+      owner: admin, hoursSinceCheck: 10, recipients: [adminUser._id, aliceUser._id, ...(plainUser ? [plainUser._id] : [])],
+      body: {
+        name: 'No new clients in 30 days', condition: 'below', threshold: 1,
+        config: { dataset: 'clients', measure: 'count', dateField: 'createdAt', filters: {}, range: { preset: 'last30' } },
+      },
+    },
+  ];
+  for (const { owner, body, recipients, hoursSinceCheck, triggeredAgo } of alerts) {
+    const made = await createAlert(owner, { timeZone: 'UTC', checkEvery: 'day', cooldownHours: 24, ...body, recipients: recipients.map(String) }, { now });
+    await keep('ReportAlert', [made.id]);
+    counts.alerts += 1;
+    const query = { ...body.config, zone: 'UTC' };
+    const result = await runQuery(owner, query, { now });
+    const lastCheckedAt = at(-hoursSinceCheck * HOUR);
+    const lastTriggeredAt = triggeredAgo ? at(-triggeredAgo) : null;
+    await past(ReportAlert, tenantId, made.id, { lastValue: result.totals.value, lastCheckedAt, lastTriggeredAt, nextRunAt: new Date(+lastCheckedAt + 24 * HOUR) });
+    if (!lastTriggeredAt) continue;
+    // What the check that fired yesterday told its recipients (the same wording the job uses).
+    const currency = body.config.filters.currency;
+    const drill = getEntry(body.config.dataset).drill?.({}, query) || '/reports';
+    const slot = +lastTriggeredAt;
+    for (const recipientId of recipients) {
+      const dedupeKey = `report-alert:${made.id}:${slot}:${recipientId}`;
+      await notify(tenantId, [{
+        userId: recipientId, type: 'report_alert', title: `“${body.name}” is above ${money(body.threshold, currency)}`.slice(0, 200),
+        body: `Now ${money(result.totals.value, currency)}, above your threshold of ${money(body.threshold, currency)}.`, link: drill, dedupeKey,
+      }]);
+      const notice = await Notification.findOne({ tenantId, dedupeKey }).lean();
+      await keep('Notification', [notice._id]);
+      await past(Notification, tenantId, notice._id, { createdAt: lastTriggeredAt });
+    }
+  }
+
+  // ---- Share links: one open for a month, one that ran out ----
+  const views = async (link, fields) => {
+    await keep('ReportShareLink', [link.id]);
+    await past(ReportShareLink, tenantId, link.id, fields);
+    counts.shareLinks += 1;
+  };
+  const open = await createLink(admin, { dashboardId: board.id, days: 30 });
+  await views(open, { views: 5, lastViewedAt: at(-DAY) });
+  const closed = await createLink(alice, { savedReportId: saved.projects.id, days: 7 });
+  await views(closed, { createdAt: at(-12 * DAY), expiresAt: at(-5 * DAY), 'snapshot.takenAt': at(-12 * DAY), views: 14, lastViewedAt: at(-6 * DAY) });
+
+  // ---- Notes on the revenue chart, on days inside its range that have payments ----
+  const start = DateTime.fromJSDate(now, { zone: 'utc' }).startOf('day').minus({ days: 89 });
+  const invoices = await ClientInvoice.find({ tenantId, status: { $ne: 'void' }, 'payments.paidAt': { $gte: start.plus({ days: 1 }).toJSDate(), $lt: now } }).select('payments').lean();
+  const days = [...new Set(invoices.flatMap((i) => i.payments).map((p) => +p.paidAt).filter((t) => t >= +start.plus({ days: 1 }) && t < +now).map((t) => +DateTime.fromMillis(t, { zone: 'utc' }).startOf('day')))].sort((a, b) => a - b);
+  const notes = [[admin, 'Year-end invoicing run started'], [alice, 'Large EUR payment came in'], [admin, 'New payment terms took effect']];
+  for (const [n, [owner, text]] of notes.entries()) {
+    const day = days[Math.min(days.length - 1, Math.floor(((n + 0.5) / notes.length) * days.length))];
+    if (day === undefined) break;
+    const note = await createNote(owner, saved.revenue.id, { date: new Date(day), text });
+    await keep('ReportNote', [note.id]);
+    counts.notes += 1;
+  }
+
+  await keep('phase2', []);
+  return counts;
 }
 
 async function main() {
@@ -583,7 +919,10 @@ async function main() {
     if (!tenant) throw new Error(`Workspace “${slug}” not found. Run \`npm run seed\` first.`);
     const result = await seedReports({ tenantId: tenant._id, reset });
     if (result.alreadySeeded) console.log(`The reports sample is already in ${result.workspace}. Run with --reset to remove it.`);
-    else if (reset) console.log(`Removed the reports sample from ${result.workspace} (${result.removed} groups of records).`);
+    else if (result.addedToExisting) {
+      console.log(`Added the reports library (saved reports, dashboards, goals, schedules, alerts, links, notes) to ${result.workspace}:`);
+      console.table({ ...result, workspace: undefined, addedToExisting: undefined });
+    } else if (reset) console.log(`Removed the reports sample from ${result.workspace} (${result.removed} groups of records).`);
     else {
       console.log(`Seeded reports data for ${result.workspace}:`);
       console.table({ ...result, workspace: undefined });
