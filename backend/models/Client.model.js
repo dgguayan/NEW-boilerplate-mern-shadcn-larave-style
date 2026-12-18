@@ -96,6 +96,10 @@ const deal = new Schema({
 }, { timestamps: true });
 deal.index({ tenantId: 1, stage: 1, order: 1 });
 deal.index({ tenantId: 1, clientId: 1 });
+// Reports filter deals by these dates (a missing date never matches a range).
+deal.index({ tenantId: 1, createdAt: 1 });
+deal.index({ tenantId: 1, closedAt: 1 });
+deal.index({ tenantId: 1, expectedCloseAt: 1 });
 
 const payment = new Schema({
   amount: { type: Number, required: true, min: 0 },
@@ -131,6 +135,9 @@ const invoice = new Schema({
 invoice.index({ tenantId: 1, number: 1 }, { unique: true });
 invoice.index({ tenantId: 1, clientId: 1, status: 1 });
 invoice.index({ tenantId: 1, status: 1, dueDate: 1 });
+// Reports: invoices by issue date, and payments by date (multikey on the embedded payments).
+invoice.index({ tenantId: 1, issueDate: 1 });
+invoice.index({ tenantId: 1, 'payments.paidAt': 1 });
 
 const activity = new Schema({
   ...client,

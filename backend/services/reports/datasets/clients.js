@@ -6,7 +6,7 @@ import { clientScope, measure } from '../../clients/directory.js';
 import { seesMoney } from '../../clients/access.js';
 import { register } from '../catalog.js';
 import { drillPath } from '../drill.js';
-import { aggregate, timeLabel } from '../engine.js';
+import { aggregate, MAX_TIME_MS, timeLabel, TIMEOUT_MESSAGE } from '../engine.js';
 import { buckets, INTERVALS, resolveRange } from '../range.js';
 
 const DAY = 86_400_000;
@@ -27,18 +27,11 @@ export function idFilter(filters, key) {
  * Rows whose client is trashed, merged away or missing drop out.
  */
 export const joinLiveClient = (user) => [
-  {
-    $lookup: {
-      from: Client.collection.name,
-      let: { c: '$clientId' },
-      pipeline: [
-        { $match: { $expr: { $eq: ['$_id', '$$c'] }, ...clientScope(user), tenantId: oid(user.tenantId) } },
-        { $project: { name: 1, ownerId: 1, teamId: 1, tier: 1, source: 1, status: 1 } },
-      ],
-      as: '_client',
-    },
-  },
+  // A plain localField/foreignField join uses the _id index; the visibility rules are applied after it.
+  { $lookup: { from: Client.collection.name, localField: 'clientId', foreignField: '_id', as: '_client' } },
   { $unwind: '$_client' },
+  { $match: { ...Object.fromEntries(Object.entries(clientScope(user)).map(([k, v]) => [`_client.${k}`, v])), '_client.tenantId': oid(user.tenantId) } },
+  { $addFields: { _client: { name: '$_client.name', ownerId: '$_client.ownerId', teamId: '$_client.teamId', tier: '$_client.tier', source: '$_client.source', status: '$_client.status' } } },
 ];
 
 /** `/clients/pipeline`-style date params for a drill: the report's range as inclusive ISO days. */
@@ -138,7 +131,7 @@ register({
     const [current, previous, first] = await Promise.all([
       lifecycleTotals(user, range, filters, interval, zone),
       range.previous ? lifecycleTotals(user, range.previous, filters, interval, zone) : null,
-      ClientStatusChange.findOne({ tenantId: user.tenantId }).sort({ at: 1 }).select('at').lean(),
+      ClientStatusChange.findOne({ tenantId: user.tenantId }).sort({ at: 1 }).select('at').maxTimeMS(MAX_TIME_MS).lean(),
     ]);
     const rows = list.map((b) => {
       const cells = current.get(b.key) || { new: 0, churned: 0, reactivated: 0 };
@@ -157,6 +150,7 @@ register({
 });
 
 const BAND_LABELS = { healthy: 'Healthy', attention: 'Needs attention', risk: 'At risk' };
+const HEALTH_CHUNK = 500;
 const NO_CONTACT_CHOICES = [14, 30, 60, 90];
 
 register({
@@ -170,8 +164,23 @@ register({
     const noContactDays = filters.noContactDays == null || filters.noContactDays === '' ? 30 : Number(filters.noContactDays);
     if (!NO_CONTACT_CHOICES.includes(noContactDays)) throw fail('Choose 14, 30, 60 or 90 days without contact.');
     // Churned clients are gone; everyone else is part of the picture.
-    const clients = await Client.find({ ...clientScope(user), status: { $ne: 'churned' }, ...clientMatch(filters) }).select('name ownerId lastContactAt sentiment').lean();
-    const measured = await measure(user.tenantId, clients, { now, money: seesMoney(user) });
+    // Every query carries maxTimeMS from one shared 5 s budget; clients are measured 500 at a time so
+    // no `$in` list grows with the workspace. Running out of time is the usual 422.
+    const deadline = Date.now() + MAX_TIME_MS;
+    const left = () => Math.max(1, deadline - Date.now());
+    let clients;
+    const measured = new Map();
+    try {
+      clients = await Client.find({ ...clientScope(user), status: { $ne: 'churned' }, ...clientMatch(filters) })
+        .select('name ownerId lastContactAt sentiment').maxTimeMS(left()).lean();
+      for (let i = 0; i < clients.length; i += HEALTH_CHUNK) {
+        const part = await measure(user.tenantId, clients.slice(i, i + HEALTH_CHUNK), { now, money: seesMoney(user), maxTimeMS: left() });
+        for (const [key, value] of part) measured.set(key, value);
+      }
+    } catch (err) {
+      if (err?.code === 50 || err?.codeName === 'MaxTimeMSExpired') throw fail(TIMEOUT_MESSAGE);
+      throw err;
+    }
     const bands = { healthy: 0, attention: 0, risk: 0 };
     const atRiskAll = [];
     const silent = [];
@@ -189,7 +198,7 @@ register({
     silent.sort((a, b) => (silence(b) === silence(a) ? a.c.name.localeCompare(b.c.name) : silence(b) - silence(a)));
     const atRisk = atRiskAll.slice(0, 20);
     const shown = silent.slice(0, 50);
-    const owners = await User.find({ _id: { $in: atRisk.map((r) => r.c.ownerId).filter(Boolean) }, tenantId: user.tenantId }).select('name').lean();
+    const owners = await User.find({ _id: { $in: atRisk.map((r) => r.c.ownerId).filter(Boolean) }, tenantId: user.tenantId }).select('name').maxTimeMS(MAX_TIME_MS).lean();
     const ownerName = new Map(owners.map((o) => [String(o._id), o.name]));
     const ref = (c) => ({ id: String(c._id), name: c.name });
     return {

@@ -38,9 +38,10 @@ export async function clientEvents({ user, id, now = new Date() }) {
 }
 
 // Late: past its due date and not completed. Archived projects don't count either way.
-export async function projectCounts(tenantId, clientIds, now = new Date()) {
-  const rows = await Project.find({ tenantId, deleted: false, status: { $ne: 'archived' }, clientId: { $in: clientIds } })
+export async function projectCounts(tenantId, clientIds, now = new Date(), { maxTimeMS } = {}) {
+  const query = Project.find({ tenantId, deleted: false, status: { $ne: 'archived' }, clientId: { $in: clientIds } })
     .select('clientId dueDate completedAt').lean();
+  const rows = await (maxTimeMS ? query.maxTimeMS(maxTimeMS) : query);
   const counts = new Map(clientIds.map((id) => [String(id), { onTrack: 0, late: 0 }]));
   for (const p of rows) {
     const c = counts.get(String(p.clientId));

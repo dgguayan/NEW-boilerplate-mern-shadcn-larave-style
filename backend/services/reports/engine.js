@@ -84,7 +84,10 @@ async function cellsFor(ctx, span, { dims, interval }) {
   if (typeof base.tenantId === 'string') base.tenantId = oid(base.tenantId);
   const filters = filterMatch(entry, ctx.filters);
   if (ctx.currency && money) filters[entry.currencyPath] = ctx.currency;
-  const stages = [{ $match: base }, ...pre, { $match: { [dateField]: { $gte: span.start, $lt: span.end }, ...filters } }];
+  // A date that exists on the source rows (or can be bounded before `pre` reshapes them) is matched first,
+  // so joins and unwinds in `pre` only run on rows inside the range. The exact match below still applies.
+  const early = entry.earlyDate?.[dateField];
+  const stages = [{ $match: base }, ...(early ? [{ $match: { [early]: { $gte: span.start, $lt: span.end } } }] : []), ...pre, { $match: { [dateField]: { $gte: span.start, $lt: span.end }, ...filters } }];
   const id = {};
   dims.forEach((key, i) => {
     const dim = entry.dimensions[key];

@@ -50,15 +50,16 @@ export async function findDuplicates(tenantId, { name, website }, excludeId) {
 }
 
 /* Money and health, computed from invoices, deals and linked projects. */
-export async function measure(tenantId, clients, { now = new Date(), money = true } = {}) {
+export async function measure(tenantId, clients, { now = new Date(), money = true, maxTimeMS } = {}) {
+  const bound = (query) => (maxTimeMS ? query.maxTimeMS(maxTimeMS) : query);
   const ids = clients.map((c) => c._id);
   const [invoices, deals, projects] = await Promise.all([
-    ClientInvoice.find({ tenantId, clientId: { $in: ids }, status: { $in: ['sent', 'paid'] } }).lean(),
+    bound(ClientInvoice.find({ tenantId, clientId: { $in: ids }, status: { $in: ['sent', 'paid'] } }).lean()),
     ClientDeal.aggregate([
       { $match: { tenantId: oid(tenantId), clientId: { $in: ids }, stage: { $nin: ['won', 'lost'] } } },
       { $group: { _id: '$clientId', count: { $sum: 1 }, value: { $sum: '$value' } } },
-    ]),
-    projectCounts(tenantId, ids, now),
+    ]).option(maxTimeMS ? { maxTimeMS } : {}),
+    projectCounts(tenantId, ids, now, { maxTimeMS }),
   ]);
   const byClient = new Map(ids.map((id) => [String(id), { lifetimeValue: 0, outstanding: 0, overdue: 0, openDeals: 0, openDealValue: 0 }]));
   for (const invoice of invoices) {

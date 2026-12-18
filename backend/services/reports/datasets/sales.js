@@ -77,6 +77,7 @@ register({
     pre: [...joinLiveClient(user), { $addFields: { clientSource: '$_client.source' } }],
   }),
   currencyPath: 'currency',
+  earlyDate: { createdAt: 'createdAt', closedAt: 'closedAt', expectedCloseAt: 'expectedCloseAt' },
   dateFields: ['createdAt', 'closedAt', 'expectedCloseAt'],
   defaultDateField: 'createdAt',
   dimensions: {
@@ -110,6 +111,7 @@ register({
   money: true,
   source: async (user) => ({ model: ClientInvoice, match: { tenantId: user.tenantId }, pre: [...joinLiveClient(user), ...invoiceMoney()] }),
   currencyPath: 'currency',
+  earlyDate: { issueDate: 'issueDate', dueDate: 'dueDate' },
   dateFields: ['issueDate', 'dueDate'],
   defaultDateField: 'issueDate',
   dimensions: {
@@ -150,6 +152,7 @@ register({
     ],
   }),
   currencyPath: 'currency',
+  earlyDate: { paidAt: 'payments.paidAt' },
   dateFields: ['paidAt'],
   defaultDateField: 'paidAt',
   dimensions: {
@@ -363,7 +366,7 @@ async function revenueCells(user, filters, span, interval, zone) {
       { $group: { _id: { t: t('$issueDate'), c: '$currency' }, value: { $sum: '$total' } } },
     ]),
     aggregate(ClientInvoice, [
-      { $match: liveInvoices(user, scope) },
+      { $match: liveInvoices(user, { ...scope, ...bounded('payments.paidAt') }) },
       ...joinLiveClient(user),
       { $unwind: '$payments' },
       { $match: bounded('payments.paidAt') },
@@ -383,7 +386,7 @@ async function openingBalance(user, filters, before) {
       { $group: { _id: '$currency', value: { $sum: '$total' } } },
     ]),
     aggregate(ClientInvoice, [
-      { $match: liveInvoices(user, scope) },
+      { $match: liveInvoices(user, { ...scope, 'payments.paidAt': { $lt: before } }) },
       ...joinLiveClient(user),
       { $unwind: '$payments' },
       { $match: { 'payments.paidAt': { $lt: before } } },
@@ -399,7 +402,7 @@ async function openingBalance(user, filters, before) {
 async function topClients(user, filters, currency, span) {
   if (!currency) return [];
   const rows = await aggregate(ClientInvoice, [
-    { $match: liveInvoices(user, { status: { $in: ISSUED }, currency, ...clientFilter(filters) }) },
+    { $match: liveInvoices(user, { status: { $in: ISSUED }, currency, ...clientFilter(filters), ...(span && { 'payments.paidAt': { $gte: span.start, $lt: span.end } }) }) },
     ...joinLiveClient(user),
     { $unwind: '$payments' },
     ...(span ? [{ $match: { 'payments.paidAt': { $gte: span.start, $lt: span.end } } }] : []),
