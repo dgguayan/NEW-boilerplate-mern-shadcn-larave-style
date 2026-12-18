@@ -190,24 +190,35 @@ register({
     const wanted = idFilter(filters, 'team');
     const teamIds = (await visibleWorkTeamIds(user, now)).filter((id) => !wanted || String(id) === String(wanted));
     if (!teamIds.length) return { rows: [], totals: { value: 0, open: 0, overdue: 0, blocked: 0, completed: 0 }, meta: {} };
-    const open = { $ne: ['$status', 'completed'] };
+    const live = { tenantId: oid(user.tenantId), deletedAt: null, teamId: { $in: teamIds } };
     const count = (condition) => ({ $sum: { $cond: [condition, 1, 0] } });
-    const [tasks, roster] = await Promise.all([
+    const [pending, finished, roster] = await Promise.all([
+      // Current state: only unfinished tasks (index {tenantId, teamId, status, dueAt}).
       aggregate(TeamTask, [
-        { $match: { tenantId: oid(user.tenantId), deletedAt: null, teamId: { $in: teamIds } } },
+        { $match: { ...live, status: { $in: ['todo', 'in_progress', 'blocked'] } } },
         {
           $group: {
             _id: '$assigneeId',
-            open: count(open),
+            open: { $sum: 1 },
             blocked: count({ $eq: ['$status', 'blocked'] }),
-            overdue: count({ $and: [open, { $ne: [{ $ifNull: ['$dueAt', null] }, null] }, { $lt: ['$dueAt', now] }] }),
-            // Completed in the range: status completed and completedAt inside it.
-            completed: count({ $and: [{ $eq: ['$status', 'completed'] }, { $gte: [{ $ifNull: ['$completedAt', new Date(0)] }, range.start] }, { $lt: [{ $ifNull: ['$completedAt', new Date(0)] }, range.end] }] }),
+            overdue: count({ $and: [{ $ne: [{ $ifNull: ['$dueAt', null] }, null] }, { $lt: ['$dueAt', now] }] }),
           },
         },
       ]),
+      // Completed in the range: status completed and completedAt inside it (index {tenantId, teamId, completedAt}).
+      aggregate(TeamTask, [
+        { $match: { ...live, status: 'completed', completedAt: { $gte: range.start, $lt: range.end } } },
+        { $group: { _id: '$assigneeId', completed: { $sum: 1 } } },
+      ]),
       TeamMember.find({ tenantId: user.tenantId, teamId: { $in: teamIds }, ...currentMember(now) }).select('userId availability').lean(),
     ]);
+    const merged = new Map(pending.map((t) => [String(t._id ?? ''), { ...t, completed: 0 }]));
+    for (const f of finished) {
+      const mine = merged.get(String(f._id ?? ''));
+      if (mine) mine.completed = f.completed;
+      else merged.set(String(f._id ?? ''), { _id: f._id, open: 0, blocked: 0, overdue: 0, completed: f.completed });
+    }
+    const tasks = [...merged.values()];
     const people = new Map(tasks.map((t) => [String(t._id ?? ''), { id: t._id, open: t.open, blocked: t.blocked, overdue: t.overdue, completed: t.completed }]));
     const availability = new Map();
     for (const m of roster) {
