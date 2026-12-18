@@ -22,10 +22,11 @@ import { downloadCsv } from "@/lib/csv.js"
 import { cn } from "@/lib/utils"
 import { cardConfig, cardSaveBlock, placeNotes } from "./builder.js"
 import { toCsv } from "./csv.js"
-import { formatChange, formatValue, otherCurrencies, pivot } from "./format.js"
+import { formatChange } from "./format.js"
 import { cardBody, filtersLabel, rangeLabel, useReportScope } from "./params.js"
 import { CardFlows } from "./CardFlows.jsx"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
+import { readCard } from "./readCard.js"
 import { ReportChart } from "./ReportChart.jsx"
 import { ReportList } from "./ReportList.jsx"
 import { ReportTable } from "./ReportTable.jsx"
@@ -59,7 +60,7 @@ export function ReportCard(props) {
  */
 function ChartCard({ view: viewKey, title: titleProp, description: descriptionProp, query, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, extraActions, className, runner = runReport, keepPrevious = false, dimmed = false, notes, noteFlow, saveable = true, savedId, fit = false, compact = false, onResult }) {
   const draw = drawing(viewKey, { title: titleProp, description: descriptionProp, special: specialProp, chart: chartProp, allowTypes: allowProp, goodWhen: goodProp, series: seriesProp0, firstColumn: firstProp, valueKey: valueProp, unit: unitProp0, rowsOf: rowsProp, footer: footerProp, groupBy: query?.groupBy })
-  const { title, description, special, allowTypes, series: seriesProp, firstColumn, unit: unitProp, rowsOf, footer } = draw
+  const { title, description, special, allowTypes, series: seriesProp, firstColumn, rowsOf, footer } = draw
   const chart = draw.chart ?? "bar"
   const goodWhen = draw.goodWhen ?? "up"
   const valueKey = draw.valueKey ?? "value"
@@ -103,25 +104,19 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
   const result = state.result
   useEffect(() => { onResult?.(result) }, [result]) // eslint-disable-line react-hooks/exhaustive-deps
   const meta = result?.meta || {}
-  const currency = picked || scope.params.currency || meta.currency || meta.currencies?.[0] || null
+  const asked = picked || scope.params.currency
   const view = useMemo(() => {
     if (!result || result.unavailable) return null
-    const options = { currency, valueKey }
-    // `rowsOf` lifts a list that is not the result's rows (lost reasons, weekdays) into rows.
-    const base = pivot(rowsOf ? { ...result, rows: rowsOf(result) } : result, options)
-    const main = base.series.length ? base.series.map((name) => ({ key: name, label: name })) : seriesProp || [{ key: "value", label: title }]
-    const rows = base.rows
-    const compared = main.length === 1 && rows.some((row) => row.previous !== null && row.previous !== undefined)
-    const unit = unitProp || meta.format || (meta.currency || meta.currencies?.length ? "money" : "number")
-    return { rows, main, compared, unit, empty: rows.length === 0 || rows.every((row) => main.every((s) => !row[s.key])) }
+    return readCard(result, { view: viewKey, currency: asked, title, chart, series: seriesProp, valueKey, unit: unitProp0, rowsOf, groupBy: query?.groupBy })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, currency, seriesProp, title, valueKey, unitProp, rowsOf])
+  }, [result, asked, seriesProp, title, chart, valueKey, unitProp0, rowsOf])
+  const currency = view?.currency ?? null
 
   const first = firstColumn || (meta.dims?.[0] === "date" || meta.interval ? "Period" : "Group")
   const params = scope.params
   useEffect(() => {
     if (!view || view.empty || !scope.registry) return undefined
-    const entry = { title, csv: () => cardCsv({ title, rows: view.rows, series: view.main, params, compared: view.compared, firstColumn: first }) }
+    const entry = { title, csv: () => cardCsv({ title, rows: view.rows, series: view.series, params, compared: view.compared, firstColumn: first }) }
     scope.registry.current.set(id, entry)
     return () => scope.registry.current.delete(id)
   }, [view, title, params, first, id, scope.registry])
@@ -130,7 +125,7 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
   const noteMenu = result?.unavailable ? null : noteFlow
   const open = (row) => row?.drill && navigate(reportHref(row.drill))
   const types = allowTypes?.length > 1 ? allowTypes : null
-  const chartSeries = view && view.compared && !["donut", "funnel"].includes(type) ? [...view.main, { key: "previous", label: "Previous period" }] : view?.main
+  const chartSeries = view && view.compared && !["donut", "funnel"].includes(type) ? [...view.series, { key: "previous", label: "Previous period" }] : view?.series
   // Counts (lost reasons, deals by owner) have no currency to pick, even when the report has money elsewhere.
   const isMoney = view?.unit === "money"
   // The viewer sees the result of the last answer that arrived; a preview keeps it on screen while the next one loads.
@@ -140,8 +135,8 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
   // What the card would save as a report: its own query as it is on screen, or nothing when the API cannot take it.
   const block = savedId || !saveable ? "" : cardSaveBlock({ body, rowsOf, valueKey, special, series: seriesProp, view: viewKey })
   const saved = savedId || block || !saveable ? null : cardConfig({ body, chart: chart === "number" ? "number" : showData ? "table" : type, view: viewKey })
-  const others = isMoney ? otherCurrencies(meta, currency) : []
-  const currencies = isMoney ? meta.currencies || [] : []
+  const others = view?.others || []
+  const currencies = view?.choices || []
 
   return (
     <section className={cn("flex min-w-0 flex-col rounded-xl border bg-card p-4", className)} aria-label={title} aria-busy={state.status === "loading"}>
@@ -182,7 +177,7 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
               </DropdownMenuCheckboxItem>
               <DropdownMenuItem
                 disabled={!view || view.empty}
-                onSelect={() => downloadCsv(`${slug(title)}.csv`, cardCsv({ title, rows: view.rows, series: view.main, params, compared: view.compared, firstColumn: first }))}
+                onSelect={() => downloadCsv(`${slug(title)}.csv`, cardCsv({ title, rows: view.rows, series: view.series, params, compared: view.compared, firstColumn: first }))}
               >
                 <Download /> Download CSV
               </DropdownMenuItem>
@@ -233,9 +228,9 @@ function ChartCard({ view: viewKey, title: titleProp, description: descriptionPr
       {shown && view && !view.empty && (
         <div className={cn(fit && "flex min-h-0 flex-1 flex-col", (state.status !== "ready" || dimmed) && "opacity-60 transition-opacity")}>
           {chart === "number" ? (
-            <p className="py-4 text-3xl font-semibold tabular-nums">{formatValue(result.totals?.[valueKey], view.unit, currency)}</p>
+            <p className="py-4 text-3xl font-semibold tabular-nums">{view.headline}</p>
           ) : showData ? (
-            <div className={cn(fit && "min-h-0 flex-1 overflow-auto")}><ReportTable rows={view.rows} series={view.main} format={view.unit} currency={currency} firstColumn={first} goodWhen={goodWhen} /></div>
+            <div className={cn(fit && "min-h-0 flex-1 overflow-auto")}><ReportTable rows={view.rows} series={view.series} format={view.unit} currency={currency} firstColumn={first} goodWhen={goodWhen} /></div>
           ) : (
             <ReportChart type={type} rows={view.rows} series={chartSeries} format={view.unit} currency={currency} open={open} label={title} marks={placed?.placed} onPickDate={noteFlow && timeSeries ? (row) => noteFlow.onAdd(row.key) : undefined} onOpenNotes={noteFlow?.onOpen} fit={fit} compact={compact} />
           )}

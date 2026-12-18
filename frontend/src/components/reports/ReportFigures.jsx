@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 import { KpiCard } from "./KpiCard.jsx"
 import { useReport } from "./useReport.js"
 import { useReportScope } from "./params.js"
+import { currencyOf } from "./readCard.js"
 
 /**
  * A row of headline figures drawn from one report. Each figure is `{ key, label, format, pick(result), previous?(result),
@@ -28,7 +29,7 @@ export function ReportFigures({ title, special, query, figures, className }) {
     )
   }
   const { result } = state
-  const currency = result.meta?.currency || null
+  const currency = currencyOf(result.meta)
   return (
     <div className={grid} role="group" aria-label={title}>
       {shown.map((figure) => (

@@ -85,8 +85,41 @@ describe("time series labels", () => {
       ],
     }
     const out = pivot(result)
-    expect(out.series).toEqual(["Open · new", "Done"])
+    expect(out.series.map((s) => s.label)).toEqual(["Open · new", "Done"])
     expect(out.rows).toHaveLength(2)
-    expect(out.rows[0]).toMatchObject({ label: "2026-01-01", "Open · new": 1, Done: 2, value: 3 })
+    expect(out.rows[0]).toMatchObject({ label: "2026-01-01", [out.series[0].key]: 1, [out.series[1].key]: 2, value: 3 })
+  })
+})
+
+describe("groups are told apart by their value, not their name", () => {
+  const keys = (d, value, label) => ({ date: { value: d, label: d }, owner: { value, label } })
+  const split = (list) => pivot({ meta: { dims: ["owner"], interval: "month" }, rows: list.map(([d, v, l, n]) => ({ keys: keys(d, v, l), value: n })) })
+  it("keeps two people with one name in two series with two labels", () => {
+    const { rows, series } = split([["Jan", "u1", "Ann Lee", 3], ["Jan", "u2", "Ann Lee", 5], ["Feb", "u2", "Ann Lee", 7]])
+    expect(series.map((s) => s.label)).toEqual(["Ann Lee", "Ann Lee (2)"])
+    expect(new Set(series.map((s) => s.key)).size).toBe(2)
+    expect(series.map((s) => rows[0][s.key])).toEqual([3, 5])
+    expect(series.map((s) => rows[1][s.key])).toEqual([undefined, 7])
+    expect(rows.map((r) => r.value)).toEqual([8, 7])
+  })
+  it("a tag called value, label or drill does not touch the row's own fields", () => {
+    for (const tag of ["value", "label", "drill", "key"]) {
+      const { rows, series } = split([["Jan", tag, tag, 3], ["Jan", "other", "other", 4]])
+      expect(rows[0]).toMatchObject({ key: "Jan", label: "Jan", value: 7, drill: null })
+      expect(rows[0][series[0].key]).toBe(3)
+    }
+  })
+  it("a name that already ends in (2) is left to its owner", () => {
+    expect(split([["Jan", "a", "Ann", 1], ["Jan", "b", "Ann (2)", 2], ["Jan", "c", "Ann", 3]]).series.map((s) => s.label)).toEqual(["Ann", "Ann (2)", "Ann (3)"])
+  })
+  it("rows with one name are told apart too, with or without a split", () => {
+    const one = (value, label, n) => ({ keys: { owner: { value, label } }, value: n })
+    expect(pivot({ meta: { dims: ["owner"] }, rows: [one("u1", "Ann", 1), one("u2", "Ann", 2)] }).rows.map((r) => r.label)).toEqual(["Ann", "Ann (2)"])
+    const two = (value, label, s, n) => ({ keys: { owner: { value, label }, status: { value: s, label: s } }, value: n })
+    const out = pivot({ meta: { dims: ["owner", "status"] }, rows: [two("u1", "Ann", "open", 1), two("u2", "Ann", "open", 2)] })
+    expect(out.rows.map((r) => [r.label, r.value])).toEqual([["Ann", 1], ["Ann (2)", 2]])
+  })
+  it("a group's value can't break out of a style name", () => {
+    expect(split([["Jan", "</style><b>", "x", 1]]).series[0].key).not.toMatch(/[<>;{}]/)
   })
 })

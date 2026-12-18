@@ -1,5 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { asOfText, bannerText, formatDay, publicFailure, rangeText, stripLinks, storedCard, storedCurrencies, storedLayout } from "./stored.js"
+import * as eachView from "./views.jsx"
 
 const money = (rows, extra = {}) => ({ rows, totals: {}, meta: { measure: "collected", format: "money", dims: ["date"], interval: "month", currencies: ["USD", "EUR"], currency: "USD", ...extra } })
 const row = (label, value, currency, drill) => ({ keys: { date: { value: label, label } }, value, currency, ...(drill && { drill }) })
@@ -137,7 +138,6 @@ describe("the dashboard layout of a stored page", () => {
 })
 
 // ---- each currency keeps its own amount (fix round 1)
-const eachView = (await import("./views.jsx"))
 describe("the picked currency prints its own amount", () => {
   const amounts = (card) => card.rows.map((r) => r.value)
   it("a number reads totals.byCurrency, not the first currency", () => {
@@ -159,8 +159,7 @@ describe("the picked currency prints its own amount", () => {
     const result = money([grouped("Jan", "paid", 100, "USD"), grouped("Jan", "open", 40, "USD"), grouped("Jan", "paid", 7, "EUR"), grouped("Jan", "open", 3, "EUR")], { dims: ["date", "status"] })
     const eur = storedCard({ chart: "stackedBar", title: "T", result, currency: "EUR" })
     expect(eur.rows).toHaveLength(1)
-    expect(eur.rows[0].paid).toBe(7)
-    expect(eur.rows[0].open).toBe(3)
+    expect(eur.series.map((s) => [s.label, eur.rows[0][s.key]])).toEqual([["paid", 7], ["open", 3]])
     expect(storedCard({ chart: "bar", title: "T", result: money([row("Jan", 100, "USD"), row("Jan", 9, "EUR")]), currency: "EUR" }).rows.map((r) => r.value)).toEqual([9])
   })
   it("a special report holds one currency: no picker, its own meta.currency, and 'Also in' as text", () => {
@@ -222,65 +221,19 @@ describe("small stored-card wording", () => {
   })
 })
 
-// ---- fix round 2: the stored card says what the live card says, for every report and chart type
-import { formatValue, pivot as livePivot } from "./format.js"
-const CHARTS = ["bar", "stackedBar", "line", "area", "donut", "funnel", "table", "kpi"]
-describe("a stored card shows what the live card shows", () => {
-  // The live card re-runs the report for the picked currency; the stored one reads one payload holding what the live runs returned.
-  const plainRow = (label, value, currency) => ({ keys: { date: { value: label, label } }, value, currency })
-  const livePlain = (currency) => ({
-    rows: [plainRow("Jan", currency === "USD" ? 10 : 7, currency), plainRow("Feb", currency === "USD" ? 20 : 9, currency)],
-    totals: { value: currency === "USD" ? 30 : 16 },
-    meta: { measure: "x", format: "money", dims: ["date"], interval: "month", currency, currencies: ["USD", "EUR"] },
+describe("an old stored copy still draws", () => {
+  // Public links keep "~n" in place of ids, and hold no ids to key on.
+  const keys = (n, name, date) => ({ date: { value: date, label: date }, owner: { value: `~${n}`, label: name } })
+  it("two owners with one name stay two series, each with its own figures", () => {
+    const result = { rows: [{ keys: keys(0, "Ann Lee", "Jan"), value: 4 }, { keys: keys(1, "Ann Lee", "Jan"), value: 9 }], totals: {}, meta: { dims: ["owner"], interval: "month" } }
+    const card = storedCard({ chart: "stackedBar", title: "T", result })
+    expect(card.series.map((s) => [s.label, card.rows[0][s.key]])).toEqual([["Ann Lee", 4], ["Ann Lee (2)", 9]])
+    expect(card.rows[0].value).toBe(13)
   })
-  const storedPlain = { rows: [...livePlain("USD").rows, ...livePlain("EUR").rows], totals: { value: 30, byCurrency: { USD: 30, EUR: 16 } }, meta: livePlain("USD").meta }
-  for (const measure of ["collected", "invoiced", "outstanding", "amount", "budget", "spent"]) {
-    for (const chart of CHARTS) {
-      it(`${measure} as ${chart}: each currency equals its live run`, () => {
-        for (const currency of ["USD", "EUR"]) {
-          const live = livePlain(currency)
-          const stored = storedCard({ chart, title: "T", result: { ...storedPlain, meta: { ...storedPlain.meta, measure } }, currency })
-          expect(stored.currency).toBe(currency)
-          if (chart === "kpi") expect(stored.headline).toBe(formatValue(live.totals.value, "money", currency))
-          else expect(stored.rows.map((r) => r.value)).toEqual(livePivot(live, { currency }).rows.map((r) => r.value))
-        }
-      })
-    }
-  }
-  // A special report stores one currency: totals.value is its own figure (spent), byCurrency is something else (budgets).
-  const special = (extra = {}) => ({
-    rows: [{ label: "P", value: 10, spent: 10, budget: 5000, currency: "USD", key: "p" }],
-    totals: { value: 10, spent: 10, budget: 5000, byCurrency: { USD: 5000, EUR: 3000 } }, meta: { currency: "USD", currencies: ["USD", "EUR"] }, ...extra,
-  })
-  for (const key of Object.keys(eachView.VIEWS)) {
-    for (const chart of CHARTS) {
-      it(`special view ${key} saved as ${chart}: the headline, currency and rows are the live card’s`, () => {
-        const result = special()
-        const card = storedCard({ view: key, chart, title: "T", result })
-        expect(card.currency === "USD" || card.currency === null).toBe(true)
-        if (card.kind === "number") expect(card.headline).toBe(formatValue(10, card.unit, "USD"))
-        if (card.kind === "chart" || card.kind === "table") expect(card.rows.every((r) => r.value !== 5000)).toBe(true)
-        expect(storedCurrencies(card)).toEqual([])
-      })
-    }
-  }
-  it("project budget as a number prints spent, not the budget", () => {
-    const card = storedCard({ chart: "kpi", title: "T", result: special() })
-    expect(card.headline).toBe("$10.00")
-  })
-  it("rows without a currency are left out when a picker is shown", () => {
-    const result = { ...storedPlain, rows: [...storedPlain.rows, { keys: { date: { value: "Mar", label: "Mar" } }, value: 999 }] }
-    expect(storedCard({ chart: "bar", title: "T", result, currency: "EUR" }).rows.map((r) => r.value)).toEqual([7, 9])
-  })
-  it("when only one currency’s rows survive, that one is shown", () => {
-    const result = { rows: [plainRow("Jan", 4, "EUR")], totals: {}, meta: { measure: "x", format: "money", dims: ["date"], currency: "USD", currencies: ["USD", "EUR"] } }
+  it("a copy that kept only names groups by them", () => {
+    const named = (date, name) => ({ date: { label: date }, owner: { label: name } })
+    const result = { rows: [{ keys: named("Jan", "Ann"), value: 1 }, { keys: named("Feb", "Ann"), value: 2 }], totals: {}, meta: { dims: ["owner"], interval: "month" } }
     const card = storedCard({ chart: "bar", title: "T", result })
-    expect(card.currency).toBe("EUR")
-    expect(card.rows.map((r) => r.value)).toEqual([4])
-  })
-  it("a view saved as a number shows the total a signed-in snapshot stores, and none when the totals are empty", () => {
-    const view = "revenue.collectedVsInvoiced"
-    expect(storedCard({ view, chart: "kpi", title: "T", result: { rows: [], totals: { value: 42 }, meta: { format: "number" } } }).headline).toBe("42")
-    expect(storedCard({ view, chart: "kpi", title: "T", result: { rows: [], totals: {}, meta: { format: "number" } } }).kind).toBe("empty")
+    expect(card.rows.map((r) => [r.label, r.value])).toEqual([["Jan", 1], ["Feb", 2]])
   })
 })

@@ -68,24 +68,53 @@ function keyList(row, meta) {
   return [...new Set(ordered)].map((name) => row.keys[name]).filter(Boolean)
 }
 
-/** Rows with a time bucket or two groupings turned into one row per first key with a column per the rest. */
+/**
+ * Two groups can carry one name (two people called Ann Lee): the later ones get a number, so a legend, a table and a
+ * CSV can tell them apart. Groups keep their own values; only the label changes.
+ */
+function tellApart(items) {
+  const used = new Set(items.map((item) => item.label))
+  const seen = new Set()
+  return items.map((item) => {
+    if (!seen.has(item.label)) { seen.add(item.label); return item }
+    let n = 2
+    while (used.has(`${item.label} (${n})`)) n += 1
+    const label = `${item.label} (${n})`
+    used.add(label)
+    return { ...item, label }
+  })
+}
+
+// A group's own value, or its name in a stored result that kept only names.
+const groupValue = (k) => String(k.value === undefined ? k.label : k.value)
+// Never the name itself: a tag called "value" must not land on a row's own total. Encoded, as it also goes into a style name.
+const seriesKey = (keys) => `s_${keys.map((k) => encodeURIComponent(groupValue(k))).join("_.")}`
+
+/**
+ * Rows with a time bucket or two groupings turned into one row per first key with a column per the rest. `series` is
+ * `[{ key, label }]`: the key comes from the groups' values, the label is only what is shown.
+ */
 export function pivot(result, options = {}) {
   const { rows: flat } = tableOf(result, options)
+  const meta = result?.meta || {}
   const sources = (result?.rows || []).filter((row) => !options.currency || !row.currency || row.currency === options.currency)
-  const split = sources.length > 0 && sources.every((row) => row.keys && keyList(row, result.meta || {}).length > 1)
-  if (!split) return { rows: flat, series: [] }
-  const series = []
+  // Dates are already one row each; their labels are left as they are.
+  const groupsOf = (rows) => (sources.some((row) => row.keys?.date) ? rows : tellApart(rows))
+  const split = sources.length > 0 && sources.every((row) => row.keys && keyList(row, meta).length > 1)
+  if (!split) return { rows: groupsOf(flat), series: [] }
+  const series = new Map()
   const byGroup = new Map()
   flat.forEach((row, i) => {
-    const [group, ...rest] = keyList(sources[i], result.meta || {})
-    const name = rest.map((k) => k.label).join(" · ")
-    if (!series.includes(name)) series.push(name)
-    if (!byGroup.has(group.value)) byGroup.set(group.value, { key: String(group.value), label: group.label, drill: row.drill, value: 0 })
-    const entry = byGroup.get(group.value)
+    const [group, ...rest] = keyList(sources[i], meta)
+    const name = seriesKey(rest)
+    if (!series.has(name)) series.set(name, { key: name, label: rest.map((k) => k.label).join(" · ") })
+    const at = groupValue(group)
+    if (!byGroup.has(at)) byGroup.set(at, { key: at, label: group.label, drill: row.drill, value: 0 })
+    const entry = byGroup.get(at)
     entry[name] = (entry[name] || 0) + row.value
     entry.value += row.value
   })
-  return { rows: [...byGroup.values()], series }
+  return { rows: groupsOf([...byGroup.values()]), series: tellApart([...series.values()]) }
 }
 
 /** Other currencies the result has figures in: "Also in EUR, GBP". */

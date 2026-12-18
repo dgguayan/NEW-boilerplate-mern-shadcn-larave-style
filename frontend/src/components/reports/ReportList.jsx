@@ -11,9 +11,9 @@ import { runReport } from "@/api/reports.api"
 import { cardConfig, cardSaveBlock } from "./builder.js"
 import { CardFlows } from "./CardFlows.jsx"
 import { toCsv } from "./csv.js"
-import { otherCurrencies } from "./format.js"
 import { ACCESS_MESSAGE, MONEY_MESSAGE } from "./messages.js"
 import { filtersLabel, rangeLabel, useReportScope } from "./params.js"
+import { readCard } from "./readCard.js"
 import { useReport } from "./useReport.js"
 import { drawing } from "./views.jsx"
 
@@ -35,8 +35,8 @@ export function ReportList({ view: viewKey, title: titleProp, description: descr
   const [flow, setFlow] = useState(null)
   const result = state.result
   const meta = result?.meta || {}
-  const currency = scope.params.currency || meta.currency || meta.currencies?.[0] || null
-  const rows = useMemo(() => (result && !result.unavailable ? rowsOf(result) : []), [result, rowsOf])
+  const card = useMemo(() => readCard(result && !result.unavailable ? result : null, { view: viewKey, currency: scope.params.currency, rowsOf }), [result, viewKey, scope.params.currency, rowsOf])
+  const { rows, currency, others } = card
   const context = useMemo(() => ({ currency, meta }), [currency, meta])
   const params = scope.params
   const csv = () => toCsv(rows, columns.map((c) => ({ header: c.header, value: (row) => c.csv(row, context) })), { title, rangeLabel: rangeLabel(params), filtersLabel: filtersLabel(params) })
@@ -48,7 +48,6 @@ export function ReportList({ view: viewKey, title: titleProp, description: descr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, context, params, id, scope.registry])
 
-  const others = otherCurrencies(meta, currency)
   // What the card would save as a report: its own query as it is on screen (a table), or nothing when the API cannot take it.
   // A list a saved report can draw again is one with a view; without one it has no way to remember its columns.
   const block = savedId || !saveable ? "" : viewKey ? cardSaveBlock({ body, rowsOf, special, view: viewKey }) : "no view"
