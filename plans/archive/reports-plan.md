@@ -17,7 +17,7 @@ gate. Frontend `pages/Reports.jsx` with tabs, plus components in `components/rep
 Table (shared DataTable), recharts via `components/ui/chart.jsx`, dnd-kit (dashboard grid), luxon,
 sonner; vitest for pure helpers.
 
-**Spec:** `plans/pending/reports.md` (read its "Settled after the builder check" section too).
+**Spec:** `plans/archive/reports.md` (read its "Settled after the builder check" section too).
 
 ## Global Constraints
 - Every query is scoped by `tenantId`; another workspace's ids return 404.
@@ -745,5 +745,5 @@ AutomationsPanel.jsx}`, `pages/ReportSnapshot.jsx` and `pages/public/SharedRepor
   - an alert;
   - a share link opened while signed out.
 - [ ] Confirm that Bob never sees a money figure anywhere, including snapshots and widgets.
-- [ ] Move `plans/pending/reports*.md` to `plans/archive/` and commit "Reports: archive design and
+- [ ] Move `plans/archive/reports*.md` to `plans/archive/` and commit "Reports: archive design and
   plan".
