@@ -393,7 +393,7 @@ test('pipeline funnel: win rate is null when nothing closed; then counts and rat
   assert.deepEqual(data.lostReasons.map(({ drill, ...r }) => r), [{ reason: 'Price', count: 2 }, { reason: 'No reason given', count: 1 }]);
   const won = data.rows.find((r) => r.stage === 'won');
   assert.equal(won.count, 2);
-  assert.match(won.drill, /^\/clients\/pipeline\?stage=won&createdFrom=/);
+  assert.match(won.drill, /^\/clients\/pipeline\?stage=won&currency=USD&createdFrom=/); // counted in USD, so opened in USD
 });
 
 test('forecast: weighted per deal by expected month, “No date” row, won and lost left out', async () => {
@@ -759,7 +759,7 @@ test('distinct values and tags are counted once in “Other”, over the groups 
   const when = (days) => new Date(Date.now() - days * DAY);
   // Six groups; `source` (a, b, b, ...) is the distinct value, shared across the groups.
   const rows = [['lead', 'a'], ['lead', 'b'], ['lead', 'c'], ['active', 'a'], ['active', 'b'], ['inactive', 'a'], ['churned', 'a']];
-  await Client.collection.insertMany(rows.map(([status, source], i) => ({ tenantId, name: `M${i}`, nameKey: `m${i}`, status, source, tags: i < 3 ? ['big'] : ['x', 'y', `t${i}`], createdAt: when(i), deletedAt: null, mergedInto: null })));
+  await Client.collection.insertMany(rows.map(([status, source], i) => ({ tenantId, name: `M${i}`, nameKey: `m${i}`, status, source, tags: i === 0 ? ['big', 'x'] : i < 3 ? ['big'] : ['x', 'y', `t${i}`], createdAt: when(i), deletedAt: null, mergedInto: null })));
   const { getEntry } = await import('../services/reports/catalog.js');
   const clients = getEntry('clients');
   register({ ...clients, key: 'test-distinct', measures: { sources: { label: 'Sources', op: 'distinct', path: 'source', format: 'number' }, count: clients.measures.count } });
@@ -768,7 +768,7 @@ test('distinct values and tags are counted once in “Other”, over the groups 
   assert.deepEqual(split.rows.map((r) => [r.keys.status.label, r.value]), [['Lead', 3], ['Active', 2], ['Other', 1]], 'inactive and churned share one source');
   assert.equal(split.totals.value, 3);
   const tags = await ask({ measure: 'count', groupBy: ['tag'], limit: 1, compare: 'previous' });
-  assert.deepEqual(tags.rows.map((r) => [r.keys.tag.label, r.value]), [['X', 4], ['Other', 7]], 'every client has another tag: each once');
+  assert.deepEqual(tags.rows.map((r) => [r.keys.tag.label, r.value]), [['X', 5], ['Other', 7]], 'every client has another tag: each once');
   const months = await ask({ measure: 'count', groupBy: ['tag'], interval: 'year', limit: 1, range: { preset: 'last90' } });
   assert.equal(months.rows.filter((r) => r.keys.tag.label === 'Other').reduce((n, r) => n + r.value, 0), 7);
 });
