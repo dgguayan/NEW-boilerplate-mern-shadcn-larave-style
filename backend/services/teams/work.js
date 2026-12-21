@@ -1,7 +1,7 @@
 import Project from '../../models/Project.model.js';
 import User from '../../models/User.model.js';
 import { Team, TeamActivity, TeamGoal, TeamLink, TeamMember, TeamTask } from '../../models/Team.model.js';
-import { allowedTeamRecipients, currentMember, expectRevision, fail, oid, permit, sameId, scope, teamContext } from './access.js';
+import { allowedTeamRecipients, capabilities, currentMember, expectRevision, fail, oid, permit, sameId, scope, teamContext, workspaceAdmin } from './access.js';
 import { atomic, audit, difference, escapeRegex, insert, pageOf } from './core.js';
 import { teamNotice } from './delivery.js';
 import { eligibleMember } from './membership.js';
@@ -9,6 +9,19 @@ import { eligibleMember } from './membership.js';
 export const projectFilter = (user) => ({
   tenantId: user.tenantId, deleted: false, ...(user.role === 'user' && { createdBy: user.userId }),
 });
+
+/** Ids of the live teams whose work this viewer may see: every team for admins, else owned or joined teams that grant `viewWork`. */
+export async function visibleWorkTeamIds(user, now = new Date()) {
+  const filter = { tenantId: user.tenantId };
+  const admin = workspaceAdmin(user);
+  const memberships = admin ? [] : await TeamMember.find({ ...filter, userId: user.userId, ...currentMember(now) }).select('teamId role kind allow deny').lean();
+  const byTeam = new Map(memberships.map((member) => [String(member.teamId), member]));
+  const teams = await Team.find({
+    ...filter, deletedAt: null,
+    ...(!admin && { $or: [{ ownerId: user.userId }, { _id: { $in: memberships.map((member) => member.teamId) } }] }),
+  }).select('ownerId status roles allow deny').lean();
+  return teams.filter((team) => capabilities(user, team, byTeam.get(String(team._id))).viewWork).map((team) => team._id);
+}
 
 export async function linkedProjectOptions(user, teamId, { q }) {
   const context = await teamContext(user, teamId);
@@ -26,17 +39,44 @@ export async function linkedProjectOptions(user, teamId, { q }) {
   ]);
 }
 
+// The conditions only a link from Reports asks for, counted as `teamTasks` counts them (see reports/datasets/work.js).
+function reportFilter({ priority, open, overdue, unassigned, status, ...input }) {
+  const out = [];
+  if (priority) out.push({ priority });
+  if (open) out.push({ status: { $ne: 'completed' } });
+  if (unassigned) out.push({ assigneeId: null });
+  const late = { status: { $ne: 'completed' }, dueAt: { $ne: null, $lt: new Date() } };
+  // The page's own Overdue choice replaces its status; a figure can be both (blocked and overdue).
+  if (overdue !== undefined) out.push(overdue ? late : { $nor: [late] }, ...(status ? [{ status }] : []));
+  for (const [name, field] of [['created', 'createdAt'], ['due', 'dueAt'], ['completed', 'completedAt']]) {
+    const from = input[`${name}From`];
+    const before = input[`${name}Before`];
+    if (from || before) out.push({ [field]: { $ne: null, ...(from && { $gte: from }), ...(before && { $lt: before }) } });
+    // A reopened task keeps the day it was once completed.
+    if (field === 'completedAt' && (from || before)) out.push({ status: 'completed' });
+  }
+  return out;
+}
+
 export async function workPage(user, teamId, input) {
   const context = await teamContext(user, teamId);
   permit(context, 'viewWork');
   const filter = { ...scope(user, teamId), deletedAt: null, ...(input.status && { status: input.status }) };
   if (input.q) filter.title = { $regex: escapeRegex(input.q), $options: 'i' };
   if (input.mine) filter.assigneeId = user.userId;
+  // A report link names one assignee. An account that isn’t in this workspace (or is gone) is not filtered on; the page says so.
+  let assigneeUnknown = false;
+  if (input.assignee) {
+    if (await User.exists({ _id: input.assignee, tenantId: user.tenantId })) filter.assigneeId = input.assignee;
+    else assigneeUnknown = true;
+  }
   if (input.filter === 'overdue') {
     filter.status = { $ne: 'completed' };
     filter.dueAt = { $ne: null, $lt: new Date() };
   }
   if (input.filter === 'unassigned') filter.assigneeId = null;
+  const also = reportFilter(input);
+  if (also.length) filter.$and = also;
   const result = await pageOf(TeamTask, filter, input,
     input.sort === 'due' ? { dueAt: 1, _id: 1 } : { updatedAt: -1, _id: -1 });
   const [accounts, projects, assignments] = await Promise.all([
@@ -49,7 +89,7 @@ export async function workPage(user, teamId, input) {
   const people = new Map(accounts.map((p) => [String(p._id), p]));
   const projectNames = new Map(projects.map((p) => [String(p._id), p.title]));
   const assigned = new Set(assignments.map((m) => String(m.userId)));
-  return { ...result, items: result.items.map((task) => ({
+  return { ...result, ...(assigneeUnknown && { assigneeUnknown }), items: result.items.map((task) => ({
     ...task,
     projectId: projectNames.has(String(task.projectId)) ? task.projectId : null,
     projectName: projectNames.get(String(task.projectId)),

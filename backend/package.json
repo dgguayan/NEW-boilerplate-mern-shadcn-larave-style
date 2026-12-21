@@ -14,7 +14,8 @@
     "seed:map": "node scripts/seed-map.js",
     "seed:documents": "node scripts/seed-documents.js",
     "seed:messages": "node scripts/seed-messages.js",
-    "seed:clients": "node scripts/seed-clients.js"
+    "seed:clients": "node scripts/seed-clients.js",
+    "seed:reports": "node scripts/seed-reports.js"
   },
   "engines": {
     "node": ">=18.0.0"

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Link } from "react-router-dom"
 import { DateTime } from "luxon"
-import { CalendarDays, CircleCheck, CircleX, Download, Briefcase, FileText, FolderKanban, KeyRound, LoaderCircle, RefreshCw, ScrollText, SearchX, ShieldCheck, Users, Map as MapIcon } from "lucide-react"
+import { BarChart3, CalendarDays, CircleCheck, CircleX, Download, Briefcase, FileText, FolderKanban, KeyRound, LoaderCircle, RefreshCw, ScrollText, SearchX, ShieldCheck, Users, Map as MapIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import * as adminApi from "@/api/admin.api"
@@ -10,6 +11,9 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { AUDIT_DRILL_KEYS, auditDrill, instantsOf } from "@/components/reports/drill"
+import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
 import { PageHeader, Pagination, ROLE_META, RelativeTime, fieldClass, useDebounced } from "@/components/admin/shared"
 
 const PAGE_SIZE = 25
@@ -22,6 +26,7 @@ export const CATEGORIES = {
   map: { label: "Map", icon: MapIcon },
   document: { label: "Documents", icon: FileText },
   client: { label: "Clients", icon: Briefcase },
+  reports: { label: "Reports", icon: BarChart3 },
   admin: { label: "Administration", icon: ShieldCheck },
 }
 
@@ -122,6 +127,7 @@ export default function Logs() {
   const [page, setPage] = useState(1)
   const [data, setData] = useState(null)
   const [facets, setFacets] = useState(null)
+  const [facetsFailed, setFacetsFailed] = useState(false)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
@@ -129,18 +135,38 @@ export default function Logs() {
   const [selected, setSelected] = useState(null)
   const search = useDebounced(filters.search)
 
-  // Dates are picked in local time and sent as instants covering whole days.
+  // A link from Reports: the people in the log decide whether its person filter can be applied.
+  const drill = useDrill(AUDIT_DRILL_KEYS)
+  const parsed = useMemo(() => {
+    if (!drill.raw || (!facets && !facetsFailed)) return null
+    return auditDrill(drill.raw, { actorIds: facets ? new Set(facets.actors.map((a) => String(a.id))) : null, categories: Object.keys(CATEGORIES) })
+  }, [drill.raw, facets, facetsFailed])
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed), "events")
+  const appliedDrill = useRef(null)
+  useEffect(() => {
+    if (!parsed || appliedDrill.current === drill.raw) return
+    appliedDrill.current = drill.raw
+    const { zone: _zone, ...applied } = parsed.filters
+    setFilters((f) => ({ ...f, ...applied }))
+  }, [parsed, drill.raw])
+  const clearDrill = () => {
+    const applied = parsed ? Object.keys(parsed.filters).filter((key) => key !== "zone") : []
+    setFilters((f) => ({ ...f, ...Object.fromEntries(applied.map((key) => [key, ""])) }))
+    appliedDrill.current = null
+    drill.clear()
+  }
+
+  // Dates are picked in local time and sent as instants covering whole days; a report's own days are whole days in its zone.
+  const drillZone = parsed && filters.from === (parsed.filters.from || "") && filters.to === (parsed.filters.to || "") ? parsed.filters.zone : undefined
   const params = useMemo(() => {
     const p = { search: search || undefined, category: filters.category || undefined, status: filters.status || undefined, actorId: filters.actorId || undefined }
-    if (filters.from) p.from = DateTime.fromISO(filters.from).startOf("day").toUTC().toISO()
-    if (filters.to) p.to = DateTime.fromISO(filters.to).endOf("day").toUTC().toISO()
-    return p
-  }, [search, filters.category, filters.status, filters.actorId, filters.from, filters.to])
+    return { ...p, ...instantsOf({ from: filters.from, to: filters.to, zone: drillZone }) }
+  }, [search, filters.category, filters.status, filters.actorId, filters.from, filters.to, drillZone])
 
   useEffect(() => setPage(1), [params])
 
   useEffect(() => {
-    adminApi.getLogFacets().then((res) => setFacets(res.data.data)).catch(() => {})
+    adminApi.getLogFacets().then((res) => setFacets(res.data.data)).catch(() => setFacetsFailed(true))
   }, [version])
 
   useEffect(() => {
@@ -188,12 +214,19 @@ export default function Logs() {
           <RefreshCw className={cn(loading && "animate-spin")} data-icon="inline-start" />
           Refresh
         </Button>
+        <Button asChild variant="outline">
+          <Link to="/reports?tab=activity">
+            <BarChart3 data-icon="inline-start" />
+            Reports
+          </Link>
+        </Button>
         <Button variant="outline" onClick={doExport} disabled={exporting || !data?.pagination.total}>
           {exporting ? <LoaderCircle className="animate-spin" data-icon="inline-start" /> : <Download data-icon="inline-start" />}
           Export CSV
         </Button>
       </PageHeader>
 
+      <DrillChip active={drill.active} onClear={clearDrill} />
       <div className="rounded-xl border bg-card">
         <div className="grid gap-2 border-b p-3 sm:grid-cols-2 lg:grid-cols-[minmax(12rem,1fr)_repeat(3,minmax(8rem,10rem))_auto_auto_auto]">
           <div>

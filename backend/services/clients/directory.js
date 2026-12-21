@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { Client, ClientContact, ClientDeal, ClientInvoice, ClientActivity, ClientTask, ClientPref, ClientView, clientNameKey } from '../../models/Client.model.js';
+import { Client, ClientContact, ClientDeal, ClientInvoice, ClientActivity, ClientTask, ClientPref, ClientView, ClientStatusChange, clientNameKey } from '../../models/Client.model.js';
 import { Team } from '../../models/Team.model.js';
 import User from '../../models/User.model.js';
 import { notify, quietly } from '../notification.service.js';
@@ -50,15 +50,16 @@ export async function findDuplicates(tenantId, { name, website }, excludeId) {
 }
 
 /* Money and health, computed from invoices, deals and linked projects. */
-async function measure(tenantId, clients, { now = new Date(), money = true } = {}) {
+export async function measure(tenantId, clients, { now = new Date(), money = true, maxTimeMS } = {}) {
+  const bound = (query) => (maxTimeMS ? query.maxTimeMS(maxTimeMS) : query);
   const ids = clients.map((c) => c._id);
   const [invoices, deals, projects] = await Promise.all([
-    ClientInvoice.find({ tenantId, clientId: { $in: ids }, status: { $in: ['sent', 'paid'] } }).lean(),
+    bound(ClientInvoice.find({ tenantId, clientId: { $in: ids }, status: { $in: ['sent', 'paid'] } }).lean()),
     ClientDeal.aggregate([
       { $match: { tenantId: oid(tenantId), clientId: { $in: ids }, stage: { $nin: ['won', 'lost'] } } },
       { $group: { _id: '$clientId', count: { $sum: 1 }, value: { $sum: '$value' } } },
-    ]),
-    projectCounts(tenantId, ids, now),
+    ]).option(maxTimeMS ? { maxTimeMS } : {}),
+    projectCounts(tenantId, ids, now, { maxTimeMS }),
   ]);
   const byClient = new Map(ids.map((id) => [String(id), { lifetimeValue: 0, outstanding: 0, overdue: 0, openDeals: 0, openDealValue: 0 }]));
   for (const invoice of invoices) {
@@ -91,9 +92,12 @@ const names = async (model, tenantId, ids, field) => {
   return new Map(rows.map((r) => [String(r._id), r[field]]));
 };
 
+// Which clients the directory shows this viewer. Everyone in the workspace sees every client.
+export const clientScope = (user, { trash = false } = {}) => ({ tenantId: user.tenantId, deletedAt: trash ? { $ne: null } : null });
+
 export async function listClients({ user, query = {} }) {
   const trash = query.trash === true;
-  const filter = { tenantId: user.tenantId, deletedAt: trash ? { $ne: null } : null };
+  const filter = clientScope(user, { trash });
   if (query.status) filter.status = query.status;
   if (query.tier) filter.tier = query.tier;
   if (query.ownerId) filter.ownerId = query.ownerId;
@@ -185,7 +189,10 @@ async function notifyOwner(user, client, ownerId) {
 const statusLabel = (value) => String(value).replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
 // Status and owner changes go on the timeline as system entries.
 async function logChanges(user, client, { status, ownerId }) {
-  if (status && status !== client.status) await addSystemActivity(client, user, `Status changed from ${statusLabel(client.status)} to ${statusLabel(status)}`);
+  if (status && status !== client.status) {
+    await ClientStatusChange.create({ tenantId: user.tenantId, clientId: client._id, from: client.status, to: status, byId: user.userId });
+    await addSystemActivity(client, user, `Status changed from ${statusLabel(client.status)} to ${statusLabel(status)}`);
+  }
   if (ownerId && String(ownerId) !== String(client.ownerId)) {
     const owner = await User.findOne({ _id: ownerId, tenantId: user.tenantId }).select('name').lean();
     await addSystemActivity(client, user, `Owner changed to ${owner?.name || 'a team member'}`);
@@ -210,6 +217,7 @@ export async function createClient({ req, user, data }) {
       ...fields, tenantId: user.tenantId, ownerId: fields.ownerId || user.userId, createdBy: user.userId, updatedBy: user.userId,
     });
   } catch (err) { onDuplicateKey(err); }
+  if (client.status !== 'lead') await ClientStatusChange.create({ tenantId: user.tenantId, clientId: client._id, from: null, to: client.status, at: client.createdAt, byId: user.userId });
   await notifyOwner(user, client, fields.ownerId);
   log(req, 'created', client, `Created client “${client.name}”`);
   return { client: client.toObject(), duplicates };
@@ -273,7 +281,7 @@ export async function restoreClient({ req, user, id }) {
 // existing; they just stop pointing at it (projects keep the client name as text).
 export async function removeClientData(tenantId, clientId) {
   const scope = { tenantId, clientId };
-  await Promise.all([ClientContact, ClientDeal, ClientInvoice, ClientActivity, ClientTask, ClientPref].map((model) => model.deleteMany(scope)));
+  await Promise.all([ClientContact, ClientDeal, ClientInvoice, ClientActivity, ClientTask, ClientPref, ClientStatusChange].map((model) => model.deleteMany(scope)));
   await Promise.all([
     Project.updateMany({ tenantId, clientId }, { $set: { clientId: null } }),
     CalendarEvent.updateMany({ tenantId, clientId }, { $set: { clientId: null } }),

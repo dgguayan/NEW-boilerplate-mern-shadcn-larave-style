@@ -166,8 +166,12 @@ const reportView = (r, names) => ({
 });
 
 /** Reports for administrators, newest first. */
-export async function listReports({ user, status }) {
+export async function listReports({ user, status, reason, from, to }) {
   const filter = { tenantId: user.tenantId, ...(status && status !== 'all' && { status }) };
+  // A link from Reports names a reason and days. Anything else in the query string is left out.
+  if (typeof reason === 'string' && reason) filter.reason = reason;
+  const at = (value) => (typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value) : null);
+  if (at(from) || at(to)) filter.createdAt = { ...(at(from) && { $gte: at(from) }), ...(at(to) && { $lte: at(to) }) };
   const rows = await MessageReport.find(filter).sort({ createdAt: -1 }).limit(200).lean();
   const ids = rows.flatMap((r) => [r.reporterId, r.reportedUserId, r.resolvedBy].filter(Boolean));
   const users = await User.find({ _id: { $in: ids } }).select('name').lean();

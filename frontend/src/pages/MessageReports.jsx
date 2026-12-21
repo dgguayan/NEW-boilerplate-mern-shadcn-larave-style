@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useEffect, useMemo, useState } from "react"
+import { Link, useSearchParams } from "react-router-dom"
 import { DateTime } from "luxon"
-import { CircleCheck, Flag, LoaderCircle, RefreshCw, ShieldAlert, Trash2 } from "lucide-react"
+import { BarChart3, CircleCheck, Flag, LoaderCircle, RefreshCw, ShieldAlert, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import * as messagesApi from "@/api/messages.api"
 import { PageHeader, fieldClass } from "@/components/admin/shared"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { instantsOf, MESSAGE_DRILL_KEYS, messageReportsDrill } from "@/components/reports/drill"
+import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
 import { useConfirm } from "@/components/map/ConfirmDialog"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
@@ -112,7 +115,12 @@ function ReportDetails({ report, onClose, onResolve }) {
 /** Reported messages, for administrators. */
 export default function MessageReportsPage() {
   const [params, setParams] = useSearchParams()
-  const [status, setStatus] = useState("open")
+  // A link from Reports names a status, a reason and days; the status starts the page's own filter (none means every status).
+  const drill = useDrill(MESSAGE_DRILL_KEYS)
+  const drilled = useMemo(() => (drill.raw ? messageReportsDrill(drill.raw) : null), [drill.raw])
+  useDrillNotice(drill.raw, drilled?.ignored || [], true, "message reports")
+  const [status, setStatus] = useState(() => (drilled ? drilled.filters.status || "all" : "open"))
+  const drillQuery = useMemo(() => (drilled ? { reason: drilled.filters.reason, ...instantsOf(drilled.filters) } : undefined), [drilled])
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -124,14 +132,14 @@ export default function MessageReportsPage() {
     setLoading(true)
     setError(null)
     messagesApi
-      .listReports(status)
+      .listReports(status, drillQuery)
       .then((res) => !cancelled && setData(res.data.data))
       .catch((err) => !cancelled && setError(messagesApi.errorMessage(err, "Couldn’t load reports.")))
       .finally(() => !cancelled && setLoading(false))
     return () => {
       cancelled = true
     }
-  }, [status, version])
+  }, [status, version, drillQuery])
 
   // A report opened from a notification may not be in the current filter.
   useEffect(() => {
@@ -139,7 +147,11 @@ export default function MessageReportsPage() {
   }, [selectedId, data, status])
 
   const reports = data?.reports || []
-  const selected = reports.find((r) => r.id === selectedId) || null
+  const clearDrill = () => {
+    if (drilled) setStatus("open")
+    drill.clear()
+  }
+  const selected = (data?.reports || []).find((r) => r.id === selectedId) || null
   const open = (id) => setParams((p) => { p.set("report", id); return p })
   const close = () => setParams((p) => { p.delete("report"); return p })
 
@@ -147,7 +159,7 @@ export default function MessageReportsPage() {
     try {
       const res = await messagesApi.resolveReport(report.id, action)
       toast.success(action === "remove" ? "Message removed" : "Report dismissed")
-      if (status === "all") setData(res.data.data)
+      if (status === "all" && !drillQuery) setData(res.data.data)
       else setVersion((v) => v + 1)
       close()
     } catch (err) {
@@ -158,12 +170,19 @@ export default function MessageReportsPage() {
   return (
     <div className="flex w-full min-w-0 flex-col p-4">
       <PageHeader title="Message reports" description="Messages people reported. You see the reported message and the few before it, never the whole conversation.">
+        <Button asChild variant="outline">
+          <Link to="/reports?tab=messaging">
+            <BarChart3 data-icon="inline-start" />
+            Reports
+          </Link>
+        </Button>
         <Button variant="outline" onClick={() => setVersion((v) => v + 1)} disabled={loading}>
           <RefreshCw className={cn(loading && "animate-spin")} data-icon="inline-start" />
           Refresh
         </Button>
       </PageHeader>
 
+      <DrillChip active={drill.active} onClear={clearDrill} />
       <div className="rounded-xl border bg-card">
         <div className="flex flex-wrap items-end gap-2 border-b p-3">
           <div>

@@ -7,6 +7,7 @@ import { attachMessaging } from './services/messaging-realtime.js';
 import { startUploadCleanupJob } from './services/messaging-uploads.service.js';
 import { sendTeamReminders } from './services/teams/work.js';
 import { sendClientReminders } from './services/clients/jobs.js';
+import { startReportJobs } from './services/reports/jobs.js';
 import { startTeamDelivery } from './services/teams/delivery.js';
 
 const PORT = process.env.PORT || 5000;
@@ -36,5 +37,6 @@ const PORT = process.env.PORT || 5000;
     };
     tick();
     setInterval(tick, 5 * 60_000).unref();
+    startReportJobs();
   }
 })();

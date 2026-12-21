@@ -17,6 +17,8 @@ export const NOTIFICATION_TYPES = [
   'document_shared', // someone shared a document or folder with you
   'message_group_added', // someone added you to a group chat
   'message_report', // (administrators) someone reported a message
+  'report_scheduled', // a scheduled report snapshot is ready, or a schedule needs its owner's attention
+  'report_alert', // a report alert's condition is true
 ];
 
 const { ObjectId } = mongoose.Schema.Types;

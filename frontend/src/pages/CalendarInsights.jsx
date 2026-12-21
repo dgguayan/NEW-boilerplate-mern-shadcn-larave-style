@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { DateTime } from "luxon"
-import { ArrowLeft, Eye, Table2 } from "lucide-react"
+import { ArrowLeft, BarChart3, Eye, Table2 } from "lucide-react"
 
 import * as calendarApi from "@/api/calendar.api"
 import { cn } from "@/lib/utils"
 import { PageHeader } from "@/components/admin/shared"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { insightsRange, isFromReports } from "@/components/reports/drill"
+import { useDrillNotice } from "@/components/reports/useDrill"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -149,7 +152,18 @@ function Columns({ items }) {
 /** /calendar/insights — attendance, busiest times, categories and room use, for organizers. */
 export default function CalendarInsights() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const rangeValue = RANGES.some((r) => r.value === searchParams.get("range")) ? searchParams.get("range") : "last90"
+  // A link from Reports can name one of its own ranges (last 7 days, last month, a custom span) as well as the page's.
+  const requested = searchParams.get("range")
+  const search = searchParams.toString()
+  const marked = isFromReports(searchParams)
+  const reportRange = useMemo(() => (marked ? insightsRange(new URLSearchParams(search), new Date(), ZONE) : null), [search, marked])
+  const ownRange = RANGES.some((r) => r.value === requested)
+  const rangeValue = reportRange?.value || (ownRange ? requested : "last90")
+  const unknownRange = marked && Boolean(requested) && !ownRange && !reportRange
+  const fromReports = marked && Boolean(requested)
+  useDrillNotice(unknownRange ? { range: requested } : null, unknownRange ? ["range"] : [])
+  const rangeStart = reportRange?.start?.toMillis()
+  const rangeEnd = reportRange?.end?.toMillis()
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
 
@@ -158,7 +172,7 @@ export default function CalendarInsights() {
     setData(null)
     setError(null)
     const now = DateTime.now().setZone(ZONE)
-    const [start, end] = RANGES.find((r) => r.value === rangeValue).get(now)
+    const [start, end] = reportRange?.start ? [reportRange.start, reportRange.end] : RANGES.find((r) => r.value === rangeValue).get(now)
     calendarApi
       .getAnalytics({ start: start.toUTC().toISO(), end: end.toUTC().toISO(), tz: ZONE })
       .then((res) => !cancelled && setData(res.data.data))
@@ -166,7 +180,8 @@ export default function CalendarInsights() {
     return () => {
       cancelled = true
     }
-  }, [rangeValue])
+    // The report range is rebuilt from the same address, so its two ends stand for it.
+  }, [rangeValue, rangeStart, rangeEnd])
 
   const weeks = useMemo(
     () => (data?.perWeek || []).map((w) => ({ label: DateTime.fromISO(w.week).toFormat("LLL d"), value: w.count })),
@@ -180,12 +195,20 @@ export default function CalendarInsights() {
     <div className="flex w-full min-w-0 flex-col p-4">
       <PageHeader title="Calendar insights" description="How events are attended, when they happen, and how rooms and equipment are used.">
         <Button variant="outline" asChild>
+          <Link to="/reports?tab=calendar">
+            <BarChart3 data-icon="inline-start" />
+            Reports
+          </Link>
+        </Button>
+        <Button variant="outline" asChild>
           <Link to="/calendar">
             <ArrowLeft data-icon="inline-start" />
             Back to calendar
           </Link>
         </Button>
       </PageHeader>
+
+      <DrillChip active={fromReports} onClear={() => setSearchParams({}, { replace: true })} />
 
       {/* Filters sit in one row above the charts. */}
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -199,6 +222,9 @@ export default function CalendarInsights() {
                 {r.label}
               </SelectItem>
             ))}
+            {reportRange?.value && (
+              <SelectItem value={reportRange.value}>{reportRange.label}</SelectItem>
+            )}
           </SelectContent>
         </Select>
         <span className="text-xs text-muted-foreground">Times in {ZONE.replace(/_/g, " ")} · only events you can see</span>

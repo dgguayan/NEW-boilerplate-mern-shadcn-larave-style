@@ -19,6 +19,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useAuth } from '@/hooks/useAuth';
 import { ActionDialog, Empty, ErrorNotice, Load, Pages, Panel, Status, TeamAvatar, dateTime, formatDate, label, options, useTeamData } from '@/components/teams/shared';
 import { TeamMembers } from '@/components/teams/TeamMembers';
+import { useDrillMiss } from '@/components/reports/useDrill';
 import { TeamWork } from '@/components/teams/TeamWork';
 import { TeamCollaboration } from '@/components/teams/TeamCollaboration';
 import { TeamActivity, TeamOverview, TeamSettings } from '@/components/teams/TeamSettings';
@@ -219,6 +220,7 @@ function Organization({ version }) {
 function TeamDirectory() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  useDrillMiss('teams');
   const [version, setVersion] = useState(0);
   const [dialog, setDialog] = useState(null);
   const [busy, setBusy] = useState(null);

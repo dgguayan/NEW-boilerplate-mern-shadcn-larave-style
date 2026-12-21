@@ -1,5 +1,6 @@
+import mongoose from 'mongoose';
 import {
-  Client, ClientActivity, ClientContact, ClientDeal, ClientField, ClientInvoice, ClientPref, ClientTask, clientNameKey,
+  Client, ClientActivity, ClientContact, ClientDeal, ClientField, ClientInvoice, ClientPref, ClientStatusChange, ClientTask, clientNameKey,
 } from '../../models/Client.model.js';
 import Project from '../../models/Project.model.js';
 import DocItem from '../../models/DocItem.model.js';
@@ -113,7 +114,9 @@ export async function importClients({ req, user, data }) {
   }
 
   let created = docs.length;
+  const failedRows = new Set();
   if (!dryRun && docs.length) {
+    for (const d of docs) d.doc._id = new mongoose.Types.ObjectId();
     try {
       await Client.insertMany(docs.map((d) => d.doc), { ordered: false });
     } catch (err) {
@@ -122,9 +125,14 @@ export async function importClients({ req, user, data }) {
       created -= failed.length;
       for (const w of failed) {
         const at = docs[w.index ?? w.err?.index];
+        if (at) failedRows.add(at.row);
         if (at) errors.push({ row: at.row, messages: [w.err?.code === 11000 || w.code === 11000 ? 'A client with that name already exists' : 'Could not be saved'] });
       }
     }
+    const at = new Date();
+    const changes = docs.filter((d) => d.doc.status && d.doc.status !== 'lead' && !failedRows.has(d.row))
+      .map((d) => ({ tenantId: user.tenantId, clientId: d.doc._id, from: null, to: d.doc.status, at, byId: user.userId }));
+    if (changes.length) await ClientStatusChange.insertMany(changes);
     audit(req, {
       action: 'client.imported', category: 'client', target: { type: 'client', label: `${created} clients` },
       summary: `Imported ${created} clients (${errors.length} rows with errors, ${duplicates.length} duplicates)`,
@@ -157,7 +165,7 @@ export async function mergeClients({ req, user, id, intoId }) {
   }
 
   // 2. Everything else that hangs off the client.
-  for (const [key, Model] of [['deals', ClientDeal], ['invoices', ClientInvoice], ['activity', ClientActivity], ['tasks', ClientTask]]) {
+  for (const [key, Model] of [['deals', ClientDeal], ['invoices', ClientInvoice], ['activity', ClientActivity], ['tasks', ClientTask], ['statusChanges', ClientStatusChange]]) {
     moved[key] = (await Model.updateMany(scope(from), { $set: { clientId: to } })).modifiedCount;
   }
   for (const pref of await ClientPref.find(scope(from))) {

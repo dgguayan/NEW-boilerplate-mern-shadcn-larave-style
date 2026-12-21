@@ -13,11 +13,14 @@ import calendarRoutes from './routes/calendar.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import { maskToken } from './utils/maskToken.js';
+import publicReportRoutes from './routes/public-reports.routes.js';
 import mapRoutes from './routes/map.routes.js';
 import documentRoutes from './routes/documents.routes.js';
 import sharedFileRoutes from './routes/shared-files.routes.js';
 import messagingRoutes from './routes/messages.routes.js';
 import clientRoutes from './routes/clients.routes.js';
+import reportRoutes from './routes/reports.routes.js';
 import errorMiddleware from './middlewares/error.middleware.js';
 
 const app = express();
@@ -56,6 +59,9 @@ app.use(cookieParser());
 
 // ── Logging ───────────────────────────────────────────────
 if (process.env.NODE_ENV !== 'test') {
+  // A share link's token is its only secret: it is masked in the access log.
+  morgan.token('url', (req) => maskToken(req.originalUrl || req.url || ''));
+  morgan.token('referrer', (req) => maskToken(req.headers.referer || req.headers.referrer));
   app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 }
 
@@ -69,12 +75,14 @@ app.use('/api/teams', teamRoutes);
 app.use('/api/calendar', calendarRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/public/reports', publicReportRoutes); // before the events routes; share tokens never reach a log
 app.use('/api/public', publicRoutes);
 app.use('/api/map', mapRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/share', sharedFileRoutes);
 app.use('/api/messaging', messagingRoutes);
 app.use('/api/clients', clientRoutes);
+app.use('/api/reports', reportRoutes);
 
 // ── 404 ───────────────────────────────────────────────────
 app.use((_req, res) => res.status(404).json({ success: false, message: 'Route not found' }));

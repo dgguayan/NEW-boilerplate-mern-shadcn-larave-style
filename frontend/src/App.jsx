@@ -26,6 +26,7 @@ const PublicCalendarPage = lazy(() => import("./pages/public/PublicCalendar.jsx"
 const PublicEventPage = lazy(() => import("./pages/public/PublicEvent.jsx"))
 const EmbedWidgetPage = lazy(() => import("./pages/public/EmbedWidget.jsx"))
 const SharedFilePage = lazy(() => import("./pages/public/SharedFile.jsx"))
+const SharedReportPage = lazy(() => import("./pages/public/SharedReport.jsx"))
 
 /**
  * The embed widget sits on other websites, so its colours come from its own ?theme= (auto follows
@@ -50,6 +51,10 @@ const MapPage = lazy(() => import("./pages/MapPage.jsx"))
 const UserManagementPage = lazy(() => import("./pages/UserManagement.jsx"))
 const RolesPermissionsPage = lazy(() => import("./pages/RolesPermissions.jsx"))
 const LogsPage = lazy(() => import("./pages/Logs.jsx"))
+const ReportsPage = lazy(() => import("./pages/Reports.jsx"))
+const ReportBuilderPage = lazy(() => import("./pages/ReportBuilder.jsx"))
+const ReportDashboardPage = lazy(() => import("./pages/ReportDashboard.jsx"))
+const ReportSnapshotPage = lazy(() => import("./pages/ReportSnapshot.jsx"))
 const ClientsPage = lazy(() => import("./pages/Clients.jsx"))
 const ClientPipelinePage = lazy(() => import("./pages/ClientPipeline.jsx"))
 const ClientInvoicesPage = lazy(() => import("./pages/ClientInvoices.jsx"))
@@ -64,7 +69,6 @@ const adminPages = [
 ]
 
 const temporaryPages = [
-  ["reports", "Reports"],
   ["resources", "Resources"],
   ["help", "Help Center"],
 ]
@@ -102,6 +106,7 @@ export default function App() {
               <Route path="/p/:tenant/events/:slug" element={<Suspense fallback={null}><PublicEventPage /></Suspense>} />
               <Route path="/embed/:tenant" element={<Suspense fallback={null}><EmbedWidgetPage /></Suspense>} />
               <Route path="/s/:token" element={<Suspense fallback={null}><SharedFilePage /></Suspense>} />
+              <Route path="/r/:token" element={<Suspense fallback={null}><SharedReportPage /></Suspense>} />
               <Route path="/confirm-password" element={<ProtectedRoute><ConfirmPassword /></ProtectedRoute>} />
               <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
                 <Route path="/dashboard" element={<Dashboard />} />
@@ -118,6 +123,11 @@ export default function App() {
                 <Route path="/map" element={<Suspense fallback={null}><MapPage /></Suspense>} />
                 <Route path="/messages" element={<Suspense fallback={null}><MessagesPage /></Suspense>} />
                 <Route path="/messages/:conversationId" element={<Suspense fallback={null}><MessagesPage /></Suspense>} />
+                <Route path="/reports" element={<Suspense fallback={null}><ReportsPage /></Suspense>} />
+                <Route path="/reports/builder" element={<Suspense fallback={null}><ReportBuilderPage /></Suspense>} />
+                <Route path="/reports/builder/:id" element={<Suspense fallback={null}><ReportBuilderPage /></Suspense>} />
+                <Route path="/reports/snapshots/:id" element={<Suspense fallback={null}><ReportSnapshotPage /></Suspense>} />
+                <Route path="/reports/dashboards/:id" element={<Suspense fallback={null}><ReportDashboardPage /></Suspense>} />
                 <Route path="/calendar/insights" element={<ProtectedRoute requiredRole="manager"><Suspense fallback={null}><CalendarInsightsPage /></Suspense></ProtectedRoute>} />
                 {adminPages.map(([path, Page]) => (
                   <Route

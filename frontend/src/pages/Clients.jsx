@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react"
 import { createColumnHelper } from "@tanstack/react-table"
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
-  ArchiveRestore, Bookmark, BookmarkPlus, Briefcase, HeartPulse, LayoutGrid, List, LoaderCircle, MoreHorizontal, Pencil, Pin, PinOff,
+  ArchiveRestore, BarChart3, Bookmark, BookmarkPlus, Briefcase, HeartPulse, LayoutGrid, List, LoaderCircle, MoreHorizontal, Pencil, Pin, PinOff,
   Plus, Receipt, Star, StarOff, Tag, Trash2, Upload, UserPlus, Users, UsersRound,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -12,6 +12,9 @@ import { errorMessage } from "@/api/clients.api"
 import { fieldClass, PageHeader } from "@/components/admin/shared"
 import { ClientForm } from "@/components/clients/ClientForm"
 import { ClientProfile } from "@/components/clients/ClientProfile"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { CLIENT_DRILL_KEYS, CLIENT_ROW_KEYS, clientsKnown, clientsPlan, matchClient } from "@/components/reports/drill"
+import { useDrill, useDrillNotice, useDrillPlan } from "@/components/reports/useDrill"
 import { ImportDialog } from "@/components/clients/ImportDialog"
 import {
   canEditClient, filterByView, formatDate, formatMoney, label, options, seesMoney, STATUSES, TIERS, viewPath, viewQuery,
@@ -401,6 +404,7 @@ function ClientDirectory() {
   const [views, setViews] = useState([])
   const [fieldDefs, setFieldDefs] = useState([])
   const [members, setMembers] = useState([])
+  const drill = useDrill(CLIENT_DRILL_KEYS, CLIENT_ROW_KEYS)
   const show = params.get("show") || ""
   const view = params.get("view") === "grid" ? "grid" : "list"
   const trashView = show === "trash"
@@ -416,7 +420,24 @@ function ClientDirectory() {
     clientsApi.listMembers().then((res) => setMembers(res.data.data.members)).catch(() => {})
   }, [])
 
-  const clients = useMemo(() => filterByView(current.value?.items || [], show), [current.value, show])
+  // A link from Reports: what exists (people, teams, tags) decides which of its filters can be applied.
+  const known = useMemo(() => {
+    const items = active.value?.items
+    if (!items) return null
+    return clientsKnown(items)
+  }, [active.value])
+  // Filters the table has a column for (status, tier, source, owner, tags) are moved onto it; the rest filter the rows here.
+  const parsed = useMemo(() => (drill.raw && known ? clientsPlan(drill.raw, known) : null), [drill.raw, known])
+  const planPending = useDrillPlan(drill, parsed)
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed), "clients")
+  const waitingForDrill = Boolean(drill.raw) && !trashView && !current.error && (!parsed || planPending)
+
+  const clients = useMemo(() => {
+    const items = filterByView(current.value?.items || [], show)
+    if (!parsed || trashView) return items
+    const now = new Date()
+    return items.filter((c) => matchClient(parsed.filters, c, now))
+  }, [current.value, show, parsed, trashView])
   const reload = useCallback(() => setVersion((v) => v + 1), [])
   const patchItem = useCallback((id, changes) => setActive((s) => s.value
     ? { ...s, value: { ...s.value, items: s.value.items.map((c) => (c._id === id ? { ...c, ...changes } : c)) } }
@@ -543,6 +564,7 @@ function ClientDirectory() {
   return (
     <div className="flex w-full min-w-0 flex-col p-4">
       <PageHeader title="Clients" description="Keep every client, contact, deal, and invoice in one place.">
+        {linkButton("/reports?tab=clients", <><BarChart3 data-icon="inline-start" /> Reports</>)}
         {money && linkButton("/clients/pipeline", <><Briefcase data-icon="inline-start" /> Pipeline</>)}
         {money && linkButton("/clients/invoices", <><Receipt data-icon="inline-start" /> Invoices</>)}
         {totals?.canCreate && <Button variant="outline" onClick={() => setImporting(true)}><Upload data-icon="inline-start" /> Import</Button>}
@@ -556,6 +578,7 @@ function ClientDirectory() {
           : <Metric title="Leads" value={totals ? totals.counts.lead : "—"} icon={UserPlus} />}
         <Metric title="At risk" value={totals ? totals.counts.atRisk : "—"} icon={HeartPulse} />
       </div>
+      <DrillChip active={drill.active} onClear={drill.clear} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <nav aria-label="Client views" className="flex flex-wrap gap-1">
           {directoryViews.map(({ key, title, icon: Icon }) => {
@@ -596,8 +619,8 @@ function ClientDirectory() {
       </div>
       {error && <div className="mb-3"><ErrorNotice message={error} /></div>}
       {current.error && <div className="mb-3"><ErrorNotice message={current.error} /></div>}
-      {!current.value && !current.error && <Loading />}
-      {current.value && (
+      {((!current.value && !current.error) || waitingForDrill) && <Loading />}
+      {current.value && !waitingForDrill && (
         <ClientsDataTable key={show} clients={clients} fieldDefs={fieldDefs} show={show} view={view} user={user}
           busy={Boolean(busy)} onAction={onAction} bulkActions={bulkActions} />
       )}

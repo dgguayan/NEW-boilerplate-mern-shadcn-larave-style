@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   closestCorners, DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDroppable, useSensor, useSensors,
 } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { Briefcase, CircleX, GripVertical, MoreHorizontal, Pencil, Plus, Receipt, Trash2, TrendingUp, Trophy } from "lucide-react"
+import { BarChart3, Briefcase, CircleX, GripVertical, MoreHorizontal, Pencil, Plus, Receipt, Trash2, TrendingUp, Trophy } from "lucide-react"
 import { toast } from "sonner"
 
 import * as clientsApi from "@/api/clients.api"
@@ -13,9 +13,12 @@ import { errorMessage } from "@/api/clients.api"
 import { fieldClass, PageHeader } from "@/components/admin/shared"
 import { DealDialog, LostDialog } from "@/components/clients/ClientDeals"
 import {
-  commonCurrency, DEAL_STAGES, formatDate, formatMoney, label, moveDeal, openForecast, quarterSummary, STAGE_PROBABILITY,
+  commonCurrency, DEAL_STAGES, formatDate, formatMoney, label, moveDeal, openForecast, quarterSummary, STAGE_PROBABILITY, withTotals,
 } from "@/components/clients/format"
 import { ErrorNotice, Metric } from "@/components/clients/shared"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { DEAL_DRILL_KEYS, dealsDrill, dealsKnown, matchDeal } from "@/components/reports/drill"
+import { useDrill, useDrillNotice } from "@/components/reports/useDrill"
 import { ConfirmDialog } from "@/components/documents/dialogs"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -113,8 +116,10 @@ export default function ClientPipeline() {
   const [stages, setStages] = useState(null)
   const [error, setError] = useState(null)
   const [ownerId, setOwnerId] = useState("")
-  const [members, setMembers] = useState([])
+  const [members, setMembers] = useState(null)
   const [clients, setClients] = useState([])
+  const [sourced, setSourced] = useState(undefined) // the clients a report link’s source filter needs, null when they can’t be loaded
+  const drill = useDrill(DEAL_DRILL_KEYS)
   const [version, setVersion] = useState(0)
   const [activeId, setActiveId] = useState(null)
   const [dialog, setDialog] = useState(null)
@@ -124,8 +129,8 @@ export default function ClientPipeline() {
   const reload = useCallback(() => setVersion((v) => v + 1), [])
 
   useEffect(() => {
-    clientsApi.listMembers().then((res) => setMembers(res.data.data.members)).catch(() => {})
-    clientsApi.listClients().then((res) => setClients(res.data.data.items)).catch(() => {})
+    clientsApi.listMembers().then((res) => setMembers(res.data.data.members)).catch(() => setMembers([]))
+    clientsApi.listClients().then((res) => { setClients(res.data.data.items); setSourced(res.data.data.items) }).catch(() => setSourced(null))
   }, [])
   useEffect(() => {
     const controller = new AbortController()
@@ -134,6 +139,23 @@ export default function ClientPipeline() {
       .catch((err) => { if (!controller.signal.aborted && err?.code !== "ERR_CANCELED") setError(errorMessage(err)) })
     return () => controller.abort()
   }, [ownerId, version])
+
+  // A link from Reports: who owns deals and which clients have them decides which of its filters can be applied.
+  const known = useMemo(
+    () => (drill.raw && stages && members && (!drill.raw.source || sourced !== undefined) ? dealsKnown(stages.flatMap((s) => s.deals), members, sourced || null) : null),
+    [drill.raw, stages, members, sourced],
+  )
+  const parsed = useMemo(() => (known ? dealsDrill(drill.raw, known) : null), [drill.raw, known])
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed), "deals")
+  // An owner the page's own server-side select offers is picked there; everything else narrows the cards on screen.
+  const picked = parsed?.filters.owner
+  const drillOwner = picked && members?.some((m) => String(m.id) === picked) ? picked : undefined
+  useEffect(() => { if (drillOwner) setOwnerId(drillOwner) }, [drillOwner])
+  const shown = useMemo(() => {
+    if (!stages || !parsed) return stages
+    const filters = { ...parsed.filters, ...(drillOwner && { owner: undefined }) }
+    return stages.map((column) => withTotals(column.stage, column.deals.filter((deal) => matchDeal(filters, deal, known))))
+  }, [stages, parsed, known, drillOwner])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -205,6 +227,10 @@ export default function ClientPipeline() {
     commit(before, deal, column.stage, moved)
   }
 
+  const clearDrill = () => {
+    if (drillOwner) setOwnerId("")
+    drill.clear()
+  }
   const onCancel = () => { setActiveId(null); if (snapshot.current) setStages(snapshot.current.stages) }
   const askDelete = (deal) => setConfirm({
     title: `Delete “${deal.title}”?`, description: "The deal is removed from the pipeline. This can’t be undone.", action: "Delete deal", destructive: true,
@@ -228,6 +254,7 @@ export default function ClientPipeline() {
   return (
     <div className="flex w-full min-w-0 flex-col p-4">
       <PageHeader title="Pipeline" description="Every open deal by stage. Drag a card to change its stage, or use its menu.">
+        <Button asChild variant="outline"><Link to="/reports?tab=pipeline"><BarChart3 data-icon="inline-start" /> Reports</Link></Button>
         <Button asChild variant="outline"><Link to="/clients/invoices"><Receipt data-icon="inline-start" /> Invoices</Link></Button>
         <Button onClick={() => setDialog({})}><Plus data-icon="inline-start" /> Add deal</Button>
       </PageHeader>
@@ -241,22 +268,23 @@ export default function ClientPipeline() {
         <label htmlFor="pipeline-owner" className="text-sm font-medium">Owner</label>
         <select id="pipeline-owner" className={cn(fieldClass, "w-auto min-w-40")} value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
           <option value="">Everyone</option>
-          {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          {(members || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
       </div>
+      <DrillChip active={drill.active} onClear={clearDrill} />
       {error && <div className="mb-3"><ErrorNotice message={error} /></div>}
       {!stages && !error && <div aria-busy="true" aria-label="Loading the pipeline" className="grid grid-cols-3 gap-3"><Skeleton className="h-64" /><Skeleton className="h-64" /><Skeleton className="h-64" /></div>}
       {stages && (
         <DndContext sensors={sensors} collisionDetection={closestCorners} accessibility={{ announcements }}
           onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={onCancel}>
           <div className="grid auto-cols-[minmax(16rem,1fr)] grid-flow-col gap-3 overflow-x-auto pb-2 xl:grid-flow-row xl:grid-cols-6">
-            {stages.map((column) => <Column key={column.stage} column={column} onMove={moveTo} onEdit={setDialog} onDelete={askDelete} />)}
+            {(shown || stages).map((column) => <Column key={column.stage} column={column} onMove={moveTo} onEdit={setDialog} onDelete={askDelete} />)}
           </div>
           <DragOverlay>{active ? <DealCard deal={active} className="shadow-lg" /> : null}</DragOverlay>
         </DndContext>
       )}
       {stages && all.length === 0 && !error && <p className="mt-3 text-center text-sm text-muted-foreground">No deals yet. Add one to start your pipeline.</p>}
-      {dialog && <DealDialog deal={dialog._id ? dialog : null} clients={clients} members={members} onClose={() => setDialog(null)} onSaved={reload} />}
+      {dialog && <DealDialog deal={dialog._id ? dialog : null} clients={clients} members={members || []} onClose={() => setDialog(null)} onSaved={reload} />}
       {lost && <LostDialog deal={lost.deal} onSubmit={lost.onSubmit} onClose={(done) => { if (!done) lost.onCancel(); setLost(null) }} />}
       <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
     </div>

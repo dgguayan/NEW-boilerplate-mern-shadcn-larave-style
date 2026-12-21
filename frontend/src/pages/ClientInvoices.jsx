@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { createColumnHelper } from "@tanstack/react-table"
 import { Link } from "react-router-dom"
-import { Banknote, Briefcase, CalendarClock, Plus, Wallet } from "lucide-react"
+import { Banknote, BarChart3, Briefcase, CalendarClock, Plus, Wallet } from "lucide-react"
 
 import * as clientsApi from "@/api/clients.api"
 import { errorMessage } from "@/api/clients.api"
@@ -11,6 +11,9 @@ import { InvoiceFlows, InvoiceMenu } from "@/components/clients/InvoiceActions"
 import { ErrorNotice, InvoiceBadge, Metric } from "@/components/clients/shared"
 import { SortableHeader } from "@/components/data-table/columns"
 import { DataTable } from "@/components/data-table/data-table"
+import { DrillChip } from "@/components/reports/DrillChip"
+import { INVOICE_DRILL_KEYS, INVOICE_ROW_KEYS, invoicesKnown, invoicesPlan, matchInvoice } from "@/components/reports/drill"
+import { useDrill, useDrillNotice, useDrillPlan } from "@/components/reports/useDrill"
 import { SelectFilter } from "@/components/data-table/filters"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -26,6 +29,7 @@ export default function ClientInvoicesPage() {
   const [version, setVersion] = useState(0)
   const [flow, setFlow] = useState(null)
   const reload = useCallback(() => setVersion((v) => v + 1), [])
+  const drill = useDrill(INVOICE_DRILL_KEYS, INVOICE_ROW_KEYS)
 
   useEffect(() => { clientsApi.listClients().then((res) => setClients(res.data.data.items)).catch(() => {}) }, [])
   useEffect(() => {
@@ -68,13 +72,29 @@ export default function ClientInvoicesPage() {
     ])
   }, [])
 
-  const items = state.value?.items
+  const allItems = state.value?.items
   const totals = state.value?.totals
-  const clientOptions = useMemo(() => [...new Set((items || []).map((i) => i.clientName).filter(Boolean))].sort().map((v) => ({ value: v, label: v })), [items])
+  // A link from Reports: the clients and currencies that exist decide which of its filters can be applied.
+  const parsed = useMemo(() => {
+    if (!drill.raw || !allItems) return null
+    return invoicesPlan(drill.raw, invoicesKnown(allItems))
+  }, [drill.raw, allItems])
+  // The table has the status and client columns (their filters are moved onto them); the rest filter the rows here.
+  const planPending = useDrillPlan(drill, parsed)
+  useDrillNotice(drill.raw, parsed?.ignored || [], Boolean(parsed), "invoices")
+  const items = useMemo(() => {
+    if (!allItems) return allItems
+    if (drill.raw && (!parsed || planPending)) return undefined
+    if (!parsed && !drill.active) return allItems
+    const now = new Date()
+    return allItems.filter((invoice) => matchInvoice(parsed?.filters || {}, invoice, now))
+  }, [allItems, parsed, planPending, drill.raw, drill.active])
+  const clientOptions = useMemo(() => [...new Set((allItems || []).map((i) => i.clientName).filter(Boolean))].sort().map((v) => ({ value: v, label: v })), [allItems])
 
   return (
     <div className="flex w-full min-w-0 flex-col p-4">
       <PageHeader title="Invoices" description="Every invoice across your clients, with what’s still owed.">
+        <Button asChild variant="outline"><Link to="/reports?tab=revenue"><BarChart3 data-icon="inline-start" /> Reports</Link></Button>
         <Button asChild variant="outline"><Link to="/clients/pipeline"><Briefcase data-icon="inline-start" /> Pipeline</Link></Button>
         <Button onClick={() => setFlow({ kind: "new" })}><Plus data-icon="inline-start" /> New invoice</Button>
       </PageHeader>
@@ -83,6 +103,7 @@ export default function ClientInvoicesPage() {
         <Metric title="Overdue" value={totals ? formatMoney(totals.overdue) : "—"} icon={CalendarClock} />
         <Metric title="Paid this year" value={totals ? formatMoney(totals.paidThisYear) : "—"} icon={Banknote} />
       </div>
+      <DrillChip active={drill.active} onClear={drill.clear} />
       {state.error && <div className="mb-3"><ErrorNotice message={state.error} /></div>}
       {!items && !state.error && (
         <div aria-busy="true" aria-label="Loading invoices" className="grid gap-2"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div>
@@ -95,7 +116,7 @@ export default function ClientInvoicesPage() {
           defaultManagedColumn="number"
           exportFileName="invoices.csv"
           searchPlaceholder="Search invoices..."
-          emptyMessage={items.length ? "No invoices match the current filters." : "No invoices yet. Create a draft to bill a client."}
+          emptyMessage={allItems.length ? "No invoices match the current filters." : "No invoices yet. Create a draft to bill a client."}
           initialState={{ sorting: [{ id: "issueDate", desc: true }] }}
           storageKey="clients-invoices"
           syncUrl
