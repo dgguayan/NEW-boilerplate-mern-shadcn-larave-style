@@ -176,7 +176,8 @@ register({
   dateFields: [],
   filters: ['owner', 'client', 'currency'],
   run: async ({ user, range, filters, query }) => {
-    const people = { owner: filters.owner, client: filters.client };
+    // A chosen currency narrows every figure here, the counts too, so every link carries it.
+    const people = { owner: filters.owner, client: filters.client, currency: filters.currency };
     const closedDays = daysAs('closed', query);
     const span = (field) => ({ [field]: { $gte: range.start, $lt: range.end } });
     const [created, closed, reasons] = await Promise.all([
@@ -216,7 +217,7 @@ register({
       value: currency ? values[stage][currency] || 0 : 0,
       values: values[stage],
       conversion: total ? round((reached(stage) / total) * 100, 1) : 0,
-      // The count is of every deal; the value is of the deals in one currency.
+      // With no currency chosen the count is of every deal; the value is always of the deals in one currency.
       drill: drillPath('/clients/pipeline', { stage, ...people, ...daysAs('created', query) }),
       drills: { value: drillPath('/clients/pipeline', { stage, ...people, currency, ...daysAs('created', query) }) },
     }));

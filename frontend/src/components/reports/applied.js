@@ -18,11 +18,9 @@ export const TAB_REPORTS = {
   activity: ["audit"],
 }
 
-/** The bar's filters one report (`{ dataset, measure, view }`) uses. A currency only narrows figures that are money. */
+/** The bar's filters one report (`{ dataset, measure, view }`) uses. A currency narrows a plain measure only when it is money (filterOptions), and every figure of a special report that lists it. */
 export function usedBy(report, catalog) {
-  const entry = entryOf(catalog, report?.dataset)
-  return filterOptions(entry, report).map((f) => f.key)
-    .filter((key) => FILTER_KEYS.includes(key) && !(key === "currency" && entry.kind === "special" && viewDef(report.view)?.unit === "number"))
+  return filterOptions(entryOf(catalog, report?.dataset), report).map((f) => f.key).filter((key) => FILTER_KEYS.includes(key))
 }
 
 /** The bar's filters that at least one card of a tab uses. */

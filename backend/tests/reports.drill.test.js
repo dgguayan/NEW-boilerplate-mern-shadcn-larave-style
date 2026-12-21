@@ -298,7 +298,7 @@ test('payments open the invoices they were made on, and no other', async () => {
 
 test('the special reports: each figure opens its own records, or says what it can’t', async () => {
   const special = (dataset, extra = {}) => run({ dataset, measure: 'value', ...extra });
-  for (const filters of [{}, { owner: String(is.ann._id) }]) {
+  for (const filters of [{}, { owner: String(is.ann._id) }, { currency: 'EUR' }]) {
     const funnel = await special('pipelineFunnel', { filters });
     for (const row of funnel.rows) {
       assert.equal((await open(row.drill)).count, row.count, row.label);
@@ -309,10 +309,16 @@ test('the special reports: each figure opens its own records, or says what it ca
     const closed = await open(funnel.drills.winRate);
     assert.equal(Math.round((closed.rows.filter((d) => d.stage === 'won').length / closed.count) * 1000) / 10, funnel.totals.winRate);
 
-    const forecast = await special('forecast', { filters: { ...filters, currency: 'USD' } });
+    const forecast = await special('forecast', { filters: { currency: 'USD', ...filters } });
     for (const row of forecast.rows) assert.equal((await open(row.drill)).count, row.count, `forecast ${row.label}`);
-    assert.ok(forecast.rows.find((r) => r.label === 'Past due').count > 0);
+    if (!filters.currency) assert.ok(forecast.rows.find((r) => r.label === 'Past due').count > 0);
 
+    if (filters.currency) {
+      // A currency narrows the funnel’s counts too, so the figures are fewer and their links say it.
+      const all = await special('pipelineFunnel', {});
+      assert.ok(funnel.totals.deals > 0 && funnel.totals.deals < all.totals.deals);
+      continue;
+    }
     const health = await special('clientHealth', { filters });
     for (const row of health.rows) assert.equal((await open(row.drill)).count, row.count, `health ${row.label}`);
 

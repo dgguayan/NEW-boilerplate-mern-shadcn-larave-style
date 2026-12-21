@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { downloadCsv } from "@/lib/csv.js"
 import { filtersForTab, printLine, usedBy } from "@/components/reports/applied.js"
 import { FilterBar } from "@/components/reports/FilterBar.jsx"
-import { FILTER_KEYS, offKeys, readReportParams, ReportScope, resetParams, tabNotice, toQuery, writeReportParams } from "@/components/reports/params.js"
+import { FILTER_KEYS, offKeys, readReportParams, ReportScope, resetParams, tabNotice, tabStep, toQuery, writeReportParams } from "@/components/reports/params.js"
 import { usePeople } from "@/components/reports/usePeople.js"
 import { effectiveParams, explicitOf, openReportParams } from "@/components/reports/savedView.js"
 import { configView, isAsOfView, viewNeeds } from "@/components/reports/views.jsx"
@@ -82,7 +82,11 @@ export default function Reports() {
     return writeReportParams(current, { ...patch, ...off })
   }, { replace: true }), [setSearchParams])
   // A tab is a place to come back to: it goes into the history, unlike a filter or a word being typed.
-  const changeTab = useCallback((next) => setSearchParams((current) => writeReportParams(current, { tab: next })), [setSearchParams])
+  const shownTab = useRef(tab)
+  useEffect(() => { shownTab.current = tab }, [tab])
+  const changeTab = useCallback((next) => {
+    if (tabStep(shownTab, next)) setSearchParams((current) => writeReportParams(current, { tab: next }))
+  }, [setSearchParams])
   const reset = useCallback(() => setSearchParams((current) => resetParams(current), { replace: true }), [setSearchParams])
 
   // A report opens from the list on its own settings; leaving it drops whatever was chosen for it.

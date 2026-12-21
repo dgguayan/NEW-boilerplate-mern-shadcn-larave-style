@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { cardBody, filtersLabel, readReportParams, resetParams, tabNotice, toOverviewParams, toQuery, writeReportParams } from "./params.js"
+import { cardBody, filtersLabel, readReportParams, resetParams, tabNotice, tabStep, toOverviewParams, toQuery, writeReportParams } from "./params.js"
 
 describe("readReportParams", () => {
   it("falls back to the defaults", () => {
@@ -18,6 +18,14 @@ describe("tabNotice", () => {
     const tabs = ["overview", "clients", "saved", "dashboards"]
     expect(tabNotice(new URLSearchParams("tab=revenue"), tabs)).toBe("You don’t have access to the Revenue reports, so this is the Overview.")
     for (const query of ["tab=clients", "tab=bogus", ""]) expect(tabNotice(new URLSearchParams(query), tabs)).toBe("")
+  })
+})
+
+describe("tabStep", () => {
+  it("counts one click that is reported twice as one step, and lets people come back to a tab", () => {
+    const shown = { current: "overview" }
+    expect([tabStep(shown, "revenue"), tabStep(shown, "revenue")]).toEqual([true, false])
+    expect([tabStep(shown, "overview"), tabStep(shown, "revenue")]).toEqual([true, true])
   })
 })
 

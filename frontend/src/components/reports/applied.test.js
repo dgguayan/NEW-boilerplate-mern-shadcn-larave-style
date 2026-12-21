@@ -49,11 +49,12 @@ describe("what one card uses", () => {
     expect(ignoredNote(["owner", "tag"])).toBe("Owner, Tag filters don’t apply here.")
     expect(ignoredNote([])).toBe("")
   })
-  it("a currency narrows money, not counts", () => {
+  it("a currency narrows money and every special report that lists it, not a plain count", () => {
     expect(usedBy({ dataset: "deals", measure: "value" }, catalog)).toContain("currency")
     expect(usedBy({ dataset: "deals", measure: "count" }, catalog)).not.toContain("currency")
     expect(usedBy({ dataset: "pipelineFunnel", measure: "value" }, catalog)).toContain("currency")
-    expect(usedBy({ dataset: "pipelineFunnel", measure: "value", view: "pipeline.funnel" }, catalog)).not.toContain("currency")
+    expect(usedBy({ dataset: "pipelineFunnel", measure: "value", view: "pipeline.funnel" }, catalog)).toContain("currency")
+    expect(usedBy({ dataset: "pipelineFunnel", measure: "value", view: "pipeline.lostReasons" }, catalog)).toContain("currency")
   })
 })
 

@@ -61,6 +61,16 @@ export function readReportParams(searchParams) {
 /** The filter names in an `off` value; anything that is not a plain name is ignored. */
 export const offKeys = (value) => [...new Set(String(value ?? "").split(",").map((k) => k.trim()).filter((k) => /^[A-Za-z][A-Za-z0-9]{0,29}$/.test(k)))]
 
+/**
+ * Whether choosing a tab is a step to come back from. One click reports its tab twice (the press, then the focus it brings) before the page
+ * is drawn again: only the first counts. `shown` holds the tab on screen, and is moved on here.
+ */
+export function tabStep(shown, next) {
+  if (shown.current === next) return false
+  shown.current = next
+  return true
+}
+
 /** Why another tab is shown than the address asks for: that tab exists, and this role may not see it. "" when it is shown, or is no tab at all. */
 export function tabNotice(searchParams, tabs) {
   const asked = text(searchParams, "tab")
