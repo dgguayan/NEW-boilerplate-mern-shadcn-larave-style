@@ -13,7 +13,7 @@ const { default: Tenant } = await import('../models/Tenant.model.js');
 const { default: User } = await import('../models/User.model.js');
 const { default: Notification } = await import('../models/Notification.model.js');
 const { default: AuditLog } = await import('../models/AuditLog.model.js');
-const { Client } = await import('../models/Client.model.js');
+const { Client, ClientInvoice } = await import('../models/Client.model.js');
 const { Team, TeamMember } = await import('../models/Team.model.js');
 const { reportModels, ReportSchedule, ReportSnapshot, ReportAlert, ReportGoal, SavedReport } = await import('../models/Report.model.js');
 const { register } = await import('../services/reports/catalog.js');
@@ -595,6 +595,19 @@ test('an alert notifies outside its cooldown, not inside it, and skips recipient
   await runReportJobs(t2);
   assert.equal((await notes('Admin', 'report_alert')).length, 2);
   assert.equal(+(await ReportAlert.findById(made.id).lean()).lastTriggeredAt, +t2);
+});
+
+test('the link of a money alert opens its own currency only', async () => {
+  const client = await Client.create({ tenantId: workspace._id, name: 'Alert Payer' });
+  await ClientInvoice.create({
+    tenantId: workspace._id, clientId: client._id, number: 'ALERT-1', issueDate: new Date(), dueDate: new Date(), status: 'paid', currency: 'EUR',
+    items: [{ description: 'Work', quantity: 1, unitPrice: 900 }], payments: [{ amount: 900, paidAt: new Date(Date.now() - HOUR) }],
+  });
+  await alertFor('Alice', { name: 'Euro payments', config: { dataset: 'payments', measure: 'amount', filters: { currency: 'EUR' }, range: { preset: 'last7' } }, threshold: 1, recipients: ids('Alice') });
+  await runReportJobs(new Date());
+  const note = (await notes('Alice', 'report_alert')).find((n) => n.title.includes('Euro payments'));
+  assert.match(note.link, /^\/clients\/invoices\?/);
+  assert.match(note.link, /currency=EUR/);
 });
 
 test('a money alert shows its currency and never reaches a recipient without money access', async () => {

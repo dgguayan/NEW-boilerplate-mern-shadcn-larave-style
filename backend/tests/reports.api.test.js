@@ -827,6 +827,18 @@ test('overview: money KPIs are built from the specials, per currency, and never 
   assert.equal(kpi(usd, 'collected').value, 100);
   assert.equal(kpi(usd, 'collected').currency, 'USD');
   assert.equal(kpi(usd, 'outstanding').value, 0);
+  // The win rate follows a chosen currency, its previous period and its link too; the Pipeline tab shows the same.
+  const deal = (currency, stage, at) => ClientDeal.create({ tenantId: bank._id, clientId: client._id, title: `${currency} ${stage}`, stage, currency, value: 10, closedAt: at, createdBy: accounts.Banker.id });
+  await deal('EUR', 'won', ago(2 * DAY));
+  await deal('USD', 'lost', ago(2 * DAY));
+  await deal('EUR', 'lost', ago(40 * DAY));
+  await deal('USD', 'won', ago(40 * DAY));
+  const all = kpi(await overviewOf(), 'winRate');
+  assert.deepEqual([all.value, all.previous, all.currency], [50, 50, undefined]);
+  assert.ok(!all.drill.includes('currency='));
+  const eur = kpi(await overviewOf('&currency=EUR'), 'winRate');
+  assert.deepEqual([eur.value, eur.previous, eur.currency], [100, 0, 'EUR']);
+  assert.match(eur.drill, /currency=EUR/);
   assert.equal(kpi(data, 'newClients').value, 1);
   assert.equal(kpi(data, 'newClients').previous, 0);
   assert.equal(kpi(data, 'newClients').change, null);

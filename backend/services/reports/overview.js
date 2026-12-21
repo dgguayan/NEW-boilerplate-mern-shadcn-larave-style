@@ -51,7 +51,7 @@ export async function overview(user, params = {}, { now = new Date() } = {}) {
     label,
     value: value === null ? null : round(value || 0),
     format,
-    ...(format === 'money' && { currency: currency ?? null }),
+    ...((format === 'money' || currency) && { currency: currency ?? null }),
     previous: compared && previous != null ? round(previous) : null,
     change: compared && previous != null && value !== null ? changeOf(value || 0, previous) : null,
     spark,
@@ -104,12 +104,13 @@ export async function overview(user, params = {}, { now = new Date() } = {}) {
       return { currency, value: sum(owed.rows.filter((r) => r.bucket !== 'current').map((r) => r.value)), drill: drillPath('/clients/invoices', { status: 'overdue', currency }) };
     }),
     money && figure('winRate', 'Win rate', 'percent', async () => {
+      const query = { dataset: 'pipelineFunnel', measure: 'value', compare: undefined, filters: params.currency ? { currency: params.currency } : {} };
       const [funnel, before] = await Promise.all([
-        run({ dataset: 'pipelineFunnel', measure: 'value', compare: undefined }),
-        compared ? run({ dataset: 'pipelineFunnel', measure: 'value', range: previousRange(), compare: undefined }) : null,
+        run(query),
+        compared ? run({ ...query, range: previousRange() }) : null,
       ]);
       // Nothing closed is no win rate, not 0%.
-      return { value: funnel.totals.winRate ?? null, previous: before?.totals.winRate ?? null, drill: funnel.drills.winRate };
+      return { currency: params.currency, value: funnel.totals.winRate ?? null, previous: before?.totals.winRate ?? null, drill: funnel.drills.winRate };
     }),
     figure('newClients', 'New clients', 'number', async () => {
       const lifecycle = await run({ dataset: 'clientLifecycle', measure: 'value', interval });

@@ -48,6 +48,13 @@ export function ignoredNote(keys) {
   return `${keys.map((key) => FILTER_LABELS[key] || key).join(", ")} ${keys.length === 1 ? "filter doesn’t" : "filters don’t"} apply here.`
 }
 
+/** On the Overview a chosen currency narrows the money figures and the win rate; this names the ones it leaves alone. */
+export function kpiCurrencyNote(kpis, currency) {
+  const rest = currency ? kpis.filter((k) => !k.failed && !k.currency && k.format !== "money").map((k) => k.label) : []
+  if (!rest.length) return ""
+  return `Currency filter doesn’t apply to ${rest.length > 1 ? `${rest.slice(0, -1).join(", ")} or ${rest.at(-1)}` : rest[0]}.`
+}
+
 // Reports that don't follow the page's range: what their figures cover instead.
 const SPAN = { invoiceAgeing: "As of now", clientHealth: "As of now", forecast: "Open deals as of now, next 6 months" }
 

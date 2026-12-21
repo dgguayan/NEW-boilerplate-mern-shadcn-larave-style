@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
-import { exportLabels, filtersForTab, ignoredNote, printLine, splitFilters, TAB_REPORTS, usedBy } from "./applied.js"
+import { exportLabels, filtersForTab, ignoredNote, kpiCurrencyNote, printLine, splitFilters, TAB_REPORTS, usedBy } from "./applied.js"
 import { VIEWS } from "./views.jsx"
 
 const f = (...keys) => keys.map((key) => ({ key }))
@@ -55,6 +55,17 @@ describe("what one card uses", () => {
     expect(usedBy({ dataset: "pipelineFunnel", measure: "value" }, catalog)).toContain("currency")
     expect(usedBy({ dataset: "pipelineFunnel", measure: "value", view: "pipeline.funnel" }, catalog)).toContain("currency")
     expect(usedBy({ dataset: "pipelineFunnel", measure: "value", view: "pipeline.lostReasons" }, catalog)).toContain("currency")
+  })
+})
+
+describe("the key figures of the Overview", () => {
+  const kpis = [{ label: "Collected", format: "money", currency: "EUR" }, { label: "Win rate", format: "percent", currency: "EUR" }, { label: "New clients", format: "number" }]
+  it("say which of them a chosen currency leaves alone", () => {
+    expect(kpiCurrencyNote(kpis, "EUR")).toBe("Currency filter doesn’t apply to New clients.")
+    expect(kpiCurrencyNote([...kpis, { label: "Events held", format: "number" }], "EUR")).toBe("Currency filter doesn’t apply to New clients or Events held.")
+    expect(kpiCurrencyNote([...kpis, { label: "A", format: "number" }, { label: "B", format: "number" }], "EUR")).toBe("Currency filter doesn’t apply to New clients, A or B.")
+    expect(kpiCurrencyNote(kpis, "")).toBe("")
+    expect(kpiCurrencyNote(kpis.slice(0, 2), "EUR")).toBe("")
   })
 })
 

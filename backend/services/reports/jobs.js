@@ -456,7 +456,8 @@ async function evaluateAlert(alert, token, now) {
         set.lastTriggeredAt = now;
         const text = alertText(alert, result, change);
         const entry = getEntry(alert.config.dataset);
-        const opened = entry.drill?.({}, query);
+        // A money figure is of one currency, and its link has to say so (a count's covers them all).
+        const opened = entry.drill?.({ currency: result.meta?.format === 'money' ? query.filters?.currency : undefined }, query);
         // The mark tells the page the filters in the address are a report's.
         const link = opened ? (opened.includes('?') ? `${opened}&via=reports` : opened) : '/reports';
         for (const recipientId of alert.recipients) {

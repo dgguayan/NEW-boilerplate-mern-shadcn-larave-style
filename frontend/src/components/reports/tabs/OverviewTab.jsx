@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { errorMessage, getOverview, wasCancelled } from "@/api/reports.api"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { kpiCurrencyNote } from "../applied.js"
 import { toCsv } from "../csv.js"
 import { formatChange, formatValue } from "../format.js"
 import { KpiCard } from "../KpiCard.jsx"
@@ -25,7 +26,7 @@ function kpiCsv(kpis, params) {
     { header: "Measure", key: "label" },
     { header: "Value", value: (k) => k.failed ? "Couldn’t load" : formatValue(k.value, k.format, k.currency) },
     // Each figure is in its own currency, so it is named per row.
-    ...(kpis.some((k) => k.format === "money") ? [{ header: "Currency", value: (k) => k.currency || "" }] : []),
+    ...(kpis.some((k) => k.format === "money") ? [{ header: "Currency", value: (k) => k.currency || (params.currency ? "All" : "") }] : []),
     { header: "Previous", value: (k) => (k.previous === null ? "" : formatValue(k.previous, k.format, k.currency)) },
     { header: "Change", value: (k) => formatChange(k.value, k.previous) },
   ]
@@ -56,6 +57,8 @@ export function OverviewTab() {
     return () => registry.current.delete("overview-kpis")
   }, [state, params, registry])
 
+  const currencyNote = state.status === "ready" ? kpiCurrencyNote(state.kpis, params.currency) : ""
+
   return (
     <div className="grid gap-4 pt-4">
       {state.status === "loading" && (
@@ -74,6 +77,7 @@ export function OverviewTab() {
           {state.kpis.map((kpi) => <KpiCard key={kpi.key} kpi={kpi} goodWhen={LOWER_IS_BETTER.has(kpi.key) ? "down" : "up"} />)}
         </div>
       )}
+      {currencyNote && <p className="text-xs text-muted-foreground">{currencyNote}</p>}
       <GoalsRow />
       <div className="grid gap-4 lg:grid-cols-2">
         {seesMoney && (
